@@ -213,14 +213,73 @@ frontend/src/{telegram/, i18n/, lib/clock.ts, pages/}
 - cron 시각(UTC): `health` `*/14 * * * *`, `pipeline` 03·07·11·15시(타슈켄트 08·12·16·20시), `remind` 04시(타슈켄트 09시).
 
 ## 4. 예외·폴백·보안 경계
+| 실패 | 폴백 | 관련 |
+|---|---|---|
+| Render 잠듦(15분 무요청, 깨는 데 약 1분) | 14분 `/health` cron, 미니앱 대기 안내 | REQ-000-14·15 |
+| Supabase 정지(7일 DB 무활동) | `/health`가 실제 쿼리를 함 | REQ-000-12 |
+| GitHub Actions cron 지연·미실행 | 대시보드 버튼으로 같은 작업 실행. 시연은 cron에 기대지 않는다 | REQ-000-17 |
+| gov.uz·텔레그램 미리보기 접속 실패 | 저장된 스냅샷 `[CACHED]` | DT-000-13, 010 |
+| Qwen 실패·검증 실패 | 새 공지는 발송 보류, 이전 결과 유지 | 010 |
+| `downloadFile` 실패 | 봇 `sendDocument` | 030 |
+| 텔레그램 밖에서 미니앱을 엶 | `VITE_ALLOW_MOCK_WEBAPP=true`면 `MockWebApp`, 아니면 "텔레그램에서 열어 주세요" 안내 | REQ-000-11 |
+| 현장 와이파이 불안정 | 클라우드 상시 배포, 현지 SIM 핫스폿, 녹화 영상 | 050 |
+
+보안 경계:
+- 서버는 `initDataUnsafe` 값을 믿지 않는다. 사용자 식별은 검증된 initData의 `user.id`만 쓰고, 경로·본문으로 받은 사용자 id로 남의 프로필을 읽거나 쓰지 않는다.
+- LLM으로 가는 것은 공지 본문뿐이다(REQ-000-28). 명단 파일(PDF·엑셀) 링크는 따라가지 않는다(010).
+- 미니앱 문구와 알림 문구에 선발·접수를 대신하거나 돕는다는 표현을 쓰지 않는다([constitution](../constitution.md) 4). i18n 파일 검토로 확인한다 `[manual]`.
+- 개인정보 법 대응은 이번 범위가 아니다. 되돌리는 경로는 `Notifier`를 `TelegramChannel`로 바꾸는 것이다([ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md)).
 
 ## 5. 수락 기준
+- **AC-000-1** 시연 기준일이 API와 작업에 똑같이 걸린다
+  - Given `APP_CLOCK_DATE`가 없고, 관리자가 `PUT /admin/clock {"date": "2027-07-04"}`를 보냈다
+  - When 미니앱이 `GET /config`를 부르고, 작업 CLI가 같은 DB로 `pipeline`을 돌린다
+  - Then 응답은 `today=2027-07-04`, `clock_source=admin`, `demo_mode=true`이고, 미니앱 상단에 `demo.clock_banner`가 보이며, CLI 실행 기록의 기준일도 2027-07-04다
+- **AC-000-2** 기준일을 고정해도 인증은 실제 시각으로 한다
+  - Given 기준일이 2027-07-04로 고정돼 있고, 실제 시각 1분 전에 서명된 정상 initData가 있다
+  - When 그 initData로 `GET /me`를 부른다
+  - Then 200을 받는다. 같은 initData의 `hash`를 한 글자 바꾸면 401 `auth_bad_signature`를 받는다
+- **AC-000-3** `/health`가 DB까지 깨운다
+  - Given API가 떠 있다
+  - When DB가 정상일 때와 DB 연결을 끊었을 때 각각 `GET /health`를 부른다
+  - Then 정상이면 200·`db=ok`이고 DB 쿼리가 1건 실행된다. 끊겼으면 5초 안에 503·`db=error`를 받는다
+- **AC-000-4** 허용한 출처만 CORS를 받는다
+  - Given `CORS_ORIGINS=https://app.example.pages.dev`
+  - When `Origin: https://evil.example`과 `Origin: https://app.example.pages.dev`로 각각 preflight를 보낸다
+  - Then 앞의 요청에는 `Access-Control-Allow-Origin`이 없고, 뒤의 요청에는 `https://app.example.pages.dev`가 그대로 온다
+- **AC-000-5** 빠진 번역은 uz로 대신하고 키 수를 지킨다
+  - Given 사용자 언어가 `ru`이고, `ru.json`에 `common.waking`이 없고 `uz.json`에는 있다
+  - When 미니앱이 `common.waking`을 보인다
+  - Then `uz` 값이 보인다. 그리고 UI 키를 51개로 늘리면 i18n 키 검사가 실패한다
 
 ## 6. 테스트 매핑
+| ID | 테스트 |
+|---|---|
+| DT-000-1~7 | `backend/tests/core/test_auth.py::test_init_data_auth` (parametrize) |
+| DT-000-8~11 | `backend/tests/core/test_clock.py::test_clock_source` (parametrize) |
+| DT-000-12~15 | `backend/tests/core/test_source_label.py::test_source_label` (parametrize) |
+| AC-000-1 | `backend/tests/api/test_config.py::test_admin_clock_shared_with_jobs`, vitest `AC-000-1 demo clock banner` |
+| AC-000-2 | `backend/tests/core/test_auth.py::test_auth_uses_real_clock` |
+| AC-000-3 | `backend/tests/api/test_health.py::test_health_db_ok_and_down` |
+| AC-000-4 | `backend/tests/api/test_cors.py::test_cors_allowlist` |
+| AC-000-5 | vitest `AC-000-5 i18n fallback to uz`, `backend/tests/ci/test_i18n_keys.py::test_key_limit` |
+| REQ-000-7 | `backend/tests/ci/test_forbidden_calls.py::test_no_direct_now` |
+| REQ-000-11·27 | `backend/tests/core/test_settings.py::test_startup_config_errors` |
 
 ## 7. 열린 질문
+- [Q1] ADR-0001은 cron 대상을 `/remind`로 적었다. 이 spec은 `POST /admin/jobs/remind`로 정했다. 같은 것으로 보고 ADR 표현은 그대로 둬도 되는가?
+- [Q2] initData 허용 나이 86400초(24시간)와 미래 허용 60초는 제안값이다. 텔레그램 문서에 권장값이 있는지, 시연 중 미니앱을 오래 열어 둘 때 문제가 없는지 확인이 필요하다.
+- [Q3] 관리자 인증을 `ADMIN_TOKEN`(cron)과 `ADMIN_TELEGRAM_IDS`(대시보드) 두 길로 둔 것을 사용자가 확인해야 한다. 시연에서 이주청 역할을 누가 하는지도 정해야 한다(050).
+- [Q4] 리플레이(실제 2026 공지 스냅샷)에 `[CACHED]`를 붙였다(DT-000-14). constitution 5는 '캐시 폴백'만 말한다. 리플레이용 표시를 따로 둘지(예: `[REPLAY]`)는 constitution을 고쳐야 하므로 사용자가 정한다.
+- [Q5] `[DEMO]` 공지의 원문 링크를 이주청 뉴스 목록 URL로 정했다(DT-000-15). 정확한 목록 URL은 T-07에서 원문을 받을 때 확인한다.
+- [Q6] GitHub Actions schedule은 부하가 크면 늦게 돌 수 있고, 활동 없는 공개 저장소에서는 일정 기간 뒤 꺼질 수 있다고 알려져 있다. 정확한 조건은 세팅할 때 공식 문서로 확인한다. 14분 간격이 Render 15분 잠듦을 실제로 막는지도 그때 본다.
+- [Q7] "UI 키 50개 이하"에 봇 알림 문구(백엔드 템플릿)를 넣을지 정해야 한다. 이 spec은 미니앱 UI 키만 센다고 보고, 봇 문구는 030이 따로 정하는 안을 제안한다.
+- [Q8] 우즈벡어를 라틴 문자로만 쓰는 것(REQ-000-24)이 대상 사용자에게 맞는지 현지 팀원 확인이 필요하다. 키릴 문자 우즈벡어 사용자의 `language_code`가 무엇으로 오는지도 모른다.
+- [Q9] `pipeline` 하루 4번(타슈켄트 08·12·16·20시)은 제안값이다. intent §3 '같은 날' 지표에 충분한지, Qwen 서버 부담이 괜찮은지 사용자가 정한다.
+- [Q10] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 기준일 `business_date`, 실제 시각 `real_time`, 출처 종류 `source_kind`(`live`·`snapshot`·`demo_fixture`), 리플레이 `replay`, 시연 모드 `demo_mode`, 작업 `job`(`pipeline`·`remind`), 미니앱 초기 데이터 `init_data`.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-12 | Draft | 뼈대 생성 | |
+| 2026-12-12 | Draft | 본문 작성: 구성요소·데이터 흐름, Clock·인증·깨우기·CORS·i18n·비밀값·출처 표시 규칙 (coder(Claude)) | REQ-000-1~30, DT-000-1~15, AC-000-1~5 |
