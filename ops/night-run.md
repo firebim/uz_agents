@@ -49,6 +49,9 @@
    tasks.md 상태를 `리뷰 PASS (승인 대기)`나 `사용자 확인 필요`로 바꾸고, `ops/night-log.md`에 한 줄 적고 커밋한다.
 6. 1로 돌아간다. 할 일이 없고 진행 중 작업만 있으면 `herdr agent wait <코더> --timeout 1800000`으로 기다린다.
 
+- 참고: 이 PC의 셸은 Git Bash다. `/clear` 같은 슬래시 명령을 herdr로 보낼 때는 앞에 `MSYS_NO_PATHCONV=1`을 붙인다(안 붙이면 경로로 바뀐다).
+- 이번 밤의 배치: 워크스페이스 `w7`, orch = `w7:p1`, reviewer = `w7:p2`(에이전트 이름 `reviewer`), watchdog = `w7:p3`. 코더 pane은 `w7:p2` 아래로 나눈다.
+
 ## 4. 코더 지시문 (orch가 작업마다 채워 보낸다)
 ```
 너는 uz_agents의 coder다. AGENTS.md를 따른다. 지금 워크트리는 .worktrees/T-xx, 브랜치는 task/T-xx다.
