@@ -111,6 +111,106 @@
 | DT-000-15 | `demo_fixture` | 받지 않음 | `[DEMO]` | 이주청 뉴스 목록 URL(가상 공지라 개별 원문이 없음) |
 
 ## 3. 인터페이스와 데이터 계약
+### 3.1 구성요소
+| 구성요소 | 위치 | 기술 | 하는 일 | 세부 spec |
+|---|---|---|---|---|
+| 미니앱 | Cloudflare Pages | React + Vite + TS + Tailwind, 공식 `telegram-web-app.js` 위 자체 래퍼(+`MockWebApp`), react-i18next | 온보딩, 내 기회, 공지 상세, 판단 과정, 대시보드 | 040, 050 |
+| API | Render 무료(Frankfurt), 서비스 1개 | FastAPI | 미니앱 API, 관리자 API, `/health`, `/config`, .ics | 000, 020, 040, 050 |
+| 봇 웹훅 | API와 같은 Render 서비스 | FastAPI 라우트 + httpx 래퍼 | `/start`, 메뉴 버튼, `Notifier` 발송 | 030 |
+| 작업 CLI | GitHub Actions 러너 | Python, `backend` 패키지를 그대로 씀 | `pipeline`, `remind` | 010, 020, 030 |
+| DB | Supabase 무료 Postgres(Frankfurt) | SQLModel | 공지·스냅샷·조건·프로필·판정·발송 기록·`app_settings` | 각 spec |
+| cron | GitHub Actions schedule | workflow YAML | `/health` 14분마다, `pipeline` 하루 4번, `remind` 하루 1번 | 000 |
+| LLM | 연구실 Qwen4-35B | `openai` SDK + `base_url`, 구조화 출력(json_schema) | 공지 조건 추출만 | 010 |
+
+Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이다. 봇 웹훅을 같은 서비스에 둔다([ADR-0001](../decisions/0001-tech-stack.md) 결과).
+
+### 3.2 데이터 흐름
+```
+[gov.uz 이주청 뉴스 · t.me/s/uzmigration]
+   │ ① collect ── 원문 스냅샷 저장 (실패 → 저장된 스냅샷, [CACHED])
+   ▼
+ ② extract (Qwen, 공지 본문만) → ③ verify (evidence_quote 원문 대조, 날짜는 인용구에서 코드로 해석)
+   │ 검증 실패 → 저장하되 자동 발송 보류 (010)
+   ▼
+ DB: notices · conditions ── ④ evaluate (규칙 엔진, BusinessClock) ──▶ DB: eligibility (020)
+   ▼
+ ⑤ notify (Notifier → TelegramDM) ──▶ 사용자 텔레그램 (030)
+ ⑥ remind (매일) ── D-7·D-2·마감 변경·만료 90일 전 ──▶ Notifier (020 시점, 030 발송)
+
+ 사용자 ─/start─▶ 봇 웹훅 ─메뉴 버튼─▶ 미니앱(Pages) ─Authorization: tma …─▶ API ─▶ DB
+ 관리자 ─대시보드 버튼─▶ POST /admin/jobs/{job} ─▶ ①~⑥과 같은 함수 (REQ-000-17)
+```
+- ①~⑤는 `pipeline` 작업 하나다. `[DEMO]` 공지 투입과 리플레이도 같은 함수에 `demo_fixture`·`snapshot` 입력을 넣어 돌린다(050).
+- 판정은 ④의 규칙 엔진만 한다. LLM은 ②에서 조건을 뽑기만 한다([constitution](../constitution.md) 1).
+
+### 3.3 API 목록 (경로·담당만. 요청·응답은 담당 spec이 정한다)
+| 메서드·경로 | 인증 | 담당 | 요약 |
+|---|---|---|---|
+| `GET /health` | 없음 | 000 | DB 쿼리 포함 상태 (REQ-000-12) |
+| `GET /config` | 없음 | 000 | 기준일·언어 목록 (`ConfigResponse`) |
+| `POST /telegram/webhook` | 웹훅 비밀 (REQ-000-9) | 030 | 텔레그램 업데이트 수신 |
+| `GET /me`, `PUT /me/profile` | initData | 020·040 | 내 프로필·만료 월 |
+| `GET /opportunities` | initData | 020·040 | 내 기회(판정 결과와 이유) |
+| `GET /notices/{id}` | initData | 010·040 | 공지 상세·조건·근거 인용 |
+| `GET /notices/{id}/calendar.ics` | 없음 (개인 값을 넣지 않는 공지 공통 파일) | 030 | 마감 캘린더 |
+| `GET /admin/dashboard` | 관리자 (REQ-000-10) | 050 | 공지별 해당 인원·도달 수 |
+| `POST /admin/jobs/{pipeline\|remind}` | 관리자 | 000·010·030 | 작업 실행 (REQ-000-17·19) |
+| `PUT /admin/clock` | 관리자 | 000 | 기준일 설정·해제 (REQ-000-4) |
+
+기능 spec이 경로를 바꾸면 이 표도 같이 고친다. 모든 오류 응답은 `ErrorResponse`를 쓴다.
+
+### 3.4 공통 데이터 계약 (Draft 동안 이 표가 계약)
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `Lang` | - | `"uz"` \| `"ru"` \| `"ko"` \| `"en"` |
+| `ClockSource` | - | `"system"` \| `"env"` \| `"admin"` |
+| `SourceKind` | - | `"live"` \| `"snapshot"` \| `"demo_fixture"` |
+| `ConfigResponse` | `today` | `date` (`YYYY-MM-DD`, 기준일) |
+| | `clock_source` | `ClockSource` |
+| | `demo_mode` | `bool` |
+| | `languages` | `list[Lang]` (순서 고정: uz, ru, ko, en) |
+| `HealthResponse` | `status` | `"ok"` \| `"degraded"` |
+| | `db` | `"ok"` \| `"error"` |
+| | `business_date`, `clock_source` | `date`, `ClockSource` |
+| | `version` | `str` (배포한 git 커밋 앞 7자) |
+| `ClockSetRequest` | `date` | `date` \| `null` (`null`이면 DB 값을 지움) |
+| `ErrorResponse` | `code` | `str` (이 spec과 기능 spec의 이유 코드) |
+| | `message_key` | `str` (i18n 키) |
+
+불변식:
+- `demo_mode == (clock_source != "system")`.
+- `HealthResponse.status == "ok"`이면 `db == "ok"`다.
+- 공지를 담는 모든 응답은 `source_kind`와 비어 있지 않은 `source_url`을 갖는다.
+- `ConfigResponse`·`HealthResponse`에는 비밀값과 사용자 정보가 없다.
+
+### 3.5 환경변수 (이름만. 값은 Render 환경변수·GitHub Secrets·Cloudflare Pages 설정에 둔다)
+| 이름 | 쓰는 곳 | 필수 | 비밀 |
+|---|---|---|---|
+| `DATABASE_URL` | API, CLI | 예 | 예 |
+| `TELEGRAM_BOT_TOKEN` | API, CLI | 예 | 예 |
+| `TELEGRAM_WEBHOOK_SECRET` | API | 예 | 예 |
+| `QWEN_API_KEY`, `QWEN_BASE_URL` | CLI, API(대시보드 작업 실행) | 예 | 예 |
+| `QWEN_MODEL` | CLI, API | 예 | 아니오 |
+| `ADMIN_TOKEN` | API, cron | 예 | 예 |
+| `ADMIN_TELEGRAM_IDS` | API | 아니오 | 아니오 (사람 id라 저장소에 두지 않음) |
+| `APP_ENV` | API, CLI | 예 (`development` \| `production`) | 아니오 |
+| `APP_CLOCK_DATE` | API, CLI | 아니오 | 아니오 |
+| `ALLOW_MOCK_AUTH` | API | 아니오 (기본 `false`) | 아니오 |
+| `CORS_ORIGINS` | API | 예 (쉼표 구분) | 아니오 |
+| `MINIAPP_URL` | API(봇 메뉴 버튼) | 예 | 아니오 |
+| `API_BASE_URL` | cron(`/health`·작업 호출) | 예 | 아니오 |
+| `VITE_API_BASE_URL` | 미니앱 빌드 | 예 | 아니오 (번들에 공개됨) |
+| `VITE_ALLOW_MOCK_WEBAPP` | 미니앱 빌드 | 아니오 (기본 `false`) | 아니오 |
+
+### 3.6 저장소 구조와 CI 공통 검사
+```
+backend/app/{core/(clock, auth, settings), schemas/, api/, jobs/, llm/, notify/, rules/}
+backend/tests/
+frontend/src/{telegram/, i18n/, lib/clock.ts, pages/}
+.github/workflows/{ci, health, pipeline, remind}.yml
+```
+- CI(`ci.yml`)는 push·PR마다 ruff, pytest, vitest, `docs/contracts/` 스냅샷 비교, spec ID 추적([ADR-0004](../decisions/0004-sdd-format.md)), 금지 호출 검사(REQ-000-7), i18n 키 검사(REQ-000-23)를 돌린다.
+- cron 시각(UTC): `health` `*/14 * * * *`, `pipeline` 03·07·11·15시(타슈켄트 08·12·16·20시), `remind` 04시(타슈켄트 09시).
 
 ## 4. 예외·폴백·보안 경계
 
