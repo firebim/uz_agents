@@ -9,7 +9,7 @@
 | ID | 작업 | 트랙 | 우선 | 의존 | 상태 |
 |---|---|---|---|---|---|
 | T-00 | intent.md 검토·Approved | D | P0 | - | 완료 (2026-12-12) |
-| T-01 | 000-overview 작성 | D | P0 | T-00 | 할 일 |
+| T-01 | 000-overview 작성 | D | P0 | T-00 | 진행 중 (coder-t-01) |
 | T-02 | 020-eligibility-engine 작성(결정표) | D | P0 | T-01 | 할 일 |
 | T-03 | 010-ingestion-extraction 작성 | D | P0 | T-01 | 할 일 |
 | T-04 | 030-bot-notifier 작성 | D | P0 | T-02 | 할 일 |
