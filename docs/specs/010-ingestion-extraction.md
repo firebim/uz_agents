@@ -4,22 +4,33 @@
 | 항목 | 값 |
 |---|---|
 | ID | 010 |
-| 상태 | Draft (뼈대만, 내용 미작성) |
-| Intent | [intent.md §2 문제, §3 '잘못된 날짜를 보내지 않는다'](../intent.md) |
-| ADR | ADR-0001 |
-| 코드 SSOT | (구현 후) |
-| 의존 | 000 |
+| 상태 | Draft |
+| Intent | [intent.md §2 문제, §3 '잘못된 날짜를 보내지 않는다'·'판정이 맞다', §4 범위](../intent.md) |
+| ADR | [ADR-0001](../decisions/0001-tech-stack.md), [ADR-0003](../decisions/0003-demo-clock.md) |
+| 코드 SSOT | `backend/app/schemas/notice.py`, `backend/app/schemas/extraction.py` (구현 후) |
+| 의존 | 000 (Clock·출처 표시·작업·환경변수). 020이 이 spec의 `NoticeConditions`를 입력으로 쓴다 |
 
 ## 1. 목적과 범위
-- 목적:
-- 포함(합의된 범위 초안):
-  - gov.uz 이주청 뉴스·t.me/s/uzmigration 수집 CLI, 원문 스냅샷 저장
-  - Qwen4-35B 구조화 출력으로 조건 추출(조건마다 evidence_quote)
-  - 인용구 원문 대조, 날짜는 인용구에서 코드로 해석, 실패 시 발송 보류
-  - 크롤링 실패 시 스냅샷 폴백([CACHED]), 4개 언어 요약 생성·캐시
+- 목적: 이주청 공지를 모아 원문을 보존하고, Qwen으로 조건을 뽑은 뒤 원문 인용 대조와 코드 날짜 해석을 통과한 것만 판정(020)·발송(030)으로 넘긴다. 검증을 못 넘은 추출은 저장하되 내보내지 않는다([constitution](../constitution.md) 2).
+- 포함:
+  - `pipeline` 작업의 앞 세 단계(collect → extract → verify)와 저장. 입력 모드 `live`·`snapshot`·`demo_fixture`
+  - 원문 스냅샷 저장, 받기 실패 시 스냅샷 폴백(표시는 DT-000-13)
+  - LLM 출력 스키마, 근거 인용 검증, 인용구에서 날짜·경계·숫자 해석
+  - 공지 상태(`verified`·`held` 등)와 판 바뀜(마감 변경) 이벤트
+  - 4개 언어 짧은 요약 생성·캐시(판정에 쓰지 않음)
+  - `GET /notices/{id}` 응답 계약
 - 제외:
-  - 판정(020)
-  - 이름이 든 명단 파일 수집
+  - 판정과 알림 시점(020), 발송·문구(030), 화면(040), 판단 과정 화면·대시보드·`[DEMO]` 공지 내용(050)
+  - 이름이 든 명단 파일(PDF·엑셀) 받기·저장·LLM 전송([constitution](../constitution.md) 3)
+  - 실제 공지 원문 스냅샷과 기대값 파일 만들기(T-07)
+
+### 1.1 이 spec에서 쓰는 말
+- **공지 키(`notice_key`):** 출처를 합친 공지 식별자. `govuz:<뉴스 번호>`, `tme:<게시 번호>`, `demo:<slug>`.
+- **본문(`body_text`):** 원문 HTML에서 공지 본문만 꺼낸 글. 첨부 링크를 지운 뒤의 것이며, LLM 입력과 인용 대조의 기준이다.
+- **판(version):** 같은 공지 키에서 본문 해시(`content_hash`)가 달라질 때마다 하나 늘어나는 번호.
+- **접수 기간(window):** 공지가 정한 신청·서류 제출 기간. 끝(`window_end`)은 필수, 시작은 없을 수 있다.
+- **게시일(`published_on`):** 원문 HTML의 게시 날짜를 코드가 읽은 값. LLM이 내지 않는다.
+- **정규화:** 인용 대조 전에 본문과 인용에 똑같이 하는 글자 정리(§2.2 첫 표 위 설명).
 
 ## 2. 동작 규칙
 ### 2.1 시스템 동작 (EARS)
