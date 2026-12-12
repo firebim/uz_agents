@@ -34,6 +34,35 @@
 
 ## 2. 동작 규칙
 ### 2.1 시스템 동작 (EARS)
+**수집(collect)**
+- **REQ-010-1** WHEN `pipeline`이 `live` 모드로 돌면 THE SYSTEM SHALL gov.uz 이주청 영어 뉴스 목록과 `https://t.me/s/uzmigration`에서 각각 최근 20개 항목을 읽고, gov.uz 항목은 `https://gov.uz/en/migration/news/view/<번호>` 개별 페이지를 받는다. 요청은 차례로 1초 간격, 제한 시간 15초, 개인 정보가 없는 일반 User-Agent로 한다.
+- **REQ-010-2** WHEN 원문을 받으면 THE SYSTEM SHALL 원문 HTML, 본문, `content_hash`(정규화한 본문의 SHA-256), 원문 URL, `source_kind`, `RealClock`으로 잰 `fetched_at`을 스냅샷으로 저장한다(DT-010-27~31).
+- **REQ-010-3** THE SYSTEM SHALL 본문을 만들 때 첨부 링크(확장자 `.pdf`·`.xls`·`.xlsx`·`.doc`·`.docx`·`.zip`, 또는 `api-portal.gov.uz/uploads/` 아래 주소)를 지우고, 그 링크를 따라가거나 내려받거나 저장하지 않는다.
+- **REQ-010-4** WHEN 텔레그램 게시가 gov.uz 이주청 뉴스 개별 페이지로 링크하면 THE SYSTEM SHALL 그 게시를 `govuz:<번호>` 공지로 합치고 본문은 gov.uz 페이지에서 가져온다. 링크가 없으면 `tme:<게시 번호>` 공지로 두고 게시 글을 본문으로 쓴다.
+- **REQ-010-5** WHEN `pipeline`이 `snapshot`·`demo_fixture` 모드로 돌면 THE SYSTEM SHALL 네트워크를 쓰지 않고 `fixtures/notices/real/`·`fixtures/notices/demo/` 아래 디렉터리를 입력으로 읽으며, 원문 URL·`fetched_at`·게시일은 그 디렉터리의 `meta.json` 값을 바꾸지 않고 쓴다.
+- **REQ-010-6** IF `demo_fixture` 입력의 공지 키가 `demo:`로 시작하지 않거나 `snapshot` 입력의 공지 키가 `demo:`로 시작하면 THEN THE SYSTEM SHALL 그 입력을 거절하고(`fixture_kind_mismatch`) 나머지 입력을 계속 처리한다.
+
+**추출(extract)**
+- **REQ-010-7** WHEN 공지 키와 `content_hash` 조합이 처음 나오면 THE SYSTEM SHALL `backend/app/llm/`을 통해 Qwen에 시스템 프롬프트와 본문만 보내고, `LlmExtraction`(§3.2)의 JSON Schema를 구조화 출력으로 요구하며, `temperature=0`, 제한 시간 60초로 부른다.
+- **REQ-010-8** WHEN 같은 공지 키와 `content_hash`가 다시 나오면 THE SYSTEM SHALL 새 판을 만들지 않고 LLM을 부르지 않으며 `last_seen_at`(`RealClock`)만 고친다(REQ-000-18).
+- **REQ-010-9** IF LLM 호출이 실패하거나 시간을 넘기거나 응답이 `LlmExtraction` 검증(필드 밖 값 금지, 유형에 맞지 않는 파라미터 금지)을 통과하지 못하면 THEN THE SYSTEM SHALL 한 번만 다시 부르고, 또 실패하면 그 판을 `extract_failed`로 둔다.
+- **REQ-010-10** THE SYSTEM SHALL 추출 결과를 `(content_hash, prompt_version, LLM_MODEL)` 키로 저장하고, 같은 키가 있으면 LLM을 부르지 않고 그것을 쓴다.
+- **REQ-010-11** WHERE 작업 CLI에 `--llm recorded`를 주면 THE SYSTEM SHALL LLM을 부르지 않고 입력 디렉터리의 `llm.json`을 LLM 응답으로 쓰며, 이 옵션은 `snapshot`·`demo_fixture` 모드에서만 받는다(CI·시연 폴백, [constitution](../constitution.md) 10).
+- **REQ-010-12** IF 본문이 20,000자를 넘으면 THEN THE SYSTEM SHALL LLM을 부르지 않고 그 판을 `held`(`too_long`)로 둔다.
+
+**검증(verify)**
+- **REQ-010-13** THE SYSTEM SHALL `LlmExtraction`의 모든 근거 인용(접수 기간, 조건, 서류, 마감 변경 가능 문구)을 DT-010-1~6으로 본문과 대조한다.
+- **REQ-010-14** THE SYSTEM SHALL 날짜를 검증을 통과한 인용구에서만 DT-010-7~13으로 코드가 해석하고, 경계(이후·까지)는 DT-010-14~18로 정한다. `LlmExtraction`에는 날짜 필드를 두지 않는다.
+- **REQ-010-15** THE SYSTEM SHALL 숫자 파라미터(`min_months`, `months`, `min_score`)가 그 조건의 인용구에 같은 값의 아라비아 숫자 토큰으로 있을 때만 받아들인다(DT-010-5).
+- **REQ-010-16** THE SYSTEM SHALL 판의 상태를 DT-010-19~26으로 정하고, `verified` 판만 020 판정과 030 발송으로 넘긴다.
+- **REQ-010-17** IF 서류 항목이나 마감 변경 가능 문구의 인용이 검증에 실패하면 THEN THE SYSTEM SHALL 그 항목만 버리거나 `deadline_may_change=false`로 두고 경고(`VerificationIssue`, `severity=warn`)를 남기며 판 상태는 바꾸지 않는다.
+- **REQ-010-18** WHEN 공지의 새 판이 `verified`가 되고 이전 `verified` 판이 있으면 THE SYSTEM SHALL 새 판을 유효 판으로 바꾸고, `window_end`가 다르면 `deadline_changed` 이벤트(이전·새 마감)를 한 번만 남긴다. 처음 `verified`가 된 공지에는 `notice_verified` 이벤트를 남긴다.
+- **REQ-010-19** IF 새 판이 `verified`가 아니면 THEN THE SYSTEM SHALL 이전 `verified` 판을 유효 판으로 유지하고, 새 판으로 이벤트를 남기지 않는다.
+- **REQ-010-20** THE SYSTEM SHALL 이 spec의 모든 날짜 해석을 게시일과 인용구만으로 하고 `BusinessClock`을 쓰지 않는다. 그래서 같은 입력은 기준일이 달라도 같은 추출 결과를 낸다(리플레이 재현성, [ADR-0003](../decisions/0003-demo-clock.md)).
+
+**요약·기록**
+- **REQ-010-21** WHEN 판이 `verified`가 되면 THE SYSTEM SHALL 본문만 넣어 `uz`·`ru`·`ko`·`en` 요약(각 280자 이하)을 만들고 `(content_hash, lang)` 키로 캐시한다. 요약에 숫자가 있거나 `uz` 요약에 키릴 문자(U+0400~U+04FF)가 있으면 그 언어 요약을 버리고 원문 제목을 대신 쓴다. 요약 실패는 판 상태를 바꾸지 않는다.
+- **REQ-010-22** THE SYSTEM SHALL 판마다 실행 기록(`ExtractionRun`: 모델, `prompt_version`, 걸린 시간, 추출 출처 `llm`·`cache`·`recorded`, `VerificationIssue` 목록, 상태)을 남겨 050 판단 과정 화면이 읽게 하고, 기록에 `LLM_API_KEY`와 요청 헤더를 남기지 않는다(REQ-000-26).
 
 ### 2.2 결정표
 
