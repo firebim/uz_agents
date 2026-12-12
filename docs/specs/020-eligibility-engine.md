@@ -212,15 +212,60 @@
 - 사용자 id는 검증된 initData에서만 꺼낸다. 경로의 `{id}`는 공지 id이고 남의 판정·신고를 읽거나 쓰지 못한다(000 §4).
 
 ## 5. 수락 기준
-(작성 중)
+아래 조건은 손으로 쓴 판정 입력 픽스처다. 실제 공지 229236·231352를 010이 추출한 결과의 기대값은 T-07이 정한다.
+- **AC-020-1** 2026 리플레이에서 사람마다 다른 판정과 이유가 나온다
+  - Given 기준일 2026-10-08. 사용자 A(`registered_ym` 2025-02, `manufacturing`, 85점, 1996년생)와 B(2025-09, `manufacturing`, 85점, 1996년생). 조선 훈련 공지 조건: 묶음1 `validity_after`(2027-02-05, 6), 묶음2 `birth_year_range`(1992-01-01~2006-12-31), 묶음3 `min_score` 80. 업종 전환 공지(`published_on` 2026-10-08) 조건: 묶음1 `on_list`, 묶음2 `expiring_within_months`(`null`, `null`), 묶음3 `industry` [`manufacturing`]
+  - When `pipeline` evaluate가 두 공지를 판정한다
+  - Then 조선 훈련은 A `not_eligible`(`validity_too_short`, 기준값 2027-08-05, 사용자 값 2027-02-01~2027-02-28), B `eligible`이다. 업종 전환은 A `needs_check`(`on_list_unknown`), B `not_eligible`(`expiry_not_near`)이다. A가 업종 전환에 `on_list=yes`를 신고하면 A는 `eligible`이 되고, B가 `yes`를 신고하면 추정 조건이 명단에 밀려 B도 `eligible`이 된다(DT-020-33)
+- **AC-020-2** 경계 월은 확인을 요청하고, 정확한 만료일로 풀린다
+  - Given 사용자 C(`registered_ym` 2025-08, 나머지는 A와 같음), AC-020-1의 조선 훈련 공지
+  - When 판정하고, C가 `PUT /me/profile`로 `expiry_date_exact`를 2027-08-20으로, 다시 2027-08-01로 바꾼다
+  - Then 처음은 `needs_check`(`validity_boundary_month`)이고, 2027-08-20이면 `eligible`, 2027-08-01이면 `not_eligible`(`validity_too_short`)이며, 응답의 `Opportunity`·`ExpiryInfo`가 바로 바뀐다
+- **AC-020-3** 시연 공지의 알림 시점이 마감 변경까지 맞다
+  - Given `[DEMO]` 공지(`published_on`·`open_on` 2027-07-04, `deadline` 2027-07-14), 판정 `eligible`인 사용자 D와 `not_eligible`인 사용자 E
+  - When 기준일 2027-07-04부터 2027-07-21까지 매일 `remind`(07-04는 `pipeline` 포함)를 돌리고, 07-10에 010이 마감을 2027-07-20으로 바꾼다
+  - Then D의 알림 의도는 07-04 `new_notice`, 07-07 `deadline_d7`, 07-10 `deadline_changed`(07-14 → 07-20), 07-13 `deadline_d7`, 07-18 `deadline_d2`뿐이고 모두 `source_kind=demo_fixture`다. E는 하나도 없다
+- **AC-020-4** 다시 돌려도 중복이 없고, 빠진 날은 따라잡는다
+  - Given AC-020-3의 공지와 사용자 D, 030의 보낸 기록이 쌓여 있다
+  - When 07-07 `remind`를 두 번 돌린다. 다른 경우로, 07-07 실행이 빠지고 07-08에 돈다. 또 다른 경우로, 공지가 `days_left` 5인 날 처음 들어온다
+  - Then 두 번째 실행은 의도 0개다. 07-08 실행은 `deadline_d7`을 한 번 낸다. 처음 들어온 날은 `new_notice`만 내고 D-7은 내지 않으며, `days_left` 2인 날 `deadline_d2`를 낸다
+- **AC-020-5** 만료 90일 전 알림은 한 번, 선발된 사람에게는 없다
+  - Given 사용자 F(`registered_ym` 2024-12, `selected=false`, `expiry_earliest` 2026-12-01)와 G(같은 값, `selected=true`)
+  - When 기준일 2026-09-01, 2026-09-02, 2026-09-03에 `remind`를 돈다
+  - Then F는 2026-09-02에만 `expiry_90d`(`expiry_earliest` 2026-12-01)를 받고, G는 어느 날에도 알림 의도가 없다
 
 ## 6. 테스트 매핑
-(작성 중)
+| ID | 테스트 |
+|---|---|
+| DT-020-1~5 | `backend/tests/rules/test_expiry.py::test_expiry_window` (parametrize) |
+| DT-020-10~34 | `backend/tests/rules/test_conditions.py::test_condition_eval` (parametrize) |
+| DT-020-35~41 | `backend/tests/rules/test_combine.py::test_combine` (parametrize) |
+| DT-020-45~47 | `backend/tests/rules/test_phase.py::test_phase` (parametrize) |
+| DT-020-50~60 | `backend/tests/rules/test_alerts.py::test_alert_intents` (parametrize) |
+| AC-020-1 | `backend/tests/rules/test_replay_personas.py::test_replay_2026` |
+| AC-020-2 | `backend/tests/api/test_profile.py::test_boundary_month_resolved_by_exact_date` |
+| AC-020-3 | `backend/tests/rules/test_alerts.py::test_demo_timeline_with_deadline_change` |
+| AC-020-4 | `backend/tests/jobs/test_remind.py::test_remind_idempotent_and_catch_up` |
+| AC-020-5 | `backend/tests/rules/test_alerts.py::test_expiry_90d_once_and_selected` |
+| REQ-020-1·2 | `backend/tests/ci/test_forbidden_calls.py::test_rules_pure` (Clock·DB·`llm` import 금지), `test_combine.py::test_today_independent` |
 
 ## 7. 열린 질문
-(작성 중)
+- [Q1] 만료 월 = 등록 연·월 + 24개월은 가정이다. 2년이 명부 등록일부터인지(EPS-TOPIK 합격·기능시험 기준이 아닌지), 만료일이 등록일과 같은 날인지 하루 앞인지 모른다. 실제 업종 전환 명단의 만료일이 2026-11-13~12-01에 몰려 있어(v4 [35]) 만료 월 단위 계산이 한 달 어긋날 수 있다. HRDK·이주청 원문으로 확인할 때까지 정확한 만료일 입력(`expiry_date_exact`)으로 보완한다.
+- [Q2] 경계 포함 여부: "at least 6 months after February 5, 2027"를 `만료 ≥ 2027-08-05`로, "born after January 1, 1992"를 `born_from = 1992-01-01`(포함)로 읽었다. 원문 의도가 다를 수 있다. 010이 인용구를 `born_from`·`born_to`(포함 경계)로 바꾸는 규칙과 함께 사용자가 확인한다.
+- [Q3] 229236 원문에는 "2026 EPS-TOPIK 합격 후 명부 등록 승인 중인 사람"도 대상으로 적혀 있다(v4 [4]). 이것이 효력 조건과 OR인지, 010이 같은 묶음의 `other`로 넣을지에 따라 A의 결과가 `not_eligible`에서 `needs_check`로 바뀐다(DT-020-41). 우리 사용자(2024·2025 등록자)에게는 해당하지 않으므로 `registration_pending` 같은 type을 더할지 010과 정하고, T-07 기대값에 반영한다.
+- [Q4] 업종 전환 공지는 "효력 만료가 가까운"만 적었다. 기본 6개월 창(`NEAR_EXPIRY_DEFAULT_MONTHS`)과 기준일=공지일은 v4 제안을 따른 값이다. 추정 조건은 자기 신고 `yes`에 밀린다(DT-020-33). 이 두 규칙을 사용자가 확인한다.
+- [Q5] `Industry` 값(제조업·건설업·농축산업·어업·서비스업)은 고용허가제 업종으로 알고 있는 것을 적었다. 2026년 기준 업종 목록과 조선업이 따로 있는지 확인이 필요하다.
+- [Q6] 나이 조건("aged 20–35", v4 [32])은 기준 날짜가 없으면 출생 범위로 바꿀 수 없어 지금은 `other`(`needs_check`)다. `age_range`(나이를 계산할 기준일 포함)를 더할지 정한다.
+- [Q7] 010(T-03)에 대한 가정: 공지에 `kind`·`verification`·`published_on`·`open_on`·`deadline`(포함, 날짜만)을 주고, 조건에 `type`·`group`·`params`·`evidence_quote`를 준다. 기본값 채우기(`inferred`)는 020이 하고 010은 원문에 없는 값을 `null`로 둔다. 마감이 바뀌면 010이 공지의 `deadline`을 새 값으로 바꾸고 020은 보낸 기록의 `deadline`과 비교해 알아챈다. 010 spec과 맞춰야 한다.
+- [Q8] 000 §3.3 API 표에 `PUT /me/notices/{id}/self-report`와 오류 코드 `profile_required`·`notice_not_found`·`registration_in_future`·`expiry_before_registration`를 더해야 한다(000 담당자가 고친다).
+- [Q9] 000은 발송 멱등 키를 030에 맡겼다. 020은 '보낸 기록'에 (사용자, 공지, kind, 그때의 `deadline`, 보낸 기준일)이 있다고 가정한다. 030이 이 필드를 저장하는지 확인한다.
+- [Q10] 이유 코드가 16개라 화면에 모두 UI 키로 두면 000의 50개 한도(REQ-000-23)를 많이 쓴다. 코드별 문장을 040이 어떻게 줄일지(예: 조건 type별 키 + 기준값 끼워 넣기) 정한다.
+- [Q11] `needs_check`에도 새 공지·D-7·D-2 알림을 보낸다. 명단 확인이 필요한 사람이 많으면 알림이 잦을 수 있다. 또 조건만 바뀌어 `not_eligible`이 `eligible`로 바뀐 경우는 '새 공지' 알림으로 간다(DT-020-50, 그 공지 기록이 없을 때). 이 정책을 사용자가 확인한다.
+- [Q12] EPS-TOPIK 점수 범위 0~200, `selected=true`면 모든 알림을 멈추는 것은 제안값이다.
+- [Q13] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 만료 구간 `expiry_window`, 등록 연·월 `registered_ym`, 조건 묶음 `condition_group`, 추정 조건 `inferred`, 자기 신고 `self_report`, 선발됨 `selected`, 공지 단계 `phase`(`upcoming`·`open`·`closed`), 알림 의도 `alert_intent`, 남은 일수 `days_left`, 경계 월 `boundary_month`.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-12 | Draft | 뼈대 생성 | |
+| 2026-12-12 | Draft | 본문 작성: 만료 구간, 조건 7종 평가, 묶음 조합, 공지 단계, 알림 의도 결정표, API·데이터 계약, 010 입력 가정 (coder(Claude)) | REQ-020-1~15, DT-020-1~5·10~41·45~47·50~60, AC-020-1~5 |
