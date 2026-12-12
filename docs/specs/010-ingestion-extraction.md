@@ -193,10 +193,58 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 - `live`·`snapshot` 공지의 날짜는 원문 해석값 그대로다(REQ-000-30). 010의 결과는 기준일에 따라 바뀌지 않는다(REQ-010-20).
 
 ## 4. 예외·폴백·보안 경계
+| 실패 | 처리 | 관련 |
+|---|---|---|
+| 목록 페이지(gov.uz 목록, t.me/s) 받기 실패 | 그 출처의 새 공지는 이번 실행에서 못 찾음. `list_fetch_failed` 기록, 이미 저장한 공지는 그대로 | REQ-010-1 |
+| 개별 페이지 받기 실패 | 최신 스냅샷 `[CACHED]`, 없으면 건너뜀 | DT-010-30·31 |
+| GitHub Actions 러너에서 gov.uz 접속이 막힘 | 위 두 행과 같음. 수집 위치 변경은 Q2 | [ADR-0001](../decisions/0001-tech-stack.md) 확인할 것 |
+| Qwen 장애·시간 초과·스키마 불일치 | 한 번 다시 시도 → `extract_failed`, 이전 유효 판 유지. 같은 본문은 캐시. 시연은 `--llm recorded` | REQ-010-9~11, DT-010-21 |
+| 검증 실패 | `held`, 발송·판정 안 함, 이전 유효 판 유지, 판단 과정 화면(050)에 이유 코드 표시 | DT-010-23~25, REQ-010-19 |
+
+보안 경계:
+- LLM 입력은 시스템 프롬프트와 공지 본문뿐이다. 사용자 프로필·telegram user id·명단 파일 내용은 넣지 않는다(REQ-000-28). 첨부 링크는 본문에서 지우고 따라가지 않는다(REQ-010-3).
+- 공지 본문은 바깥 글이라 LLM에게 지시하는 문장이 섞일 수 있다. LLM에는 도구가 없고, 출력은 스키마 밖 필드를 받지 않으며, 모든 값은 원문 인용 대조와 코드 해석을 거친다. 그래서 본문 속 지시가 판정·발송을 직접 바꾸지 못한다.
+- `demo_fixture`는 `demo:` 키만, `snapshot`은 실제 키만 받는다(REQ-010-6). 실제 공지의 날짜를 바꾼 픽스처를 만들지 않는다([constitution](../constitution.md) 5, [ADR-0003](../decisions/0003-demo-clock.md)).
+- 수집 요청에는 사용자·팀 정보를 넣지 않는다(일반 User-Agent).
 
 ## 5. 수락 기준
+- **AC-010-1** 조선 훈련 공지(229236) 리플레이가 원문대로 추출된다
+  - Given `fixtures/notices/real/229236/`(게시일 2026-10-06)과 녹화 `llm.json`이 있다
+  - When `pipeline --mode snapshot --llm recorded`를 돌린다
+  - Then 판은 `verified`이고 네트워크·LLM 호출이 0번이다. 접수 기간 인용 "Document submission — October 6–23"에서 `window_start=2026-10-06`, `window_end=2026-10-23`(DT-010-8·10), "at least 6 months after February 5, 2027 , meaning they are valid until August 2027"에서 `anchor_date=2027-02-05`, `min_months=6`(DT-010-14 일치), `min_score=80`, "born after January 1, 1992"에서 `birth_year_min=1992`, "born by December 31, 2006"에서 `birth_year_max=2006`, `deadline_may_change=true`다. 전체 값은 T-07의 `fixtures/expected/229236.extraction.json`과 같다
+- **AC-010-2** 업종 전환 공지(231352)는 명단 파일 없이 조건만 넘긴다
+  - Given `fixtures/notices/real/231352/`(게시일 2026-10-08, 본문에 명단 PDF 링크가 있음)과 녹화 `llm.json`이 있다
+  - When `pipeline --mode snapshot --llm recorded`를 돌린다
+  - Then 판은 `verified`이고 인용 "by 18 October"에서 `window_end=2026-10-18`(DT-010-8·17), `window_start=null`이다. 조건은 `on_list`, `industry`(`manufacturing`), `expiring_within_months`(`months=null`)이고, `body_text`에 PDF 링크가 없으며 그 링크로 요청을 보내지 않았다
+- **AC-010-3** LLM이 지어낸 날짜는 나가지 않는다
+  - Given `govuz:231352`의 1판이 `verified`(`window_end=2026-10-18`)이고, 원문이 바뀌어 새 해시가 됐으며, LLM이 본문에 없는 `window_quote` "by 25 October"를 낸다
+  - When `pipeline`을 돌린다
+  - Then 2판은 `held`(`window`, `quote_not_found`)이고 `NoticeEvent`가 생기지 않으며, `current_version=1`이고 `GET /notices/govuz:231352`는 1판 값을 준다
+- **AC-010-4** gov.uz가 막혀도 스냅샷으로 이어 간다
+  - Given `govuz:231352`의 스냅샷과 `verified` 판이 저장돼 있고 gov.uz 요청이 모두 시간을 넘긴다
+  - When `pipeline --mode live`를 돌린다
+  - Then 그 공지는 `source_kind=snapshot`이고 `GET /notices/govuz:231352`의 `snapshot_at`이 스냅샷 `fetched_at`이다(`[CACHED]` 표시, DT-000-13). LLM은 불리지 않고 CLI 종료 코드는 0이다
+- **AC-010-5** 마감 변경 이벤트는 한 번만 생긴다
+  - Given 1판이 `verified`(`window_end=2026-10-18`)이고, 원문이 "by 25 October"로 실제로 바뀌었다
+  - When `pipeline`을 두 번 돌린다
+  - Then 첫 실행에서 2판이 `verified`가 되고 `deadline_changed`(이전 2026-10-18, 새 2026-10-25)가 1건 생긴다. 두 번째 실행은 새 판·새 이벤트를 만들지 않는다
 
 ## 6. 테스트 매핑
+| ID | 테스트 |
+|---|---|
+| DT-010-1~6 | `backend/tests/ingest/test_quote_verify.py::test_quote_verify` (parametrize) |
+| DT-010-7~14 | `backend/tests/ingest/test_date_parse.py::test_parse_quote_date` (parametrize) |
+| DT-010-15~19 | `backend/tests/ingest/test_date_parse.py::test_bound_words` (parametrize) |
+| DT-010-20~27 | `backend/tests/ingest/test_version_status.py::test_version_status` (parametrize) |
+| DT-010-28~32 | `backend/tests/ingest/test_collect.py::test_collect_fallback` (parametrize) |
+| AC-010-1 | `backend/tests/replay/test_real_notices.py::test_shipbuilding_229236` |
+| AC-010-2 | `backend/tests/replay/test_real_notices.py::test_sector_switch_231352` |
+| AC-010-3 | `backend/tests/jobs/test_pipeline.py::test_fabricated_date_held` |
+| AC-010-4 | `backend/tests/jobs/test_pipeline.py::test_fetch_fail_uses_snapshot` |
+| AC-010-5 | `backend/tests/jobs/test_pipeline.py::test_deadline_changed_once` |
+| REQ-010-3·7 | `backend/tests/ingest/test_body_text.py::test_attachment_links_removed`, `backend/tests/llm/test_extract_input.py::test_only_body_sent` |
+| REQ-010-14 | `backend/tests/schemas/test_extraction_schema.py::test_no_date_fields` |
+| REQ-010-21 | `backend/tests/ingest/test_summary.py::test_summary_rejects_digits_and_cyrillic` |
 
 ## 7. 열린 질문
 
