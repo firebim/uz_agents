@@ -136,10 +136,80 @@
 | DT-020-60 | `false` | `> 90` 또는 `< 0` | 상관없음 | 없음 |
 
 ## 3. 인터페이스와 데이터 계약
-(작성 중)
+### 3.1 API (인증은 모두 initData, REQ-000-8)
+| 메서드·경로 | 요청 | 응답 |
+|---|---|---|
+| `GET /me` | - | 200 `MeResponse` (프로필이 없으면 `profile=null`, `expiry=null`) |
+| `PUT /me/profile` | `ProfileInput` | 200 `MeResponse` / 422 `invalid_request`·`registration_in_future`·`expiry_before_registration` |
+| `GET /opportunities?include_closed=false` | - | 200 `list[Opportunity]` / 409 `profile_required` |
+| `PUT /me/notices/{id}/self-report` | `SelfReportInput` | 200 `Opportunity` / 404 `notice_not_found` / 409 `profile_required` |
+
+`GET /opportunities` 정렬: 판정(`eligible` → `needs_check` → `not_eligible`), 단계(`open` → `upcoming` → `closed`), `deadline` 오름차순(`null`은 뒤), 공지 id. `include_closed=false`면 `closed`를 뺀다. `self-report` 경로는 000 §3.3 표에 아직 없다([Q8](#7-열린-질문)).
+
+### 3.2 데이터 계약 (Draft 동안 이 표가 계약)
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `Industry` | - | `manufacturing`\|`construction`\|`agriculture`\|`fishery`\|`service` ([Q5](#7-열린-질문)) |
+| `ProfileInput` | `registered_ym` | `str` `YYYY-MM`, 필수 (SPAS 명부 등록 연·월) |
+| | `expiry_date_exact` | `date \| null` (사용자가 아는 정확한 만료일) |
+| | `industry` | `Industry`, 필수 |
+| | `eps_topik_score`, `birth_year` | `int \| null` (0~200), `int \| null` (1900~기준일 연도) |
+| | `selected`, `lang` | `bool`(기본 `false`, 근로계약을 받았다고 스스로 표시), `Lang`(000) |
+| `ExpiryInfo` | `expiry_month`, `expiry_earliest`, `expiry_latest`, `exact`, `days_to_expiry` | `YYYY-MM`, `date`, `date`, `bool`, `int`(`expiry_earliest − today`) |
+| `MeResponse` | `profile`, `expiry` | `ProfileInput \| null`, `ExpiryInfo \| null` |
+| `SelfReportInput` | `on_list` | `yes`\|`no`\|`null` |
+| `ConditionResult` | `condition_id`, `type`, `group`, `result` | `str`, 조건 type, `int`, `pass`\|`fail`\|`unknown` |
+| | `code`, `threshold`, `user_value` | `str \| null`(이유 코드), `str \| null`(기준값: ISO 날짜·구간·숫자), `str \| null`(사용자 값: 만료 구간·출생 연도·점수·업종·신고) |
+| | `inferred`, `evidence_quote` | `bool`, `str` |
+| `Eligibility` | `status`, `codes` | `eligible`\|`not_eligible`\|`needs_check`, `list[str]` |
+| | `conditions`, `rules_version`, `evaluated_on`, `input_hash` | `list[ConditionResult]`, `str`, `date`(판정한 기준일, 기록용), `str` |
+| `NoticeBrief` | `id`, `title`, `source_kind`, `source_url` | `str`, `str`(사용자 언어, 010 요약), `SourceKind`, `str` |
+| | `published_on`, `open_on`, `deadline`, `phase`, `days_left` | `date`, `date \| null`, `date \| null`, `upcoming`\|`open`\|`closed`, `int \| null` |
+| `Opportunity` | `notice`, `eligibility`, `on_list` | `NoticeBrief`, `Eligibility`, `yes`\|`no`\|`null` |
+| `AlertIntent` | `user_id`, `kind` | `int`, `new_notice`\|`deadline_d7`\|`deadline_d2`\|`deadline_changed`\|`expiry_90d` |
+| | `notice_id`, `deadline`, `previous_deadline`, `days_left` | `str \| null`, `date \| null`, `date \| null`, `int \| null` |
+| | `status`, `codes`, `business_date` | 판정 결과 `\| null`, `list[str]`, `date` |
+| | `source_kind`, `source_url`, `expiry_earliest` | `SourceKind \| null`, `str \| null`, `date \| null`(`expiry_90d`일 때) |
+
+### 3.3 010에서 받는 입력 (가정, [Q7](#7-열린-질문))
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `NoticeForRules` | `id`, `kind`, `verification` | `str`, `opportunity`\|`info`, `passed`\|그 밖(010이 정함) |
+| | `published_on`, `open_on`, `deadline`, `source_kind`, `source_url` | `date`, `date \| null`, `date \| null`(접수 마지막 날, 포함), `SourceKind`, `str` |
+| `Condition` | `id`, `notice_id`, `type`, `group`, `params`, `evidence_quote` | `str`, `str`, 7종, `int`(같은 값끼리 OR), 아래 표, `str` |
+
+| type | `params` (날짜는 010이 인용구에서 코드로 해석한 값) |
+|---|---|
+| `validity_after` | `anchor_date: date \| null`, `months: int ≥ 0` — 만료 ≥ `add_months(anchor, months)` |
+| `expiring_within_months` | `anchor_date: date \| null`, `months: int ≥ 1 \| null` — anchor ≤ 만료 ≤ `add_months(anchor, months)` |
+| `on_list` | 없음 |
+| `birth_year_range` | `born_from: date \| null`, `born_to: date \| null` (포함 경계, 둘 중 하나 이상) |
+| `min_score` | `min_score: int` (EPS-TOPIK 점수) |
+| `industry` | `industries: list[Industry]` (1개 이상) |
+| `other` | 없음. 규칙으로 못 푸는 조건. `evidence_quote`가 "무엇을 확인할지"가 된다 |
+
+불변식:
+- `status == eligible`이면 `fail` 묶음이 없고 모든 묶음이 `pass`다(또는 조건 0개). `not_eligible`이면 `codes`에 `fail` 조건 코드나 `already_selected`가 있다. `needs_check`이면 `fail` 묶음이 없고 `unknown` 조건 코드가 하나 이상 있다.
+- 같은 (프로필, 공지, 조건, 자기 신고, `RULES_VERSION`)은 기준일과 상관없이 같은 `Eligibility`(`evaluated_on` 제외)를 낸다.
+- DB: 판정은 (user_id, notice_id)마다 1행, 자기 신고도 (user_id, notice_id)마다 1행이다.
+- `Opportunity.notice.source_url`과 공지가 있는 `AlertIntent.source_url`은 비어 있지 않다.
 
 ## 4. 예외·폴백·보안 경계
-(작성 중)
+| 상황 | 처리 | 관련 |
+|---|---|---|
+| 조건 params 깨짐·모르는 type | `other`로 보고 `unknown`. 공지 전체 판정은 계속 | REQ-020-9 |
+| 공지 `verification`이 `passed`가 아님 | 판정·알림 없음. 이전 판정은 지우지 않고 그대로 둔다 | REQ-020-3, 010 |
+| 프로필 없음 | 판정하지 않음. API는 409 | REQ-020-10 |
+| `deadline < open_on` (010 오류) | 단계 결정표대로 계산하고 경고 로그만 남긴다 | DT-020-45~47 |
+| `RULES_VERSION`이 바뀜 | `input_hash`가 달라져 다음 `pipeline`에서 모든 판정을 다시 계산한다 | REQ-020-7 |
+| `remind` cron이 하루 빠짐 | D-7·D-2를 '그날'이 아니라 '구간 안에서 아직 안 보냄'으로 정해 다음 실행이 따라잡는다 | DT-020-53·54·58 |
+
+보안·원칙 경계:
+- `backend/app/rules/`는 `backend/app/llm/`을 import하지 않는다. 프로필은 LLM으로 가지 않는다(REQ-000-28, [constitution](../constitution.md) 3). CI 금지 import 검사로 확인한다.
+- `eligible`은 "공지에 적힌 접수 조건에 맞음"만 뜻한다. 선발·합격 가능성을 말하거나 순위를 매기지 않는다([constitution](../constitution.md) 4). 문구는 030·040이 정한다.
+- 자기 신고는 사용자 본인의 표시일 뿐이고, 명단 파일을 받거나 대조하지 않는다([constitution](../constitution.md) 3).
+- `[DEMO]`·`snapshot` 공지도 같은 규칙으로 판정하고, 공지 날짜를 바꾸지 않는다([constitution](../constitution.md) 5).
+- 사용자 id는 검증된 initData에서만 꺼낸다. 경로의 `{id}`는 공지 id이고 남의 판정·신고를 읽거나 쓰지 못한다(000 §4).
 
 ## 5. 수락 기준
 (작성 중)
