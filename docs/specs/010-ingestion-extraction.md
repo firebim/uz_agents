@@ -247,8 +247,32 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | REQ-010-21 | `backend/tests/ingest/test_summary.py::test_summary_rejects_digits_and_cyrillic` |
 
 ## 7. 열린 질문
+**원문·출처 (T-07에서 확인)**
+- [Q1] gov.uz 이주청 영어 뉴스 목록의 정확한 URL, 개별 페이지에서 본문·게시일이 들어 있는 HTML 요소, t.me/s 미리보기의 게시 번호·게시 시각 요소를 모른다. 원문을 받을 때 확인해 수집 코드의 선택자로 정한다(000 Q5와 같은 작업).
+- [Q2] GitHub Actions 러너(미국 IP)에서 gov.uz가 열리는지 모른다([ADR-0001](../decisions/0001-tech-stack.md)). 막히면 수집만 다른 곳에서 돌리고 DB에 스냅샷을 넣는 방법을 따로 정해야 한다.
+- [Q3] 날짜·경계 해석은 영어(gov.uz `/en`)만 정했다. 러시아어·우즈벡어 달 이름과 경계 단어(예: '까지'에 해당하는 말)는 지어내지 않았다. 표를 현지 팀원이 채우기 전까지 gov.uz 링크가 없는 텔레그램 게시(`tme:` 공지, 우즈벡어·러시아어 본문)는 대부분 `date_unparseable`로 `held`가 된다. P0 범위에서 괜찮은지 사용자가 정한다.
+- [Q4] 229236 원문(v4 출처 4)에는 효력 조건 줄과 함께 "Those who successfully passed the 2026 EPS-TOPIK test, ... currently undergoing the approval process" 줄이 있다. 두 줄이 AND인지 OR(다른 대상군)인지 v4 인용만으로는 알 수 없다. T-07에서 원문 구조를 보고 정하며, OR이면 `alt_group`으로 넘긴다. AC-010-1 기대값도 그때 확정한다.
+
+**020과의 경계 (T-02와 맞출 것)**
+- [Q5] 231352는 효력 만료 시점을 숫자로 적지 않았다("validity period is approaching its end"). 010은 `expiring_within_months(months=null)`로 넘긴다. `null`일 때 쓸 기본 창(v4는 '공지일부터 6개월')은 020이 정한다.
+- [Q6] 조건 유형은 020 뼈대의 6개(`validity_after`, `expiring_within_months`, `on_list`, `birth_year_range`, `min_score`, `industry`)에 `other`를 더했다. `alt_group` 조합 의미(§3.3), 출생 연도 경계를 연 단위로 줄이는 규칙(DT-010-15~18), `Sector` 값 목록(EPS 업종 구분이 맞는지 확인 필요)을 020 작성자가 확인한다. 020 쪽 이름이 다르면 한쪽으로 맞춘다.
+- [Q7] `window_start`가 없으면 게시일부터 열린 것으로 본다고 적었다(§3.3). 020의 D-day·알림 시점 규칙과 맞는지 확인한다.
+
+**동작 선택 (사용자 확인)**
+- [Q8] 조건이 0개인 기회 공지를 `held`(`no_conditions`)로 둔 것은 '추출 누락으로 모두에게 보내는 것'을 막기 위해서다. 조건 없이 모두에게 열린 공지(예: EPS-TOPIK 접수)를 보내려면 관리자 승인 경로가 필요하다.
+- [Q9] `held` 판을 사람이 보고 승인하는 API가 없다. 지금은 050 판단 과정 화면에 이유만 보인다. 승인 API(예: `POST /admin/notices/{key}/approve`)를 둘지 사용자가 정한다. 두면 000 §3.3 표도 고친다.
+- [Q10] `is_opportunity=false`(`irrelevant`)를 LLM 판단 하나로 정한다. 기회 공지를 무관으로 잘못 고르면 놓친다. 대시보드에 `irrelevant` 목록을 보일지 050과 정한다.
+- [Q11] 숫자를 글자로 쓴 공지("six months")는 `number_not_in_quote`로 `held`가 된다. 영어 숫자 단어를 받을지 정한다.
+- [Q12] 한 인용에 두 경계가 있는 출생 조건("born between 1992 and 2006", 또는 229236의 두 줄을 한 인용으로 묶은 경우)은 지금 `bound_unknown`이다. 프롬프트는 경계마다 조건을 나누라고 지시한다. 범위 형식을 더할지 실제 공지를 더 보고 정한다.
+- [Q13] 제안값: 목록 20개, 요청 1초 간격·15초, LLM 60초·재시도 1번, 본문 20,000자, 인용 최소 10자, 연도 없는 날짜의 30일 되돌아보기, 요약 280자.
+
+**기술·문서**
+- [Q14] 연구실 Qwen4-35B가 `response_format=json_schema`를 지원하는지는 ADR-0001에서도 '가정'이다. 안 되면 JSON 모드 + Pydantic 검증(REQ-010-9)으로 바꾼다. 세팅할 때 확인한다.
+- [Q15] 000 §3.6 저장소 구조에 수집·검증 코드 위치가 없다. `backend/app/ingest/`(collect, body_text, quote_verify, date_parse)를 제안하며, 테스트 경로(§6)도 그 기준이다. 승인되면 000을 고친다. `POST /admin/jobs/pipeline`의 선택 본문 `PipelineRunRequest`(§3.1)도 000 §3.3에 반영할지 정한다.
+- [Q16] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 공지 키 `notice_key`, 본문 `body_text`, 판 `version`, 접수 기간 `window`(`window_start`·`window_end`), 게시일 `published_on`, 보류 `held`, 무관 공지 `irrelevant`, 대체 그룹 `alt_group`, 마감 변경 `deadline_changed`, 업종 `sector`, 기준일(효력 조건의) `anchor_date`.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-12 | Draft | 뼈대 생성 | |
+| 2026-12-12 | Draft | 본문 작성 (coder(Claude)): 수집·폴백, LLM 출력 스키마, 근거 인용 대조, 인용구 날짜·경계 해석, 판 상태·이벤트, 020 전달 계약, `GET /notices/{key}` | REQ-010-1~22, DT-010-1~32, AC-010-1~5 |
