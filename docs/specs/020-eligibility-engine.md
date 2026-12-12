@@ -54,7 +54,86 @@
 - **REQ-020-15** THE SYSTEM SHALL `Opportunity`와 공지가 있는 `AlertIntent`에 공지의 `source_kind`·`source_url`을 그대로 실어 030·040이 출처 표시를 붙이게 한다(REQ-000-30).
 
 ### 2.2 결정표
-(작성 중)
+**만료 구간** (REQ-020-4). 만료 월 = `registered_ym` + 24개월(명부 효력 2년, [Q1](#7-열린-질문)). 정확한 만료일을 넣으면 그 값이 우선한다.
+
+| ID | `registered_ym` | `expiry_date_exact` | 기준일 | 결과 | 이유 코드 |
+|---|---|---|---|---|---|
+| DT-020-1 | 2025-02 | 없음 | 2026-10-08 | 만료 월 2027-02, 구간 [2027-02-01, 2027-02-28] | - |
+| DT-020-2 | 2026-02 | 없음 | 2026-10-08 | 만료 월 2028-02, 구간 [2028-02-01, 2028-02-29] (윤년) | - |
+| DT-020-3 | 2025-02 | 2027-02-14 | 2026-10-08 | 구간 [2027-02-14, 2027-02-14] | - |
+| DT-020-4 | 2026-11 (기준일의 달보다 뒤) | 상관없음 | 2026-10-08 | 422 | `registration_in_future` |
+| DT-020-5 | 2025-02 | 2025-02-01 이전 날짜 | 상관없음 | 422 | `expiry_before_registration` |
+
+**조건 하나 평가** (REQ-020-8·9). 사용자 값이 구간 `[lo, hi]`일 때 "값 ≥ T"는 `lo ≥ T` → `pass`, `hi < T` → `fail`, 그 밖 → `unknown`이다. "값 ≤ T"는 `hi ≤ T` → `pass`, `lo > T` → `fail`, 그 밖 → `unknown`. 출생 연도 `Y`의 구간은 `[Y-01-01, Y-12-31]`이다. `anchor_date`가 `null`이면 공지 `published_on`을, `expiring_within_months`의 `months`가 `null`이면 `NEAR_EXPIRY_DEFAULT_MONTHS = 6`을 쓰고 조건을 `inferred`로 표시한다([Q4](#7-열린-질문)). 경계는 모두 포함이다.
+
+| ID | type · params | 규칙 | 사용자 값 | 평가 | 이유 코드 |
+|---|---|---|---|---|---|
+| DT-020-10 | `validity_after` anchor 2027-02-05, months 6 | 만료 ≥ T = 2027-08-05 | 만료 월 2027-09 | `pass` | - |
+| DT-020-11 | 위와 같음 | 위와 같음 | 만료 월 2027-08 | `unknown` | `validity_boundary_month` |
+| DT-020-12 | 위와 같음 | 위와 같음 | 만료 월 2027-02 | `fail` | `validity_too_short` |
+| DT-020-13 | 위와 같음 | 위와 같음 | 정확한 만료일 2027-08-05 | `pass` | - |
+| DT-020-14 | 위와 같음 | 위와 같음 | 정확한 만료일 2027-08-04 | `fail` | `validity_too_short` |
+| DT-020-15 | `validity_after` anchor 2026-08-31, months 6 | 만료 ≥ T = 2027-02-28 (말일 보정) | 정확한 만료일 2027-02-28 | `pass` | - |
+| DT-020-16 | `expiring_within_months` anchor 2026-10-08, months 6 | anchor ≤ 만료 ≤ T = 2027-04-08 | 만료 월 2026-12 | `pass` | - |
+| DT-020-17 | 위와 같음 | 위와 같음 | 만료 월 2027-04 | `unknown` | `expiry_window_boundary_month` |
+| DT-020-18 | 위와 같음 | 위와 같음 | 만료 월 2027-09 | `fail` | `expiry_not_near` |
+| DT-020-19 | 위와 같음 | 위와 같음 | 만료 월 2026-09 | `fail` | `already_expired` |
+| DT-020-20 | `expiring_within_months` anchor `null`, months `null`, 공지 `published_on` 2026-10-08 | `inferred`, T = 2027-04-08 | 만료 월 2027-02 | `pass` (`inferred=true`) | - |
+| DT-020-21 | `birth_year_range` 1992-01-01 ~ 2006-12-31 | born_from ≤ 생일 ≤ born_to | 1996 | `pass` | - |
+| DT-020-22 | 위와 같음 | 위와 같음 | 1991 | `fail` | `birth_out_of_range` |
+| DT-020-23 | `birth_year_range` 1992-06-01 ~ `null` | 위와 같음 | 1992 | `unknown` | `birth_boundary_year` |
+| DT-020-24 | `birth_year_range` 아무 값 | 위와 같음 | 없음 | `unknown` | `birth_year_missing` |
+| DT-020-25 | `min_score` 80 | 점수 ≥ 80 | 80 | `pass` | - |
+| DT-020-26 | 위와 같음 | 위와 같음 | 79 | `fail` | `score_below_min` |
+| DT-020-27 | 위와 같음 | 위와 같음 | 없음 | `unknown` | `score_missing` |
+| DT-020-28 | `industry` [`manufacturing`] | 업종 ∈ 목록 | `manufacturing` | `pass` | - |
+| DT-020-29 | 위와 같음 | 위와 같음 | `service` | `fail` | `industry_mismatch` |
+| DT-020-30 | `on_list` | 자기 신고 | `yes` | `pass` | - |
+| DT-020-31 | 위와 같음 | 위와 같음 | `no` | `fail` | `on_list_no` |
+| DT-020-32 | 위와 같음 | 위와 같음 | `null` | `unknown` | `on_list_unknown` |
+| DT-020-33 | `inferred` 조건 아무것 | 같은 공지 자기 신고 `yes`면 명단이 우선 | 평가가 `fail`·`unknown`이어도 | `pass` | - |
+| DT-020-34 | `other`, 모르는 type, params 빠짐 | - | 상관없음 | `unknown` | `unsupported_condition` |
+
+**결과 조합** (REQ-020-2). 묶음 평가: 묶음 안에 `pass`가 하나라도 있으면 `pass`, 모두 `fail`이면 `fail`, 그 밖은 `unknown`.
+
+| ID | `selected` | 조건 | 묶음 평가 | 결과 | 이유 코드(`codes`) |
+|---|---|---|---|---|---|
+| DT-020-35 | `true` | 상관없음 | - | `not_eligible` | `already_selected` |
+| DT-020-36 | `false` | 0개 | - | `eligible` | `no_conditions` |
+| DT-020-37 | `false` | 1개 이상 | 모두 `pass` | `eligible` | - |
+| DT-020-38 | `false` | 1개 이상 | `fail` 묶음이 하나라도 있음(다른 묶음이 `unknown`이어도) | `not_eligible` | `fail` 묶음 안 조건들의 코드 |
+| DT-020-39 | `false` | 1개 이상 | `fail` 없음, `unknown` 묶음 있음 | `needs_check` | `unknown` 묶음 안 조건들의 코드 |
+| DT-020-40 | `false` | 묶음 {`fail`, `pass`} + 나머지 `pass` | 그 묶음 `pass` | `eligible` | - |
+| DT-020-41 | `false` | 묶음 {`fail`, `unknown`} + 나머지 `pass` | 그 묶음 `unknown` | `needs_check` | 그 묶음의 `fail`·`unknown` 코드 |
+
+**공지 단계** (REQ-020-11). `open_on`·`deadline`이 `null`이면 그 비교는 건너뛴다.
+
+| ID | `deadline` | `open_on` | 단계 |
+|---|---|---|---|
+| DT-020-45 | `< today` | 상관없음 | `closed` |
+| DT-020-46 | `≥ today` 또는 `null` | `> today` | `upcoming` |
+| DT-020-47 | `≥ today` 또는 `null` | `≤ today` 또는 `null` | `open` |
+
+**알림 의도** (REQ-020-11~14). '현재 마감 기록'은 보낸 기록 중 `deadline`이 지금 공지 `deadline`과 같은 것, '보낸 날의 days_left'는 그 기록의 `deadline − 보낸 기준일`이다. 판정 열의 '대상'은 `eligible`·`needs_check`다.
+
+| ID | 판정 | 단계 | `days_left` | 보낸 기록 | 알림 의도 |
+|---|---|---|---|---|---|
+| DT-020-50 | 대상 | `open`·`upcoming` | 상관없음(`null` 포함) | 이 공지 기록 없음 | `new_notice` |
+| DT-020-51 | `not_eligible` | 상관없음 | 상관없음 | 상관없음 | 없음 |
+| DT-020-52 | 상관없음 | `closed` | - | 상관없음 | 없음 |
+| DT-020-53 | 대상 | `open`·`upcoming` | 3 ~ 7 | 현재 마감 기록 중 보낸 날의 `days_left ≤ 7`인 것 없음 | `deadline_d7` |
+| DT-020-54 | 대상 | `open`·`upcoming` | 0 ~ 2 | 현재 마감 기록 중 보낸 날의 `days_left ≤ 2`인 것 없음 | `deadline_d2` |
+| DT-020-55 | 대상 | `open`·`upcoming` | `null` | 상관없음 | D-7·D-2 없음 |
+| DT-020-56 | 대상 | `open`·`upcoming` | 상관없음 | 이 공지 기록이 있고, 모두 다른 `deadline` 값으로 보냄 | `deadline_changed` (이전·새 마감) |
+| DT-020-57 | 상관없음(`selected=true`) | 상관없음 | 상관없음 | 상관없음 | 없음(만료 알림 포함) |
+
+만료 알림은 공지와 상관없다. `d = expiry_earliest − today`.
+
+| ID | `selected` | `d` | 같은 `expiry_earliest`로 보낸 `expiry_90d` | 알림 의도 |
+|---|---|---|---|---|
+| DT-020-58 | `false` | 0 ~ 90 | 없음 | `expiry_90d` |
+| DT-020-59 | `false` | 0 ~ 90 | 있음 | 없음 |
+| DT-020-60 | `false` | `> 90` 또는 `< 0` | 상관없음 | 없음 |
 
 ## 3. 인터페이스와 데이터 계약
 (작성 중)
