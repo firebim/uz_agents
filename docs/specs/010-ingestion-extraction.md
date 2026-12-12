@@ -123,6 +123,74 @@
 | DT-010-32 | `snapshot`·`demo_fixture` | 받지 않음 | - | 픽스처를 스냅샷으로 저장(DT-010-28·29와 같은 해시 규칙) | 모드 값 | 새 해시일 때 |
 
 ## 3. 인터페이스와 데이터 계약
+Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 원본이 되고 `docs/contracts/`를 다시 생성한다([constitution](../constitution.md) 7). 새 환경변수는 없다. `LLM_BASE_URL`·`LLM_API_KEY`·`LLM_MODEL`·`DATABASE_URL`·`APP_ENV`(000 §3.5)만 쓰고, 이 spec의 제한값(20개, 15초, 60초, 20,000자, 280자, 10자, 30일)은 코드 상수다.
+
+### 3.1 작업 입력
+- CLI: `python -m app.jobs pipeline [--mode live|snapshot|demo_fixture] [--path DIR] [--llm live|recorded]`. 기본값은 `live`, `live`. `--path`는 `snapshot`·`demo_fixture`에서 필수다.
+- 대시보드: `POST /admin/jobs/pipeline`의 본문(선택) `PipelineRunRequest{mode, path, llm}`. 없으면 CLI 기본값과 같다. 응답은 000의 `JobAccepted`.
+- 픽스처 디렉터리 `fixtures/notices/{real|demo}/<이름>/`: `page.html`(원문 그대로), `meta.json`(`notice_key`, `source_url`, `source_kind`, `fetched_at`, `published_on`), `llm.json`(선택, 녹화한 `LlmExtraction`). 실제 공지 2건은 T-07이 만든다.
+
+### 3.2 LLM 출력 `LlmExtraction` (LLM에 보이는 스키마, 날짜 필드 없음)
+| 필드 | 타입 | 뜻 |
+|---|---|---|
+| `is_opportunity` | `bool` | SPAS 후보에게 신청·서류 제출 기간을 여는 공지인가 |
+| `title` | `str`(200자 이하) | 공지 제목 |
+| `window_quote` | `str \| null` | 접수 기간이나 마감을 담은 원문 인용 |
+| `deadline_may_change_quote` | `str \| null` | 일정이 바뀔 수 있다는 원문 인용 |
+| `conditions` | `list[LlmCondition]`(10개 이하) | 대상 조건 |
+| `documents` | `list[{quote: str}]`(15개 이하) | 내야 할 서류 인용 |
+| `submit_where_quote` | `str \| null` | 접수 장소 인용 |
+
+`LlmCondition` = `type`, `evidence_quote`, `alt_group`(`str \| null`), 그리고 아래 표의 파라미터(나머지는 `null`이어야 하며 어기면 REQ-010-9의 검증 실패).
+
+| `type` | LLM 파라미터 | 코드가 인용에서 해석 | 020에 넘기는 값 |
+|---|---|---|---|
+| `validity_after` | `min_months: int` | 완전 날짜 → `anchor_date` (DT-010-7~14) | `anchor_date`, `min_months` |
+| `expiring_within_months` | `months: int \| null` (공지에 숫자가 없으면 `null`) | 없음 | `months` |
+| `on_list` | 없음 | 없음 | 없음(사용자 자기 신고, 명단 파일은 보지 않음) |
+| `birth_year_range` | 없음 | 날짜 + 경계 단어 → 한쪽 경계 (DT-010-15~19) | `birth_year_min` 또는 `birth_year_max`. 양쪽 경계는 조건 2개 |
+| `min_score` | `min_score: int` | 없음 | `min_score` |
+| `industry` | `sector: Sector` | 없음 | `sector`(후보의 현재 명부 업종) |
+| `other` | `note: str`(200자 이하, 원문 요지) | 없음 | `note`(020이 `needs_check`) |
+
+`Sector` = `manufacturing` \| `construction` \| `agriculture` \| `fishery` \| `service` \| `shipbuilding` (Q6).
+
+### 3.3 020으로 넘기는 계약 `NoticeConditions` (`verified` 판에서만 만든다)
+| 필드 | 타입 |
+|---|---|
+| `notice_key`, `version` | `str`, `int` |
+| `source_kind`, `source_url` | `SourceKind`(000 §3.4), `str` |
+| `published_on` | `date \| null` |
+| `window_start`, `window_end` | `date \| null`(없으면 020·030은 게시일부터 열린 것으로 본다), `date` |
+| `deadline_may_change` | `bool` |
+| `conditions` | `list[Condition]` |
+| `documents` | `list[str]`(검증을 통과한 인용) |
+
+`Condition` = `type`, `alt_group`, `evidence_quote`, `anchor_date`, `min_months`, `months`, `birth_year_min`, `birth_year_max`, `min_score`, `sector`, `note`. 유형에 맞지 않는 필드는 `null`이다. 조합: `alt_group`이 `null`인 조건끼리는 AND, 같은 `alt_group` 안은 OR, 그룹과 그룹은 AND로 넘긴다(의미는 020이 정한다, Q4).
+
+이벤트 `NoticeEvent` = `notice_key`, `version`, `kind`(`notice_verified` \| `deadline_changed`), `old_window_end`, `new_window_end`, `created_at`(`RealClock`). `(notice_key, version, kind)`는 유일하다. 020은 이 이벤트로 새 공지·마감 변경 알림 시점을 정한다.
+
+### 3.4 저장
+| 테이블 | 키 | 주요 열 |
+|---|---|---|
+| `notices` | `notice_key` | `source_url`, `source_kind`, `title`, `current_version`(유효 판, `null` 가능), `latest_version`, `last_seen_at` |
+| `notice_snapshots` | `id` | `notice_key`, `content_hash`, `raw_html`, `body_text`, `source_kind`, `fetched_at`, `published_on` |
+| `notice_versions` | `(notice_key, version)` | `snapshot_id`, `status`(`verified`\|`held`\|`irrelevant`\|`extract_failed`), `extraction`(JSON), `conditions`(`NoticeConditions` JSON, `verified`만), `issues`(`list[VerificationIssue]`) |
+| `extraction_cache` | `(content_hash, prompt_version, model)` | `extraction`(JSON) |
+| `notice_summaries` | `(content_hash, lang)` | `text` |
+| `notice_events` | `(notice_key, version, kind)` | §3.3 |
+| `extraction_runs` | `id` | REQ-010-22의 기록 |
+
+`VerificationIssue` = `target`(`window` \| `conditions[i]` \| `documents[i]` \| `deadline_may_change`), `code`(§2.2 이유 코드), `severity`(`error` \| `warn`).
+
+### 3.5 API `GET /notices/{notice_key}` (인증 initData, 000 §3.3)
+- 200 `NoticeDetail` = `notice_key`, `title`, `summary`(사용자 `lang`, 없으면 `title`), `source_kind`, `source_url`, `snapshot_at`(`source_kind`가 `snapshot`일 때 `fetched_at`, 아니면 `null`), `published_on`, `window_start`, `window_end`, `deadline_may_change`, `conditions`(`Condition` 목록, 근거 인용 포함), `documents`, `submit_where`(인용 또는 `null`). 값은 유효 판에서만 가져온다.
+- 404 `notice_not_found`: 키가 없거나 유효 판이 없음(`held`·`extract_failed`만 있는 공지 포함). 개인 판정은 이 응답에 넣지 않는다(020·040의 `/opportunities`).
+
+불변식:
+- `verified` 판의 모든 날짜(`window_*`, `anchor_date`, `birth_year_*`)는 검증을 통과한 인용에서 코드가 해석한 값이다. `LlmExtraction` 스키마에는 `date`·`datetime` 필드가 없다.
+- `NoticeConditions`·`NoticeEvent`는 `verified` 판에서만 생긴다. `held` 판은 발송·판정으로 가지 않는다.
+- `live`·`snapshot` 공지의 날짜는 원문 해석값 그대로다(REQ-000-30). 010의 결과는 기준일에 따라 바뀌지 않는다(REQ-010-20).
 
 ## 4. 예외·폴백·보안 경계
 
