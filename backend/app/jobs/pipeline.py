@@ -76,6 +76,7 @@ __all__ = [
     "NotifyHook",
     "PipelineDeps",
     "PipelineInputError",
+    "PipelineNoticeError",
     "run_pipeline",
     "make_pipeline_job",
     "build_parser",
@@ -94,6 +95,7 @@ OutcomeStatus = Literal[
     "fetch_failed",
     "fixture_kind_mismatch",
     "fixture_invalid",
+    "failed",
 ]
 
 
@@ -127,6 +129,15 @@ EvaluateHook = Callable[[Sequence[NoticeForRules], BusinessDate], object]
 
 NotifyHook = Callable[[PipelineReport, BusinessDate], object]
 """030 notify step, after evaluate."""
+
+
+class PipelineNoticeError(Exception):
+    """Some notices failed with an unexpected error. The others were committed; the job
+    still ends as failed so the run record shows it (050 ``job_runs``)."""
+
+    def __init__(self, notice_ids: list[str]) -> None:
+        super().__init__("notice_failed")
+        self.notice_ids = notice_ids
 
 
 class PipelineInputError(Exception):
@@ -232,6 +243,10 @@ class _Run:
         llm = self.live_llm()
         if llm is None:
             return None, "llm_failed", "llm", model
+        # No DB transaction stays open during the (up to 2 x 60 s) LLM call. What is stored
+        # so far (notice row, snapshot) is safe on its own: a snapshot without a version is
+        # extracted again on the next run (DT-010-30, ``ingest``).
+        self.store.commit()
         try:
             extraction = extract_with_retry(llm, body_text)
         except LlmError:
@@ -357,8 +372,10 @@ class _Run:
         )
         previous_current = notice.current_version
         notice.latest_version = version
-        became_current = rules is not None
-        if became_current:  # REQ-010-18
+        # Every passed version becomes current (REQ-010-18), also an ``info`` version without
+        # a published date that is not handed to 020 (rules_input is None, 010 §3.3).
+        became_current = result.passed
+        if became_current:
             self._record_event(notice.id, version, previous_current, result, created)
             notice.current_version = version
             self._summaries(snapshot)
@@ -398,7 +415,7 @@ class _Run:
                 version=version,
                 kind="notice_verified",
                 old_deadline=None,
-                new_deadline=result.deadline,
+                new_deadline=result.deadline if result.kind == "opportunity" else None,
                 created_at=created,
             )
         else:
@@ -407,14 +424,15 @@ class _Run:
             if previous is not None and previous.rules_input is not None:
                 raw = previous.rules_input.get("deadline")
                 old = dt.date.fromisoformat(raw) if raw else None
-            if old == result.deadline:
+            new = result.deadline if result.kind == "opportunity" else None
+            if old == new:
                 return
             event = NoticeEvent(
                 notice_id=notice_id,
                 version=version,
                 kind="deadline_changed",
                 old_deadline=old,
-                new_deadline=result.deadline,
+                new_deadline=new,
                 created_at=created,
             )
         self.store.add_event(event)
@@ -462,7 +480,20 @@ class _Run:
             published_on=fixture.published_on,  # meta.json, unchanged (REQ-010-5)
         )
         snapshot_at = fixture.fetched_at if mode == "snapshot" else None
-        self.report.outcomes.append(self.ingest(item, source_kind=mode, snapshot_at=snapshot_at))
+        self._each(
+            fixture.notice_id, lambda: self.ingest(item, source_kind=mode, snapshot_at=snapshot_at)
+        )
+
+    def _each(self, notice_id: str, step: Callable[[], NoticeOutcome]) -> None:
+        """Process and commit one notice. An unexpected error rolls back only that notice."""
+        try:
+            outcome = step()
+            self.store.commit()
+        except Exception as exc:
+            self.store.rollback()
+            logger.error("notice_failed notice_id=%s error=%s", notice_id, type(exc).__name__)
+            outcome = NoticeOutcome(notice_id, "failed", reason_codes=[type(exc).__name__])
+        self.report.outcomes.append(outcome)
 
     def run_live(self) -> None:
         """REQ-010-1·4, DT-010-28~31."""
@@ -473,8 +504,9 @@ class _Run:
             listing = list_live(fetcher)
             self.report.list_failures = listing.list_failures
             for item in listing.items:
-                self.report.outcomes.append(self._live_item(fetcher, item))
+                self._each(item.notice_id, lambda item=item: self._live_item(fetcher, item))
         finally:
+            fetcher.close()
             if client is not None:
                 client.close()
 
@@ -528,7 +560,9 @@ def run_pipeline(
 ) -> PipelineReport:
     """Run collect -> extract -> verify -> store, then the evaluate and notify hooks.
 
-    Each notice is committed on its own so one bad notice does not undo the others.
+    Each notice is committed on its own so one bad notice does not undo the others, and no
+    transaction is open during LLM calls. Notices that failed unexpectedly make the run
+    raise :class:`PipelineNoticeError` after the hooks ran for the others.
     ``business`` is the run's business date; only the hooks use it (REQ-010-20).
     """
     _check_request(request, deps.fixtures_dir)
@@ -553,6 +587,9 @@ def run_pipeline(
         len(report.outcomes),
         report.llm_calls,
     )
+    failed = [o.notice_id for o in report.outcomes if o.status == "failed"]
+    if failed:
+        raise PipelineNoticeError(failed)
     return report
 
 
@@ -609,6 +646,8 @@ def _request_from_args(args: argparse.Namespace, fixtures_dir: Path) -> Pipeline
         raise PipelineInputError("recorded_needs_fixture_mode")  # REQ-010-11
     if args.mode != "live" and not args.path:
         raise PipelineInputError("path_required")
+    if args.mode == "live" and args.path:
+        raise PipelineInputError("path_not_allowed")  # same rule as PipelineRunRequest
     path = None
     if args.mode != "live":
         try:

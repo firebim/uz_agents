@@ -368,3 +368,80 @@ def test_pipeline_rejects_kind_mismatch_and_continues(tmp_path):
         ("fixture_kind_mismatch", ["fixture_kind_mismatch"])
     ]
     assert world.notice() is None
+
+
+# --- r1 review regressions -------------------------------------------------------------------
+
+
+@pytest.mark.spec("REQ-010-5")
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source_url": None},
+        {"source_url": ""},
+        {"source_url": "   "},
+        {"fetched_at": None},
+        {"fetched_at": ""},
+        {"fetched_at": 20261213},
+        {"published_on": ""},
+        {"published_on": 5},
+    ],
+)
+def test_fixture_meta_must_have_text_values(tmp_path, change):
+    """r1 [S3]: null or blank meta values are refused, not turned into "None"."""
+    directory = copy_real_fixture(tmp_path, "231352", **change)
+    with pytest.raises(FixtureError) as err:
+        load_fixture(directory, "snapshot")
+    assert err.value.code == "fixture_invalid"
+
+
+@pytest.mark.spec("REQ-010-3")
+def test_redirect_to_attachment_is_refused():
+    """r1 [S3]: redirects are checked before they are followed."""
+    import httpx
+
+    pdf = "https://api-portal.gov.uz/uploads/130/2026/10/08/list_media_.pdf"
+    requested: list[str] = []
+
+    def handler(request):
+        requested.append(str(request.url))
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": pdf})
+        return httpx.Response(200, text="pdf bytes")
+
+    fetcher = Fetcher(httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None)
+    with pytest.raises(FetchError) as err:
+        fetcher.get("https://gov.uz/start")
+    assert err.value.reason == "attachment_refused"
+    assert requested == ["https://gov.uz/start"]
+
+
+def test_redirects_are_followed_and_limited():
+    import httpx
+
+    def handler(request):
+        if request.url.path == "/old":
+            return httpx.Response(301, headers={"location": "/en/migration/news/view/1"})
+        if request.url.path == "/loop":
+            return httpx.Response(302, headers={"location": "/loop"})
+        return httpx.Response(200, text="ok")
+
+    fetcher = Fetcher(httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None)
+    assert fetcher.get("https://gov.uz/old") == "ok"
+    assert fetcher.requested[-1] == "https://gov.uz/en/migration/news/view/1"
+    with pytest.raises(FetchError) as err:
+        fetcher.get("https://gov.uz/loop")
+    assert err.value.reason == "too_many_redirects"
+
+
+def test_fetcher_closes_only_its_own_client():
+    """r1 [S2]: a client created by the fetcher is closed; an injected one is left open."""
+    import httpx
+
+    own = Fetcher(sleep=lambda _: None)
+    own.close()
+    assert own._client.is_closed
+    injected = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    Fetcher(injected).close()
+    assert not injected.is_closed
+    injected.close()

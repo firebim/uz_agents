@@ -63,17 +63,20 @@ def ensure_summaries(
     """Make and cache missing summaries keyed by ``(content_hash, lang)``.
 
     Only the body goes to the LLM. Rejected or failed summaries are not cached, so readers
-    fall back to ``html_title``.
+    fall back to ``html_title``. The store is committed before the LLM calls so no DB
+    transaction stays open while waiting for the LLM.
     """
     out: dict[Lang, str | None] = {}
+    missing: list[Lang] = []
     for lang in LANGUAGES:
         cached = store.get_summary(content_hash, lang)
-        if cached is not None:
-            out[lang] = cached
-            continue
-        if llm is None:
-            out[lang] = None
-            continue
+        out[lang] = cached
+        if cached is None:
+            missing.append(lang)
+    if llm is None or not missing:
+        return out
+    store.commit()
+    for lang in missing:
         try:
             text = llm.summarize(body_text, lang).strip()
         except LlmError as exc:
@@ -85,6 +88,9 @@ def ensure_summaries(
             logger.info("summary_rejected lang=%s reason=%s", lang, reason)
             out[lang] = None
             continue
-        store.put_summary(content_hash, lang, text)
         out[lang] = text
+    for lang in missing:  # write after all LLM calls
+        text = out[lang]
+        if text is not None:
+            store.put_summary(content_hash, lang, text)
     return out

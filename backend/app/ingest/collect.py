@@ -94,8 +94,15 @@ class FetchError(Exception):
         self.reason = reason
 
 
+MAX_REDIRECTS = 5
+
+
 class Fetcher:
-    """Sequential GETs with a pause between requests. Never requests attachment links."""
+    """Sequential GETs with a pause between requests. Never requests attachment links.
+
+    Redirects are followed by hand so every target is checked before it is requested: a
+    redirect to an attachment link is refused (REQ-010-3).
+    """
 
     def __init__(
         self,
@@ -104,6 +111,7 @@ class Fetcher:
         interval: float = REQUEST_INTERVAL_SECONDS,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._owns_client = client is None
         self._client = client or httpx.Client()
         self._interval = interval
         self._sleep = sleep
@@ -116,21 +124,34 @@ class Fetcher:
         if not self._first and self._interval > 0:
             self._sleep(self._interval)
         self._first = False
-        self.requested.append(url)
-        try:
-            response = self._client.get(
-                url,
-                headers={"User-Agent": USER_AGENT},
-                timeout=REQUEST_TIMEOUT_SECONDS,
-                follow_redirects=True,
-            )
-        except httpx.TimeoutException:
-            raise FetchError("timeout") from None
-        except httpx.HTTPError:
-            raise FetchError("connection_error") from None
-        if not 200 <= response.status_code < 300:
-            raise FetchError(f"http_{response.status_code}")
-        return response.text
+        for _ in range(MAX_REDIRECTS + 1):
+            self.requested.append(url)
+            try:
+                response = self._client.get(
+                    url,
+                    headers={"User-Agent": USER_AGENT},
+                    timeout=REQUEST_TIMEOUT_SECONDS,
+                    follow_redirects=False,
+                )
+            except httpx.TimeoutException:
+                raise FetchError("timeout") from None
+            except httpx.HTTPError:
+                raise FetchError("connection_error") from None
+            if response.is_redirect:
+                location = response.headers.get("location", "")
+                url = str(response.url.join(location))
+                if not location or is_attachment_link(url):
+                    raise FetchError("attachment_refused" if location else "bad_redirect")
+                continue
+            if not 200 <= response.status_code < 300:
+                raise FetchError(f"http_{response.status_code}")
+            return response.text
+        raise FetchError("too_many_redirects")
+
+    def close(self) -> None:
+        """Close the HTTP client if this fetcher created it."""
+        if self._owns_client:
+            self._client.close()
 
 
 def govuz_view_url(number: str | int) -> str:
@@ -337,6 +358,11 @@ def _parse_datetime(value: str) -> dt.datetime:
     return stamp.astimezone(dt.UTC)
 
 
+def _text(value: object) -> bool:
+    """A non-blank JSON string (``null``, numbers and ``""`` are not)."""
+    return isinstance(value, str) and bool(value.strip())
+
+
 def load_fixture(directory: Path, mode: SourceKind) -> FixtureInput:
     """Read one fixture directory and check its id against the mode (REQ-010-6)."""
     try:
@@ -350,12 +376,17 @@ def load_fixture(directory: Path, mode: SourceKind) -> FixtureInput:
     is_demo = notice_id.startswith("demo:")
     if (mode == "demo_fixture") != is_demo:
         raise FixtureError("fixture_kind_mismatch")  # REQ-010-6
+    source_url = meta.get("source_url")
+    fetched_raw = meta.get("fetched_at")
+    published_raw = meta.get("published_on")
+    if not _text(source_url) or not _text(fetched_raw):
+        raise FixtureError("fixture_invalid")
+    if published_raw is not None and not _text(published_raw):
+        raise FixtureError("fixture_invalid")
     try:
-        source_url = str(meta["source_url"])
-        fetched_at = _parse_datetime(str(meta["fetched_at"]))
-        published_raw = meta.get("published_on")
+        fetched_at = _parse_datetime(fetched_raw)
         published_on = dt.date.fromisoformat(published_raw) if published_raw else None
-    except (KeyError, ValueError, TypeError):
+    except (ValueError, TypeError):
         raise FixtureError("fixture_invalid") from None
     try:
         page = parse_govuz_page(raw_html)

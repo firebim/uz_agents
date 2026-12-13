@@ -383,3 +383,153 @@ def test_run_pipeline_rejects_bad_request(tmp_path):
     world = World(tmp_path)
     with pytest.raises(PipelineInputError):
         world.run(PipelineRunRequest(mode="snapshot", path="nope", llm="recorded"))
+
+
+# --- r1 review regressions -------------------------------------------------------------------
+
+
+def info_answer() -> dict:
+    return {
+        "is_opportunity": False,
+        "window_quote": None,
+        "deadline_may_change_quote": None,
+        "submit_where_quote": None,
+        "conditions": [],
+        "documents": [],
+    }
+
+
+def page_without_date() -> str:
+    html = page_html("231352").replace("2026-10-08 21:25:00", "")  # no published date
+    return html.replace("Share this with your friends", "Tell your friends")
+
+
+@pytest.mark.spec("DT-010-22")
+@pytest.mark.spec("REQ-010-18")
+def test_info_without_published_on_becomes_current(tmp_path):
+    """r1 [R3]: a passed ``info`` version is current even when it is not handed to 020."""
+    world = World(tmp_path)
+    world.first_version()  # v1 opportunity, deadline 2026-10-18
+    world.web.pages[VIEW] = page_without_date()
+    world.llm.answers = [info_answer()]
+    world.llm.summaries = {"en": "Notice about the service sector"}
+    report = world.run()
+    assert [(o.version, o.kind, o.verification, o.became_current) for o in report.outcomes] == [
+        (2, "info", "passed", True)
+    ]
+    with world.store() as store:
+        assert store.get_notice(ID).current_version == 2
+        assert store.latest_snapshot(ID).published_on is None
+        assert store.get_version(ID, 2).rules_input is None
+        assert store.rules_input(ID) is None  # not handed to 020 (010 §3.3)
+        events = [(e.version, e.kind, e.old_deadline, e.new_deadline) for e in store.events(ID)]
+        assert events[-1] == (2, "deadline_changed", D("2026-10-18"), None)
+        assert store.notice_title(ID, "en") == "Notice about the service sector"
+    assert report.rules_inputs == []  # the old opportunity is no longer current
+    assert world.api().get(f"/notices/{ID}").status_code == 404
+
+
+@pytest.mark.spec("DT-010-22")
+def test_new_info_notice_without_published_on(tmp_path):
+    world = World(tmp_path)
+    world.web.pages[VIEW] = page_without_date()
+    world.llm.answers = [info_answer()]
+    world.run()
+    with world.store() as store:
+        notice = store.get_notice(ID)
+        assert (notice.current_version, notice.latest_version) == (1, 1)
+        assert [(e.kind, e.new_deadline) for e in store.events(ID)] == [("notice_verified", None)]
+        assert store.list_rules_inputs() == []
+
+
+def test_one_failing_notice_does_not_undo_the_others(tmp_path, monkeypatch):
+    """r1 [S2]: notices are committed one by one; an unexpected error fails the job."""
+    from app.jobs import pipeline as pipeline_module
+
+    world = World(tmp_path)
+    other = "https://gov.uz/en/migration/news/view/229236"
+    world.web.pages[GOVUZ_LIST] = govuz_list_html("229236", "231352")
+    world.web.pages[other] = page_html("229236")
+    world.llm.answers = [recorded("229236"), answer()]
+    original = pipeline_module.verify_version
+
+    def broken(**kw):
+        if kw["notice_id"] == ID:
+            raise RuntimeError("boom")
+        return original(**kw)
+
+    monkeypatch.setattr(pipeline_module, "verify_version", broken)
+    with pytest.raises(pipeline_module.PipelineNoticeError) as err:
+        world.run()
+    assert err.value.notice_ids == [ID]
+    with world.store() as store:
+        assert store.get_notice("govuz:229236").current_version == 1
+        notice = store.get_notice(ID)
+        # The snapshot was committed before the LLM call; the version was rolled back and is
+        # made on the next run (DT-010-30 recovery).
+        assert notice is not None and notice.current_version is None
+        assert store.versions(ID) == []
+    monkeypatch.setattr(pipeline_module, "verify_version", original)
+    world.llm.answers = [answer()]
+    world.run()
+    with world.store() as store:
+        assert store.get_notice(ID).current_version == 1
+
+
+def test_no_transaction_open_during_llm_calls(tmp_path, monkeypatch):
+    """r1 [S2]: the session is committed before extraction and summary calls."""
+    sessions: list[Session] = []
+    original_init = NoticeStore.__init__
+
+    def init(self, session):
+        sessions.append(session)
+        original_init(self, session)
+
+    monkeypatch.setattr(NoticeStore, "__init__", init)
+    seen: list[bool] = []
+
+    class Spy(FakeLlm):
+        def extract(self, body_text):
+            seen.append(any(s.in_transaction() for s in sessions))
+            return super().extract(body_text)
+
+        def summarize(self, body_text, lang):
+            seen.append(any(s.in_transaction() for s in sessions))
+            return super().summarize(body_text, lang)
+
+    world = World(tmp_path)
+    world.llm = Spy(answer(), summaries={"en": "Switch to the service sector"})
+    world.run()
+    assert seen == [False] * 5  # one extraction, four summaries
+
+
+@pytest.mark.spec("REQ-010-11")
+def test_cli_live_with_path_is_rejected(cli_world):
+    code = main(
+        ["--mode", "live", "--path", "231352"],
+        environ=ENV,
+        engine=cli_world.engine,
+        deps=cli_world.deps(),
+    )
+    assert code == 2
+
+
+@pytest.mark.spec("REQ-010-10")
+def test_broken_cache_entry_is_replaced(tmp_path):
+    """r1 [S4]: a cache row that no longer validates is overwritten by the new answer."""
+    from app.ingest.body_text import parse_govuz_page
+
+    world = World(tmp_path)
+    chash = parse_govuz_page(page_html("231352")).content_hash
+    from app.ingest.store import create_notice_tables
+    from app.llm.prompts import PROMPT_VERSION
+
+    create_notice_tables(world.engine)
+    with world.store() as store:
+        store.put_cached_extraction(chash, PROMPT_VERSION, "qwen-test", {"broken": True})
+    world.llm.answers = [answer()]
+    report = world.run()
+    assert report.outcomes[0].extraction_source == "llm"
+    with world.store() as store:
+        cached = store.get_cached_extraction(chash, PROMPT_VERSION, "qwen-test")
+        assert cached is not None and cached["window_quote"] == WINDOW_18

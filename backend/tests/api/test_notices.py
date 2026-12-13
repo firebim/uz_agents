@@ -154,3 +154,20 @@ def test_build_detail_skips_info():
     )
     view = notices_api.NoticeView(rules, "T", None, [], None)
     assert notices_api.build_notice_detail(view, "en", lambda n, lang: None) is None
+
+
+def test_auth_kept_when_lang_dependency_is_replaced(engine):
+    """r1 [S4]: the route itself depends on the user, not only through ``get_notice_lang``."""
+    from fastapi import HTTPException
+
+    def no_user():
+        raise HTTPException(status_code=401)
+
+    app = FastAPI()
+    app.include_router(notices_api.router)
+    app.dependency_overrides[notices_api.get_notice_reader] = lambda: notices_api.SqlNoticeReader(
+        engine
+    )
+    app.dependency_overrides[notices_api.get_notice_lang] = lambda: "en"
+    app.dependency_overrides[get_current_user] = no_user
+    assert TestClient(app).get("/notices/govuz:229236").status_code == 401

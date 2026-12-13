@@ -66,8 +66,14 @@ CASES = [
     case(
         "DT-010-23",
         extraction=llm_output(window_quote="Those born after January 1, 1992", conditions=[SCORE]),
-        expected=("opportunity", "held", "window_missing", []),
+        expected=("opportunity", "held", None, [("window", "window_missing")]),
         variant="-only-lower-bound",
+    ),
+    case(
+        "DT-010-23",
+        extraction=llm_output(window_quote="   ", conditions=[SCORE]),
+        expected=("opportunity", "held", None, [("window", "quote_missing")]),
+        variant="-blank-quote",
     ),
     case(
         "DT-010-24",
@@ -234,3 +240,32 @@ def test_duplicate_conditions_kept_once():
     )
     assert [c.type for c in result.conditions] == ["min_score", "birth_year_range"]
     assert [c.group for c in result.conditions] == [1, 2]
+
+
+@pytest.mark.spec("DT-010-26")
+def test_reason_codes_have_no_duplicates():
+    result = verify_version(
+        notice_id="govuz:1",
+        body_text=BODY,
+        published_on=None,
+        extraction=llm_output(window_quote=WINDOW, conditions=[SCORE, BIRTH]),
+    )
+    # The yearless window fails for the missing published date and the hold is the same code.
+    assert [i.code for i in result.issues] == ["published_on_missing"]
+    assert result.hold_reason == "published_on_missing"
+    assert result.reason_codes == ["published_on_missing"]
+
+
+@pytest.mark.spec("DT-010-25")
+def test_window_issue_kept_with_condition_errors():
+    result = verify_version(
+        notice_id="govuz:1",
+        body_text=BODY,
+        published_on=P,
+        extraction=llm_output(
+            window_quote="Those born after January 1, 1992",
+            conditions=[llm_condition("other", "not in the body at all")],
+        ),
+    )
+    assert result.verification == "held"
+    assert result.reason_codes == ["window_missing", "quote_not_found"]

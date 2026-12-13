@@ -57,7 +57,11 @@ for _i, _name in enumerate(
     _MONTHS[_name] = _i
     _MONTHS[_name[:3]] = _i
 
-_MONTH = r"(?<![a-z])(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")(?![a-z])\.?"
+_MONTH = r"(?<![a-z])(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")(?![a-z])"
+# After a month name: an abbreviation dot (``Oct.23``) or whitespace, never nothing, so
+# identifiers such as ``May2`` are not dates.
+_AFTER_MONTH = r"(?:\.\s*|\s+)"
+_YEAR_SEP = r"(?:,\s*|\s+)"
 _DAY = r"(?<![0-9])([0-9]{1,2})(?:st|nd|rd|th)?(?![0-9a-z])"
 _DAY2 = r"([0-9]{1,2})(?:st|nd|rd|th)?(?![0-9a-z])"
 _YEAR = r"([0-9]{4})(?![0-9])"
@@ -69,14 +73,24 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "month_day",
         re.compile(
-            _MONTH + r"\s*" + _DAY + r"(?:\s*-\s*" + _DAY2 + r")?" + r"(?:,?\s*" + _YEAR + r")?"
+            _MONTH
+            + _AFTER_MONTH
+            + _DAY
+            + r"(?:\s*-\s*"
+            + _DAY2
+            + r")?(?:"
+            + _YEAR_SEP
+            + _YEAR
+            + r")?"
         ),
     ),
     (
         "day_month",
-        re.compile(_DAY + r"(?:\s*-\s*" + _DAY2 + r")?\s*" + _MONTH + r"(?:,?\s*" + _YEAR + r")?"),
+        re.compile(
+            _DAY + r"(?:\s*-\s*" + _DAY2 + r")?\s+" + _MONTH + r"\.?(?:" + _YEAR_SEP + _YEAR + r")?"
+        ),
     ),
-    ("month_year", re.compile(_MONTH + r",?\s*" + _YEAR)),
+    ("month_year", re.compile(_MONTH + r"(?:\.\s*|,?\s+)" + _YEAR)),
 )
 
 _RANGE_JOINERS = frozenset({"-", "to", "until", "till"})
@@ -174,13 +188,28 @@ def _need_published(published_on: dt.date | None) -> dt.date:
     return published_on
 
 
-def _resolve_yearless(month: int, day: int, published_on: dt.date | None) -> dt.date:
-    """DT-010-8·9: ``P``'s year if not earlier than ``P - 30 days``, else the next year."""
+def _check_month_day(month: int, day: int) -> None:
+    if not (1 <= month <= 12 and 1 <= day <= 31):
+        raise DateParseError("date_unparseable")  # DT-010-11
+
+
+def _yearless_year(month: int, day: int, published_on: dt.date | None) -> int:
+    """DT-010-8·9: the year for a yearless (month, day), chosen *before* building the date.
+
+    ``P``'s year when that date would not be earlier than ``P - 30 days``, else the next
+    year. Comparing (month, day) pairs means ``February 29`` can land in a leap year chosen
+    by the rule; a day that does not exist in the chosen year then fails (DT-010-11).
+    """
     p = _need_published(published_on)
-    candidate = _make(p.year, month, day)
-    if candidate >= p - dt.timedelta(days=YEAR_LOOKBACK_DAYS):
-        return candidate
-    return _make(p.year + 1, month, day)
+    _check_month_day(month, day)
+    cutoff = p - dt.timedelta(days=YEAR_LOOKBACK_DAYS)
+    if cutoff.year < p.year:  # every day of P's year is after the cutoff
+        return p.year
+    return p.year if (month, day) >= (cutoff.month, cutoff.day) else p.year + 1
+
+
+def _resolve_yearless(month: int, day: int, published_on: dt.date | None) -> dt.date:
+    return _make(_yearless_year(month, day, published_on), month, day)
 
 
 def _single(m: DateMention, published_on: dt.date | None) -> dt.date:
@@ -195,27 +224,31 @@ def _range(
     last: tuple[int, int, int | None],
     published_on: dt.date | None,
 ) -> tuple[dt.date, dt.date]:
-    """DT-010-10 year rules for a range given as (month, day, year|None) pairs."""
+    """DT-010-10 year rules for a range given as (month, day, year|None) pairs.
+
+    Years are decided from the (month, day) order first and the dates are built once, so a
+    side without a year can land on ``February 29`` of a leap year.
+    """
     (m1, d1, y1), (m2, d2, y2) = first, last
+    _check_month_day(m1, d1)
+    _check_month_day(m2, d2)
+    end_not_before_start = (m2, d2) >= (m1, d1)
     if y1 is not None and y2 is not None:
-        start, end = _make(y1, m1, d1), _make(y2, m2, d2)
+        year1, year2 = y1, y2
     elif y1 is None and y2 is not None:
-        end = _make(y2, m2, d2)
-        start = _make(y2, m1, d1)
-        if start > end:
-            start = _make(y2 - 1, m1, d1)
+        # The end's year applies to the start; one year earlier if the start would follow
+        # the end.
+        year2 = y2
+        year1 = y2 if end_not_before_start else y2 - 1
     elif y1 is not None and y2 is None:
-        # The year given on one side applies to the other. The side without a year moves
-        # when that would put the end before the start.
-        start = _make(y1, m1, d1)
-        end = _make(y1, m2, d2)
-        if end < start:
-            end = _make(y1 + 1, m2, d2)
+        # The start's year is kept as written; the end (no year) moves to the next year
+        # when it would come before the start.
+        year1 = y1
+        year2 = y1 if end_not_before_start else y1 + 1
     else:
-        start = _resolve_yearless(m1, d1, published_on)
-        end = _make(start.year, m2, d2)
-        if end < start:
-            end = _make(start.year + 1, m2, d2)
+        year1 = _yearless_year(m1, d1, published_on)
+        year2 = year1 if end_not_before_start else year1 + 1
+    start, end = _make(year1, m1, d1), _make(year2, m2, d2)
     if end < start:
         raise DateParseError("date_unparseable")  # DT-010-11
     return start, end
@@ -267,12 +300,13 @@ def parse_quote_date(
     if kind == "range":
         if not allow_range:
             raise DateParseError("date_ambiguous")  # DT-010-13: range outside the window
-        if len(parts) == 1:  # same-month day range
+        if len(parts) == 1:  # same-month day range: one year for both days
             m = parts[0]
             assert m.day is not None and m.day_end is not None
-            start, end = _range(
-                (m.month, m.day, m.year), (m.month, m.day_end, m.year), published_on
-            )
+            if m.day_end < m.day:
+                raise DateParseError("date_unparseable")  # DT-010-11: end before start
+            start = _single(m, published_on)
+            end = _make(start.year, m.month, m.day_end)
         else:
             a, b = parts
             assert a.day is not None and b.day is not None
@@ -284,7 +318,10 @@ def parse_quote_date(
     if validity_months is not None and month_years:
         if len(month_years) > 1:
             raise DateParseError("date_ambiguous")
-        expected = add_months(value, validity_months)
+        try:
+            expected = add_months(value, validity_months)
+        except (ValueError, OverflowError):
+            raise DateParseError("date_unparseable") from None
         my = month_years[0]
         if (expected.year, expected.month) != (my.year, my.month):
             raise DateParseError("date_inconsistent")  # DT-010-14

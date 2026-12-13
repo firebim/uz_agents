@@ -145,11 +145,11 @@ class VersionResult:
 
     @property
     def reason_codes(self) -> list[str]:
-        """Error reason codes then the hold reason, for logs and the dashboard."""
+        """Error reason codes then the hold reason, first occurrence order, no duplicates."""
         codes = [i.code for i in self.issues if i.severity == "error"]
         if self.hold_reason:
             codes.append(self.hold_reason)
-        return codes
+        return list(dict.fromkeys(codes))
 
 
 def _issue(target: str, code: str, severity: Literal["error", "warn"]) -> VerificationIssue:
@@ -203,12 +203,14 @@ def verify_version(
     result = VersionResult("opportunity", "held")
     _verify_warn_items(extraction, normalized_body, result)
 
-    # Window (DT-010-23).
+    # Window (DT-010-23). Only an absent quote (null) is a hold without an issue; any
+    # quote the LLM gave is checked and every failure is an issue on "window", so 050 can
+    # show the quote check from the issues alone.
     window_ok = False
-    if extraction.window_quote is None or not extraction.window_quote.strip():
-        window_hold: str | None = "window_missing"
+    window_hold: str | None = None
+    if extraction.window_quote is None:
+        window_hold = "window_missing"
     else:
-        window_hold = None
         check = verify_quote(extraction.window_quote, normalized_body)
         if not check.ok:
             result.issues.append(_issue("window", check.code or "", "error"))
@@ -220,8 +222,8 @@ def verify_version(
             except DateParseError as exc:
                 result.issues.append(_issue("window", exc.code, "error"))
             else:
-                if result.deadline is None:
-                    window_hold = "window_missing"
+                if result.deadline is None:  # e.g. only a lower bound ("from 12 October")
+                    result.issues.append(_issue("window", "window_missing", "error"))
                 else:
                     window_ok = True
 

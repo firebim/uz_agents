@@ -175,6 +175,12 @@ class NoticeStore:
                 session.rollback()
                 raise
 
+    def commit(self) -> None:
+        self.session.commit()
+
+    def rollback(self) -> None:
+        self.session.rollback()
+
     # --- notices / snapshots -----------------------------------------------------------
 
     def get_notice(self, notice_id: str) -> NoticeRow | None:
@@ -256,16 +262,17 @@ class NoticeStore:
     def put_cached_extraction(
         self, content_hash: str, prompt_version: str, model: str, extraction: dict[str, Any]
     ) -> None:
-        if self.session.get(ExtractionCacheRow, (content_hash, prompt_version, model)):
-            return
-        self.session.add(
-            ExtractionCacheRow(
+        row = self.session.get(ExtractionCacheRow, (content_hash, prompt_version, model))
+        if row is None:
+            row = ExtractionCacheRow(
                 content_hash=content_hash,
                 prompt_version=prompt_version,
                 model=model,
                 extraction=extraction,
             )
-        )
+        else:  # replace a broken entry with the new answer
+            row.extraction = extraction
+        self.session.add(row)
         self.session.flush()
 
     def get_summary(self, content_hash: str, lang: str) -> str | None:
@@ -379,11 +386,14 @@ class NoticeStore:
         return snapshot.html_title if snapshot is not None else None
 
     def notice_title(self, notice_id: str, lang: Lang) -> str:
-        """Summary in ``lang`` for the current version, else ``html_title`` (REQ-010-21)."""
+        """Summary in ``lang`` for the current version, else ``html_title`` (REQ-010-21).
+
+        The stored summary is checked again with the same rule as ``GET /notices/{id}``.
+        """
+        from app.ingest.summary import display_title  # summary imports this module
+
         row = self.current_version_row(notice_id)
         if row is None:
             return notice_id
-        summary = self.get_summary(row.content_hash, lang)
-        if summary:
-            return summary
-        return self.html_title(notice_id) or notice_id
+        html_title = self.html_title(notice_id) or notice_id
+        return display_title(self.get_summary(row.content_hash, lang), lang, html_title)

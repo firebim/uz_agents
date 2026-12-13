@@ -133,6 +133,7 @@ def build_notice_detail(
     )
 
 
+UserDep = Annotated[CurrentUser, Depends(get_current_user)]
 ReaderDep = Annotated[NoticeReader, Depends(get_notice_reader)]
 LangDep = Annotated[Lang, Depends(get_notice_lang)]
 CalendarDep = Annotated[CalendarUrlBuilder, Depends(get_calendar_url_builder)]
@@ -145,10 +146,13 @@ CalendarDep = Annotated[CalendarUrlBuilder, Depends(get_calendar_url_builder)]
 )
 def get_notice(
     notice_id: str,
+    _user: UserDep,
     reader: ReaderDep,
     lang: LangDep,
     calendar_url: CalendarDep,
 ) -> NoticeDetail | JSONResponse:
+    # ``_user`` keeps initData auth on this route even if ``get_notice_lang`` is replaced
+    # by a profile lookup that no longer depends on the user.
     view = reader.notice_view(notice_id, lang)
     detail = build_notice_detail(view, lang, calendar_url) if view is not None else None
     if detail is None:
