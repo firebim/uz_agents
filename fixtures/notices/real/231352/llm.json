@@ -1,0 +1,33 @@
+{
+  "is_opportunity": true,
+  "window_quote": "contact the Migration Agency branch in your area of residence by 18 October",
+  "deadline_may_change_quote": null,
+  "submit_where_quote": "contact the Migration Agency branch in your area of residence",
+  "conditions": [
+    {
+      "type": "on_list",
+      "evidence_quote": "If your name is on the list and you wish to switch to the service sector",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "expiring_within_months",
+      "evidence_quote": "whose registration validity period is approaching its end",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "industry",
+      "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": ["manufacturing"]
+    }
+  ],
+  "documents": []
+}
