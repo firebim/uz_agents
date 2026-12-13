@@ -87,4 +87,18 @@
 4. **유효한 `on_list` 조건만 명단 우선(`DT-020-33`)·자기신고 허용 (`d1eb657`, T-12 r1 S2)**
    - **이유:** `params`가 깨져 `other`로 강등된 `on_list` 조건이 명단 우선 우회 경로가 되지 않도록 `has_on_list_condition`에서 `parse_params(c) is not None`까지 함께 확인한다.
 
-*(T-13 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
+### T-13: 공지 수집·추출·검증 파이프라인 (`1589283`, `6c85887`)
+1. **연도 먼저 결정 후 날짜 생성(`_yearless_year` + `_range`) (`date_parse.py`, T-13 r1 R1·R2)**
+   - **이유:** `date(p.year, month, day)`를 먼저 만들어 비교하면 평년 말(`P=2027-12-15`)에 윤년(`2028-02-29`)을 가리키는 `"by February 29"`가 실패한다. `(month, day)` 선후와 `P - 30일` 컷오프로 대상 연도를 먼저 정한 뒤 `_make`를 한 번만 호출해 윤년·평년 규칙(`DT-010-9·10`)을 예외 분기 없이 구현했다.
+   - **추가 판단:** 시작일만 연도가 있는 범위(`"December 20, 2026 - January 10"`)가 역전되면 명시된 시작 연도를 바꾸지 않고 연도 없는 종료일을 `y1 + 1`로 이동(원문 날짜 비변경 원칙 준수), 같은 달 일 범위 역전(`"October 23-6"`)은 즉시 `date_unparseable`로 거절했다.
+2. **LLM 호출 전 공지 단위 DB 커밋 + 기존 미추출 스냅샷 복구(`DT-010-30`) 재사용 (`pipeline.py`, `summary.py`, T-13 r1 S2)**
+   - **이유:** Postgres에서 최대 60초 LLM 호출·HTTP 대기 동안 트랜잭션을 열어 두면 커넥션 풀·락 경합이 커지고 뒤 공지 예외가 앞 공지까지 롤백한다. 별도 `pending` 상태를 늘리지 않고 LLM 호출 전 스냅샷을 커밋하되, 중간 크래시 시 다음 실행이 버전 없는 스냅샷을 감지해 재추출하는 기존 복구 규칙(`DT-010-30`)에 맡겼다.
+   - **대안:** 별도 `extracting` 상태 컬럼 도입(상태 기계 복잡화) 또는 전체 배치 단일 트랜잭션(장시간 락 위험).
+3. **`recorded` 모드 캐시 미기록·요약 생략 & 본문 복귀(A→B→A) v3 생성+캐시 재사용 (`pipeline.py`)**
+   - **이유:** 녹화본(`--llm recorded`)을 `extraction_cache`에 쓰면 수기/픽스처 응답이 실제 `LLM_MODEL` 캐시를 오염시키고 `050`의 `extraction_source`를 `cache`로 가릴 수 있다. 또한 본문이 A→B→A로 되돌아가면 새 버전(v3)을 기록해 이력을 보존하되, `(content_hash, prompt_version, model)` 캐시로 중복 LLM 호출을 막았다.
+4. **수동 리다이렉트 추적(`MAX_REDIRECTS=5`)으로 첨부 링크 3xx 우회 차단 (`collect.py`, T-13 r1 S3)**
+   - **이유:** `httpx`의 `follow_redirects=True`는 3xx 목적지가 `.pdf`/`.xlsx`/`/uploads/` 첨부 파일이어도 자동 내려받을 위험이 있다. 리다이렉트를 수동 추적해 매 홉마다 `is_attachment_link`를 검사함으로써 [constitution](../constitution.md) 3(첨부파일 절대 미다운로드)을 강화했다.
+5. **Non-null `window_quote` 실패 시 `VerificationIssue` 강제 기록 (`verify.py`, T-13 r1 R4)**
+   - **이유:** `050`의 `QuoteCheck`가 `010`의 `VerificationIssue`만으로 계산되므로, `window_quote is None`일 때만 이슈 없는 보류(`absent`)로 두고 공백 문자열(`quote_missing`)·하한만 있는 문구(`window_missing`)는 반드시 `error` 이슈를 남겨 `passed` 오표시를 막았다.
+
+*(T-14 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*

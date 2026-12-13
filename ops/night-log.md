@@ -52,3 +52,6 @@
 | 2026-12-14 01:08 | T-14 | 구현 완료 · Claude 한도 감지 | coder-t-14(8fe06b2) 커밋 완료: pytest 546 passed, ruff ok; 직후 Claude 5h 한도 도달(누적 1회, 03:20 초기화) |
 | 2026-12-14 01:18 | T-13 | 리뷰 1회차 FIX · 한도 대기 | R1~R4 수정 요청 전달 (ops/reviews/T-13-r1.md), Claude 03:20 자동 재개 대기 |
 | 2026-12-14 01:18 | - | Gemini 5시간 한도 대기 전환 | agy usage Gemini 주간 35% / 5시간 3% (초기화 2026-12-13T18:49:18Z = 03:49 KST); watchdog 대기 후 03:51 재개 예정 |
+| 2026-12-14 03:51 | T-13 | 리뷰 2회차 요청 | 한도 초기화 후 재개(Gemini 주간 36% / 5시간 99%); coder-t-13(6c85887) 03:26 수정 완료(pytest 596 passed, ruff ok) |
+| 2026-12-14 03:55 | T-13 | 리뷰 2회차 PASS · 병합·회귀 통과 | ops/reviews/T-13-r2.md, 메인 회귀 596 pytest+ruff 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 35% / 5시간 94%) |
+| 2026-12-14 03:55 | T-14 | 리뷰 1회차 요청 | reviewer /clear 후 ops/reviews/T-14-r1.md 요청 (coder-t-14 8fe06b2, pytest 546 passed, ruff ok) |
