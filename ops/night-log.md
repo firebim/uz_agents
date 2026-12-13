@@ -36,3 +36,7 @@
 | 2026-12-13 17:27 | - | 야간 실행 종료 (§6-1) | T-01~T-07 전원 리뷰 PASS (승인 대기), ops/morning-report.md 작성 및 ops/DONE 생성 |
 | 2026-12-14 00:01 | - | 1단계 야간 실행 시작 | 브랜치 night/2026-12-14, 시작 agy usage: Gemini 주간 58% / 5시간 90%, watchdog 재가동 |
 | 2026-12-14 00:01 | T-10 | 코더 시작 | coder-t-10, 브랜치 task/T-10 (뼈대 + schemas SSOT + docs/contracts + .env.example) |
+| 2026-12-14 00:12 | T-10 | 리뷰 1회차 요청 | coder-t-10(ed131a5) 완료: pytest 79 passed, ruff ok, vitest 2 passed, web build ok (Gemini 주간 55% / 5시간 80%) |
+| 2026-12-14 00:17 | T-10 | 리뷰 1회차 PASS · 병합·회귀 통과 | ops/reviews/T-10-r1.md, 메인 회귀 79 pytest+ruff+2 vitest+build 통과 (Gemini 주간 53% / 5시간 72%) |
+| 2026-12-14 00:18 | T-11 | 코더 시작 | coder-t-11, 브랜치 task/T-11 (Wave 2, T-12와 2병렬) |
+| 2026-12-14 00:18 | T-12 | 코더 시작 | coder-t-12, 브랜치 task/T-12 (Wave 2, T-11과 2병렬) |
