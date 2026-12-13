@@ -47,7 +47,7 @@
 - **REQ-030-8** WHEN 인증을 통과한 미니앱 요청(REQ-000-8)의 initData `user.allows_write_to_pm`이 `true`이면 THE SYSTEM SHALL DT-030-5·6을 적용한다([Q1](#7-열린-질문)).
 
 **발송**
-- **REQ-030-9** WHEN `pipeline` notify 단계나 `remind`가 020에서 알림 의도를 받으면 THE SYSTEM SHALL 설정된 `Notifier`의 `plan`으로 발송 묶음을 만들고, 묶음의 의도마다 DT-030-10~16으로 선점하고, 선점된 의도가 1개 이상인 묶음만 `deliver`로 보내 결과를 선점된 행에만 DT-030-20~25대로 기록하며, 실행 끝에 `NotifyReport`를 로그와 작업 기록에 남긴다. 선점은 `INSERT … ON CONFLICT (dedupe_key) DO NOTHING`과 조건부 `UPDATE`의 영향 행 수로 판단해, 동시에 도는 `pipeline`·`remind` 중 하나만 이긴다.
+- **REQ-030-9** WHEN `pipeline` notify 단계나 `remind`가 020에서 알림 의도를 받으면 THE SYSTEM SHALL 설정된 `Notifier`의 `plan`으로 발송 묶음을 만들고, 묶음의 의도마다 DT-030-10~16으로 선점하고, 선점된 의도가 1개 이상인 묶음만 `deliver`로 보내 결과를 선점된 행에만 DT-030-20~26대로 기록하며, 실행 끝에 `NotifyReport`를 로그와 작업 기록에 남긴다. 선점은 `INSERT … ON CONFLICT (dedupe_key) DO NOTHING`과 조건부 `UPDATE`의 영향 행 수로 판단해, 동시에 도는 `pipeline`·`remind` 중 하나만 이긴다.
 - **REQ-030-10** THE SYSTEM SHALL 알림을 `Notifier` 인터페이스(§3.2)로만 보내고, 구현은 환경변수 `NOTIFIER_MODE`(`dm`·`channel`·`log`)만 바꿔 코드 수정 없이 고르게 한다(REQ-000-29, [constitution](../constitution.md) 8).
 - **REQ-030-11** WHEN 공지가 있는 의도를 보내기 직전이면 THE SYSTEM SHALL 공지를 다시 읽어 `kind=opportunity`·`verification=passed`·`source_url` 있음과 `source_kind=snapshot`이면 `snapshot_at` 있음(DT-000-13·14)을 확인하고, 아니면 선점·발송 없이 리포트의 `notice_not_sendable`로 센다([constitution](../constitution.md) 2).
 - **REQ-030-12** THE SYSTEM SHALL `claimed_at`·`sent_at`을 `RealClock`(UTC)으로, `business_date`를 그 실행의 `BusinessClock.today()`로 기록한다(REQ-000-1·3).
@@ -90,7 +90,7 @@
 | DT-030-12 | `sent`·`unknown` | 상관없음 | 보내지 않음 | `skipped_duplicate` |
 | DT-030-13 | `pending`, 신선 | 상관없음 | 보내지 않음(다른 실행이 보내는 중) | `skipped_duplicate` |
 | DT-030-14 | `pending`, 10분 지남 | 상관없음 | `unknown`(`sent_at`=`claimed_at`)으로 바꾸고 보내지 않음 | `unknown` |
-| DT-030-15 | `blocked`, 또는 `failed`이고 `attempts` < 3 | `allowed`(차단이 풀림) | `pending`, `attempts`+1, `claimed_at` 갱신 후 다시 보냄 | - |
+| DT-030-15 | `blocked`(DM 행만 생김), 또는 `failed`이고 `attempts` < 3 | `allowed`(DM이면 차단이 풀림) | `pending`, `attempts`+1, `claimed_at` 갱신 후 다시 보냄 | - |
 | DT-030-16 | `failed`이고 `attempts` ≥ 3, 또는 `failed_permanent` | 상관없음 | 보내지 않음 | `skipped_failed` |
 
 **텔레그램 응답** (REQ-030-9). 요청 시간 한도는 10초다.
@@ -98,7 +98,8 @@
 | ID | 응답 | 행 `status` | `sent_at` | 그 밖 | 리포트 |
 |---|---|---|---|---|---|
 | DT-030-20 | 200 `ok=true` | `sent` | 요청 시각 | `telegram_message_id` 저장 | `sent` |
-| DT-030-21 | 403 | `blocked` | `null` | DM이면 DT-030-7. 채널이면 `error_code=channel_forbidden` 로그 | `blocked` |
+| DT-030-21 | 403, 받는 곳이 DM | `blocked` | `null` | DT-030-7 | `blocked` |
+| DT-030-26 | 403, 받는 곳이 채널(봇이 채널에 못 씀) | `failed_permanent` | `null` | `error_code=channel_forbidden`. DT-030-16에서 멈춰 다시 보내지 않음 | `failed` |
 | DT-030-22 | 429, `retry_after` ≤ 30초, 이 묶음 첫 429 | (판단 보류) | - | `retry_after`만큼 기다려 같은 실행에서 한 번 더 보내고 그 응답에 이 표를 다시 적용 | - |
 | DT-030-23 | 429(30초 초과, 두 번째, `retry_after`가 없거나 양의 정수가 아님), 5xx, 요청을 보내기 전 연결 실패 | `failed` | `null` | 다음 실행이 DT-030-15로 다시 보냄 | `failed` |
 | DT-030-24 | 시간 초과, 요청을 보낸 뒤 연결 끊김 | `unknown` | 요청 시각 | 이미 갔을 수 있어 다시 보내지 않음 | `unknown` |
@@ -151,13 +152,14 @@
 class Notifier(Protocol):
     mode: Literal["dm", "channel", "log"]
     def plan(self, intents: list[AlertIntent], ctx: RenderContext) -> list[Delivery]: ...
-    def deliver(self, delivery: Delivery) -> DeliveryResult: ...  # 텔레그램 응답 → DT-030-20~25
+    def deliver(self, delivery: Delivery) -> DeliveryResult: ...  # 텔레그램 응답 → DT-030-20~26
 ```
-선점·기록(DT-030-10~25)은 `Notifier` 밖의 `notify/dispatcher.py`가 모든 모드에 똑같이 한다. `RenderContext`는 기준일, `clock_source`, 공지·프로필 읽기 함수를 담는다.
+선점·기록(DT-030-10~26)은 `Notifier` 밖의 `notify/dispatcher.py`가 모든 모드에 똑같이 한다. `RenderContext`는 기준일, `clock_source`, 공지·프로필 읽기 함수를 담는다.
 - **`TelegramDM`**(`dm`, 기본): 의도 1개 = 묶음 1개, 받는 곳 `dm:{user_id}`, `sendMessage`. 버튼은 `web_app` 인라인 버튼이고 공지 알림이면 `{MINIAPP_URL}?notice={url 인코딩한 notice_id}`, 아니면 `MINIAPP_URL`이다.
 - **`TelegramChannel`**(`channel`): (`notice_id`, `kind`, `deadline`, `previous_deadline`, 사용자 만료 월)이 같은 의도를 묶어 `TELEGRAM_CHANNEL_MAP[만료 월]` 채널에 1개 보낸다. 만료 월이 지도에 없으면 보내지 않고 `skipped_channel_unmapped`로 센다. 언어는 `uz`, 버튼은 `url` 버튼이다(공지 알림은 `{TELEGRAM_MINIAPP_LINK}?startapp=n-…`, 만료 알림은 `TELEGRAM_MINIAPP_LINK`).
   - 공지 알림: 판정 줄을 빼고(묶음 안 사람마다 다름) 제목줄 앞에 `channel.intro`를 넣는다. 만료 알림(`expiry_90d`): 만료 월(`expiry_earliest`의 `YYYY-MM`)로 묶고 본문은 `channel.expiry_intro`만 쓴다. 정확한 만료일·남은 일수 같은 개인 값은 넣지 않는다.
-  - 같은 글을 두 번 올리지 않도록, 선점된 사용자 의도가 1개 이상이면 채널 글 키 `post_key`(§3.3)를 DT-030-10~16으로 선점한다. 글을 새로 선점했으면 올리고 그 결과(DT-030-20~25)를 글 행과 선점한 사용자 행에 같이 적는다. 글이 이미 `sent`·`unknown`이면 다시 올리지 않고 선점한 사용자 행만 그 글의 `telegram_message_id`로 `sent`(`sent_at`=이번 실행 시각)로 적는다. 글이 신선한 `pending`이면 선점한 사용자 행을 지워 다음 실행에 맡기고, 글이 DT-030-16 상태면 사용자 행을 `failed_permanent`로 적는다.
+  - 같은 글을 두 번 올리지 않도록, 선점된 사용자 의도가 1개 이상이면 채널 글 키 `post_key`(§3.3)를 DT-030-10~16으로 선점한다. 선점 결과에 따라 이번에 선점한 사용자 행(`pending`)을 이렇게 마감한다. ⓐ 글을 새로 선점함(DT-030-10·15): 올리고 그 결과(DT-030-20~26)를 글 행과 사용자 행에 같이 적는다. ⓑ 글이 이미 `sent`: 올리지 않고 사용자 행을 `sent`(`telegram_message_id` 복사, `sent_at`=이번 실행 시각)로. ⓒ 글이 이미 `unknown`이거나 이번 선점에서 DT-030-14로 `unknown`이 됨: 올리지 않고 사용자 행을 `unknown`(`telegram_message_id=null`, `sent_at`=이번 실행 시각)으로(보낸 기록이라 020이 다시 내지 않음). ⓓ 글이 신선한 `pending`: 사용자 행을 지워 다음 실행에 맡긴다. ⓔ 글이 DT-030-16 상태: 사용자 행을 `failed_permanent`(글의 `error_code` 복사)로.
+  - `NotifyReport`는 사용자 행(의도) 단위로 센다: ⓐ는 DT-030-20~26의 리포트 열, ⓑ는 `sent`, ⓒ는 `unknown`, ⓓ는 `skipped_duplicate`, ⓔ는 `skipped_failed`다. ⓑ·ⓒ처럼 텔레그램 호출 없이 기존 글로 기록한 행은 `reused_channel_post`에도 센다.
 - **`LogNotifier`**(`log`): 보내지 않고 만든 메시지를 로그에 남기며 DT-030-20처럼 `sent`로 기록한다(`telegram_message_id=null`). 개발·시험 전용(REQ-030-22).
 
 ### 3.3 데이터 계약 (Draft 동안 이 표가 계약)
@@ -173,9 +175,9 @@ class Notifier(Protocol):
 | | `status`, `attempts` | `pending`\|`sent`\|`unknown`\|`failed`\|`failed_permanent`\|`blocked`, `int` |
 | | `claimed_at`, `sent_at`, `telegram_message_id`, `error_code` | `datetime`, `datetime \| null`, `int \| null`, `str \| null` |
 | `NotifyReport` | `run_id`, `business_date`, `notifier_mode` | `str`, `date`, `NotifierMode` |
-| | `sent`, `unknown`, `failed`, `blocked`, `skipped_duplicate`, `skipped_no_dm`, `skipped_failed`, `skipped_channel_unmapped`, `notice_not_sendable` | `int` |
+| | `sent`, `unknown`, `failed`, `blocked`, `skipped_duplicate`, `skipped_no_dm`, `skipped_failed`, `skipped_channel_unmapped`, `notice_not_sendable`, `reused_channel_post` | `int` |
 | `ChannelPost` (DB `channel_posts`) | `post_key`(유일), `chat_id`, `business_date` | `str`, `int`, `date` |
-| | `status`, `attempts`, `claimed_at`, `sent_at`, `telegram_message_id`, `error_code` | `SentAlert`와 같음 |
+| | `status`, `attempts`, `claimed_at`, `sent_at`, `telegram_message_id`, `error_code` | `SentAlert`와 같음(채널 403은 `blocked`가 아니라 `failed_permanent`, DT-030-26) |
 | `TelegramUpdateSeen` (DB `telegram_updates`) | `update_id`, `received_at` | `int`(PK), `datetime` |
 
 `dedupe_key`: 공지 알림은 `n:{user_id}:{notice_id}:{kind}:{deadline 또는 -}:{business_date}`, 만료 알림은 `e:{user_id}:{expiry_earliest}`다. 공지 알림 키에 `business_date`를 넣어 같은 날 동시 실행은 하나로 막고, 다른 날 마감이 되돌아가 다시 바뀌는 경우(AC-020-4)는 막지 않는다([Q10](#7-열린-질문)). `post_key`: 공지 알림은 `c:{chat_id}:{notice_id}:{kind}:{deadline 또는 -}`, 만료 알림은 `c:{chat_id}:expiry_90d:{만료 월}`다(날짜가 없어 나중에 온보딩한 사용자 때문에 같은 글을 다시 올리지 않음).
@@ -252,14 +254,14 @@ class Notifier(Protocol):
 - **AC-030-5** 설정만 바꿔 묶음 채널로 보낸다
   - Given 같은 코드, `NOTIFIER_MODE=channel`, `TELEGRAM_CHANNEL_MAP={"2027-02": -1001}`, 같은 공지에 대한 `new_notice` 의도 3개(만료 월 2027-02인 사용자 2명 `eligible`·`needs_check`, 2027-03인 사용자 1명)
   - When notify가 돈다
-  - Then `sendMessage`는 chat -1001에 1번이고, 본문에 `channel.intro`(2027-02)와 원문 링크가 있고 판정 줄·사용자 정보가 없으며 버튼은 `url` 버튼이다. `SentAlert` 2행이 같은 `telegram_message_id`를 갖고, 2027-03 사용자는 `skipped_channel_unmapped=1`이다. 그 뒤 만료 월 2027-02인 사용자가 새로 온보딩해 같은 의도가 생기면 `sendMessage`는 0번이고 그 사용자 행은 기존 글의 `telegram_message_id`로 `sent`다
+  - Then `sendMessage`는 chat -1001에 1번이고, 본문에 `channel.intro`(2027-02)와 원문 링크가 있고 판정 줄·사용자 정보가 없으며 버튼은 `url` 버튼이다. `SentAlert` 2행이 같은 `telegram_message_id`를 갖고, 2027-03 사용자는 `skipped_channel_unmapped=1`이다. 그 뒤 만료 월 2027-02인 사용자가 새로 온보딩해 같은 의도가 생기면 `sendMessage`는 0번이고 그 사용자 행은 기존 글의 `telegram_message_id`로 `sent`(리포트 `sent=1`, `reused_channel_post=1`)다. 기존 글이 `unknown`이었다면 그 행도 `unknown`이다. 다른 경우로, 채널이 403을 주면 글과 사용자 행이 `failed_permanent`(`channel_forbidden`)가 되고, 다음 실행에서 텔레그램 호출은 0번이다
 
 ## 6. 테스트 매핑
 | ID | 테스트 |
 |---|---|
 | DT-030-1~7 | `backend/tests/notify/test_dm_status.py::test_dm_status_transitions` (parametrize) |
 | DT-030-10~16 | `backend/tests/notify/test_claim.py::test_claim` (parametrize) |
-| DT-030-20~25 | `backend/tests/notify/test_delivery.py::test_telegram_response` (parametrize) |
+| DT-030-20~26 | `backend/tests/notify/test_delivery.py::test_telegram_response` (parametrize) |
 | DT-030-30~34 | `backend/tests/notify/test_render.py::test_blocks_by_kind` (parametrize) |
 | DT-030-40~46 | `backend/tests/api/test_calendar.py::test_calendar_ics`, `::test_calendar_send` (parametrize) |
 | AC-030-1 | `backend/tests/notify/test_dispatch.py::test_demo_new_notice_message` |
@@ -290,3 +292,4 @@ class Notifier(Protocol):
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-13 | Draft | 본문 작성: 웹훅·봇 설정, DM 허용 상태, `Notifier`(DM·채널·log), 선점·멱등·응답 처리, 문구 템플릿, .ics와 `sendDocument` 대체 (coder(Claude)) | REQ-030-1~22, DT-030-1~8·10~16·20~25·30~34·40~46, AC-030-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): `blocked` 행을 차단이 풀리면 다시 보냄(R1), 채널 선점 0건·`post_key` 중복 게시 방지·채널 만료 알림 문구(R2), `write_access_allowed` 처리·안내 답장 한정, `PUT /me/write-access` 삭제(R3), 캘린더 언어·040 연동 계약(`?notice=`·`start_param`·`dm_allowed`·200/409·`calendar_url`)(R4), `word.none`, CLI 환경변수·.ics 필수 속성·429 경계, `snapshot_at` 확인(S1~S3) | REQ-030-3·4·7~9·11·20·21, DT-030-4~7·11·15·16·23·33·46, AC-030-3~5 |
+| 2026-12-13 | Draft | r2 리뷰 반영 (coder(Claude)): 채널 403을 `blocked`가 아닌 `failed_permanent`로 나눠 무한 재시도를 막음(R1), 채널 글 상태별 사용자 행 마감(`sent`·`unknown`·DT-030-14·`pending`·실패)을 정함(R2), 기존 글 재사용 리포트 `reused_channel_post`(S1) | REQ-030-9, DT-030-15·21·26, AC-030-5 |
