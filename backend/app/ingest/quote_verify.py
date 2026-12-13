@@ -32,8 +32,9 @@ _DASHES = "‐‑‒–—―−"
 _DOUBLE_QUOTES = "“”„«»"
 _SINGLE_QUOTES = "‘’‚"
 _PUNCT_MAP = str.maketrans(
-    {**{c: "-" for c in _DASHES}, **{c: '"' for c in _DOUBLE_QUOTES}}
-    | {c: "'" for c in _SINGLE_QUOTES}
+    dict.fromkeys(_DASHES, "-")
+    | dict.fromkeys(_DOUBLE_QUOTES, '"')
+    | dict.fromkeys(_SINGLE_QUOTES, "'")
 )
 _WHITESPACE = re.compile(r"\s+")
 _NUMBER_TOKEN = re.compile(r"(?<![0-9])[0-9]+(?![0-9])")
