@@ -59,7 +59,7 @@
      git worktree remove .worktrees/T-1x
      git branch -d task/T-1x
      ```
-   - `docs/tasks.md` 상태를 `완료 (리뷰 PASS)`(또는 `사용자 확인 필요`)로 바꾸고 `ops/night-log.md`에 한 줄 적고 커밋한다.
+   - `docs/tasks.md` 상태를 `완료 (리뷰 PASS)`(또는 `사용자 확인 필요`)로 바꾸고 `ops/night-log.md`에 한 줄 적으며, 코더가 보고한 주요 설계·기술 트레이드오프(선택·이유·대안)를 `docs/decisions/0005-implementation-decisions.md`에 누적한 뒤 커밋한다.
 6. 1로 돌아간다. 할 일이 없고 진행 중 작업만 있으면 백그라운드 `--wait` 알림을 기다린다.
 
 - 이번 밤의 배치: 워크스페이스 `w7`, `orch` = `w7:p1`, `reviewer` = `w7:p2`, `watchdog` = `w7:p3`. 코더 pane은 `w7:p2` 아래로 나눈다.
@@ -73,7 +73,7 @@
 - 모든 날짜 계산은 주입된 Clock(BusinessClock / RealClock)만 쓰고 date.today()·datetime.now()·Date.now()·new Date()를 직접 부르지 않는다.
 - backend/app/rules/는 backend/app/llm/·DB·Clock을 import하지 않는다. 비밀값은 코드·테스트·커밋에 넣지 않는다.
 - 테스트를 반드시 작성하고 spec ID를 단다(pytest: @pytest.mark.spec("DT-..."), vitest: 테스트 이름에 ID 포함). 외부 API(gov.uz, Qwen, Telegram)는 mock·로컬 픽스처만 쓴다.
-- 큰 단계마다 "T-1x: wip ..." 커밋을 남긴다. 최종 커밋 전 반드시 워크트리 안에서 pytest / ruff / vitest(PowerShell에서는 npm.cmd 사용)를 실행해 모두 통과함을 확인하고 영문 커밋("T-1x: ...")으로 마무리한다(push 금지).
+- 큰 단계마다 "T-1x: wip ..." 커밋을 남긴다. 최종 커밋 전 반드시 워크트리 안에서 pytest / ruff / vitest(PowerShell에서는 npm.cmd 사용)를 실행해 모두 통과함을 확인하고 영문 커밋("T-1x: ...")으로 마무리한다(push 금지). 최종 커밋 본문과 완료 요약에는 구현 중 내린 주요 기술 선택과 이유(트레이드오프·대안)를 짧게 남긴다.
 - 리뷰 파일(C:/Users/guszh/uz_agents/ops/reviews/T-1x-rN.md)을 받으면 지적마다 고치고 테스트를 다시 통과시킨 뒤 커밋한다.
 ```
 

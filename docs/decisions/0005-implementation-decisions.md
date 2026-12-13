@@ -1,0 +1,90 @@
+# ADR-0005: 스펙 승인 및 구현 단계 설계·기술 결정 로그
+
+- 상태: Accepted (2026-12-14, 구현 완료까지 계속 누적)
+- 목적: [ADR-0001](0001-tech-stack.md)~[ADR-0004](0004-sdd-format.md) 이후 0단계 스펙 작성·리뷰·승인(T-01~T-07)과 1단계 구현(T-10~T-17) 과정에서 내린 설계·기술 트레이드오프의 **이유와 대안**을 한곳에 기록한다. 발표 Q&A, 포트폴리오 설명, 팀원 온보딩 시 "왜 이렇게 만들었는가"의 근거 문서로 쓴다.
+
+---
+
+## 1. 0단계 스펙 설계·승인 핵심 결정 (T-01~T-07, 2026-12-12~13)
+
+### D-01. `BusinessClock`과 `RealClock` 분리 (`000` REQ-000-1·3, AC-000-2)
+- **선택:** 기준일(`BusinessClock`)은 공지·효력·알림 계산에만 쓰고, 텔레그램 `initData` 만료(`auth_date`)·로그·발송/스냅샷 기록 시각은 별도 `RealClock`을 쓴다.
+- **이유:** 시연에서 기준일을 `2027-07-04`나 `2026-10-08`로 고정하면, 실제 폰에서 서명된 `initData`의 `auth_date`가 시연 날짜와 수개월 어긋나 모든 API 인증이 401로 실패한다.
+- **대안:** 시연 모드에서 `auth_date` 검사를 끄는 방식도 있었으나, 보안 경계(서명·만료 검증)를 시연에서도 그대로 유지하려고 시계를 역할별로 분리했다.
+
+### D-02. `pipeline`·`remind` cron의 CLI 직접 실행 + DB 세션 advisory lock (`000` REQ-000-17·19)
+- **선택:** `health`만 HTTP `GET /health`로 Render를 깨우고, `pipeline`·`remind` cron은 GitHub Actions 러너에서 Python CLI로 직접 실행한다. API 수동 실행(`POST /admin/jobs/{job}`)과 CLI 간 동시 실행 방지는 공유 Postgres `pg_try_advisory_lock`(세션 수준)으로 한다.
+- **이유:** Render 무료 플랜은 15분 무요청 시 잠들고 기동에 약 1분이 걸려 cron HTTP 호출이 타임아웃 위험이 있다. 또 API와 CLI가 서로 다른 호스트에서 돌므로 프로세스 메모리 잠금으로는 중복 실행을 막지 못하고, DB 플래그 컬럼은 프로세스 크래시 시 영구 잠금(409)에 빠진다. 세션 수준 advisory lock은 프로세스가 죽어 연결이 끊기면 자동 해제된다.
+- **대안:** HTTP 호출 + Render 상시 유지(유료) 또는 DB 만료 타임스탬프 락(만료 시간 오판 위험).
+
+### D-03. `demo_mode=true` 시 cron CLI 자동 건너뛰기 (`000` REQ-000-17, `050` §4 — 2026-12-13 사용자 확정)
+- **선택:** 시연 중 GitHub Actions의 `pipeline`·`remind` cron을 수동 비활성화하되, 잊더라도 `demo_mode=true` 상태에서 `--allow-demo` 플래그 없이 실행된 CLI는 작업과 `job_runs` 기록을 건너뛰고 종료 코드 0으로 끝낸다.
+- **이유:** 기준일(`app_settings.clock_date`)이 전역 DB 값이므로 시연 중 cron이 돌면 엉뚱한 기준일로 판정·알림이 발송된다. 수동 비활성화만 믿으면 리허설·본 무대 실수에 취약해 코드 수준 2중 안전장치를 넣었다.
+- **대안:** 시연/운영 DB·API 별도 배포(무료 플랜·해커톤 일정 과부하).
+
+### D-04. 실제 공지 229236 원문 해석 확정 (`010`·`020`·`T-07` — 2026-12-13 사용자 확정)
+- **선택:**
+  1. `"born after January 1, 1992"` → 원문 그대로 **미포함 `born_from=1992-01-02`**(`010` DT-010-15). 1992년생은 `needs_check`(`birth_boundary_year`).
+  2. 229236 대상 목록의 ② `"2026 EPS-TOPIK 합격 후 SPAS 등록 승인 중"` → 전용 조건 **`registration_pending`**(8번째 조건, 이미 명부 등록 완료된 프로필은 자동 `fail`·`already_registered`, `020` DT-020-66).
+  3. ④ `"80점 미만 + TOPIK/세종 자격증"` → 같은 OR 묶음의 **`other`** 유지(프로필에 자격증 필드가 없어 75점 사용자는 `needs_check`).
+- **이유:** 영어·러시아어·우즈벡어 3개 언어 원문 모두 하한에 "뒤"만 적고 상한처럼 "포함"을 적지 않아 임의로 완화할 수 없었다. 또한 ②를 `other`로 두면 효력 부족 사용자 A가 OR 규칙(`DT-020-41`) 때문에 `not_eligible`이 아니라 `needs_check`로 빠져 핵심 가치(해당/비해당 구분)가 흐려지므로, 이미 SPAS에 등록된 우리 대상 사용자에게는 자동 `fail`이 되도록 `registration_pending`을 분리했다.
+- **대안:** ②·④를 모두 `other`로 방치(A가 `needs_check` 오분류)하거나 ②·④를 원문에서 임의 누락(원문 충실도 훼손).
+
+### D-05. 출생 경계의 날짜 유지 및 `LlmExtraction` 날짜 필드 원천 배제 (`010` REQ-010-14, DT-010-15~18)
+- **선택:** LLM 출력 스키마(`LlmExtraction`)에 `date`/`datetime` 필드를 아예 두지 않고 원문 인용 문자열만 받는다. 출생 조건도 연도 정수로 자르지 않고 포함 경계 날짜(`born_from`, `born_to`) 그대로 020에 넘긴다.
+- **이유:** [constitution](../constitution.md) 2(LLM이 낸 날짜 불신)를 스키마 수준에서 강제한다. 출생 경계를 연도로 잘라 버리면 `"born after June 1, 1992"` 같은 공지에서 1992년 상반기 비해당자를 `eligible`로 오판하는 버그가 생긴다(`T-03 r1 R2`).
+- **대안:** LLM이 날짜 ISO 문자열을 내고 코드가 사후 검증(환각 위험 및 파싱 책무 혼재).
+
+### D-06. 리플레이 `[CACHED]` 표시 유지 (`000` DT-000-14, `050` §4 — 2026-12-13 사용자 확정)
+- **선택:** 2026-10-08 리플레이 시 스냅샷 수집 시각(2026-12-13)이 기준일보다 미래여도 [constitution](../constitution.md) 5를 지켜 `[CACHED]`와 실제 수집 시각을 그대로 표시하고 발표에서 설명한다.
+- **이유:** 실제 공지·스냅샷 메타 시각을 조작하지 않는 것이 시스템 신뢰성 원칙이다.
+- **대안:** Constitution을 개정해 `[REPLAY]` 전용 라벨 도입(규칙 복잡화).
+
+### D-07. 030↔040 딥링크·쓰기 권한·캘린더 계약 통일 (`030`·`040` r1 리뷰 확정)
+- **선택:** ① 공지 열기는 DM `web_app` 버튼 `?notice={urlencoded_id}`와 채널 `url` 버튼 `startapp=n-{base64url(id)}` 둘 다 지원(공지 id `govuz:231352`의 `:` 때문). ② `PUT /me/write-access`를 두지 않고 Telegram 웹훅 `write_access_allowed` 서비스 메시지로 `dm_status=allowed` 전이 + 미니앱 2초 재확인. ③ `calendar/send` 미허용 오류는 `409 write_access_required`. ④ 채널 중복 게시 방지는 `ChannelPost`(`post_key`) 테이블로 관리하고 채널 403은 `failed_permanent`로 분리해 무한 재시도 차단.
+- **이유:** Telegram `web_app` 인라인 버튼은 `start_param`을 넘기지 않고 `startapp` 파라미터는 `:`를 허용하지 않는다. `PUT /me/write-access`를 클라이언트가 임의 호출하면 텔레그램 실제 허용 상태와 어긋날 수 있다.
+
+### D-08. UI 키 50개 한도에서 관리자 키 제외 및 P0 다국어 범위 (`000` REQ-000-23, `040`·`050` — 2026-12-13 사용자 확정)
+- **선택:** UI 키 50개 한도는 사용자 미니앱(`040`, 현재 43키)에만 적용하고 관리자 화면(`050` `admin.*` 6키)은 제외한다. P0 다국어는 `ko` 완성, `uz`(라틴, 키릴 금지) 초안 후 현지 검수, `ru`·`en`은 키만 배치한다. 날짜 파싱은 영어(`gov.uz /en`)만 P0에 두고 비영어 `tme:`는 `held` 유지, `held` 수동 승인 API는 P1로 미룬다.
+- **이유:** [tasks.md](../tasks.md) '자르는 순서' 3번에 맞춰 하루 해커톤 코어 구현 일정과 우즈벡어 번역 환각 금지 원칙을 동시에 지킨다.
+
+---
+
+## 2. 1단계 구현 기술 트레이드오프 (`T-10`~`T-17`)
+
+### T-10: 백엔드·프론트 뼈대 & 계약 SSOT (`ed131a5`)
+1. **프론트 패키지 매니저: `pnpm` → `npm` (`npm.cmd`)**
+   - **이유:** ADR-0001은 `pnpm`을 적었으나, 개발 PC(Windows PowerShell)에 `npm`이 기본 설치되어 있고 PowerShell 스크립트 실행 정책 때문에 `npm.ps1`이 차단되어 `npm.cmd`로 표준화했다.
+   - **대안:** `pnpm` 별도 설치 및 ExecutionPolicy 변경(로컬 환경 의존성 증가).
+2. **TS 타입 생성: `openapi-typescript` → Pydantic JSON Schema 직생성 (`backend/scripts/contracts.py`)**
+   - **이유:** T-10 시점에는 아직 FastAPI 라우트가 없어 OpenAPI 스펙이 비어 있었다. 같은 Pydantic v2 단일 원본(`backend/app/schemas/`)에서 `docs/contracts/schemas.json`, `llm_extraction.schema.json`, `web/src/types/contracts.ts`를 LF 고정으로 결정론적 생성하고 `--check`로 CI 스냅샷 비교까지 묶었다.
+   - **대안:** T-11 이후 `openapi-typescript`로 교체(Node+Python 이중 도구 체인 필요). 라우트 완성 후 OpenAPI 스냅샷은 추가 가능.
+3. **`Condition.params` 타입을 `dict[str, Any]`로 유지 + `CONDITION_PARAMS` 별도 검증 모델 분리**
+   - **이유:** `Condition` 모델 단계에서 `params`를 엄격한 union으로 막아 버리면 깨진 파라미터가 규칙 엔진에 도달하기 전에 역직렬화가 터져 `REQ-020-9`("깨진 params는 `other`/`unsupported_condition`으로 평가하고 판정을 멈추지 않는다")를 구현할 수 없다.
+   - **대안:** 판정 전 예외 catch로 우회(스키마 경계가 불명확해짐).
+4. **`VITE_API_BASE_URL` 빌드 실패 검사(`REQ-000-27`)를 `T-17` 배포 설정으로 분리**
+   - **이유:** T-10 스켈레톤 단계에서 환경변수 없이 `npm.cmd run build` 로컬 회귀 검증을 통과시키기 위함. 프로덕션 빌드 가드는 T-17 CI/배포 설정에서 활성화한다.
+
+### T-11: 코어 인프라 (`50f708e`)
+1. **`Asia/Tashkent` 시간대 UTC+5 폴백 (`backend/app/core/clock.py`)**
+   - **이유:** Windows Python에 `tzdata` 패키지가 없을 때 `ZoneInfo("Asia/Tashkent")`가 실패할 수 있다. 우즈베키스탄은 서머타임이 없는 고정 UTC+5이므로 `ZoneInfoNotFoundError` 시 고정 `timezone(timedelta(hours=5))`로 폴백해 어느 OS에서도 동일하게 동작하게 했다.
+2. **DB 잠금 어댑터 분리: Postgres `pg_try_advisory_lock` + SQLite 테스트용 프로세스 락 (`backend/app/core/locks.py`)**
+   - **이유:** 운영 DB(Supabase Postgres)에서는 스펙대로 세션 수준 `pg_try_advisory_lock`/`pg_advisory_unlock`을 쓰되, 로컬 빠른 단위 테스트(SQLite)에는 advisory lock이 없으므로 동일한 `JobLock` 계약(획득·경합 409·비정상 종료 해제)을 제공하는 SQLite 어댑터를 두었다.
+3. **`create_app()`이 `app.jobs.JOBS`를 동적 참조 (`backend/app/main.py`, `api/jobs.py`)**
+   - **이유:** T-11과 병렬 작업(T-12) 및 후속 작업(T-13 `pipeline`, T-14 `remind`)이 `main.py`를 동시에 고치다 병합 충돌이 나지 않도록 작업 레지스트리를 `app.jobs`로 분리했다.
+4. **`LogRecordFactory` 전역 비밀 마스킹 (`backend/app/core/logging.py`)**
+   - **이유:** 개별 핸들러 필터는 새 로거·트레이스백에서 빠지기 쉬워 `logging.setLogRecordFactory`로 `000 §3.5` 비밀값 8종과 인증 헤더 3종(`Authorization`, `X-Admin-Token`, `X-Telegram-Bot-Api-Secret-Token`)을 전역 마스킹한다.
+5. **CORS preflight 거부 시 Starlette 기본 400 plain text 허용**
+   - **이유:** 허용되지 않은 `Origin`/헤더(`X-Admin-Token`)의 OPTIONS preflight는 FastAPI CORS 미들웨어가 400 plain text로 즉시 차단하며, 표준 브라우저 CORS 동작과 일치한다.
+
+### T-12: 순수 규칙 엔진 & 프로필/기회 API (`2676e04`, `d1eb657`)
+1. **`backend/app/rules/` 100% 순수 함수 격리 + 독립 `APIRouter`/`ProfileStore` 프로토콜**
+   - **이유:** [constitution](../constitution.md) 1·6과 `REQ-020-1`을 코드 구조로 강제(Clock·DB·네트워크·`app.llm` import 0건, AST 테스트로 자동 검증). API 라우터(`me.py`, `opportunities.py`)도 T-11과 병렬 충돌 없이 동작하도록 `ProfileStore`/인증/`today` 의존성을 주입받는 구조로 분리했다.
+2. **`validate_profile`의 연도 범위 선차단(`MINYEAR`~`MAXYEAR`) (`d1eb657`, T-12 r1 R1)**
+   - **이유:** `ProfileInput.registered_ym` 정규식(`^[0-9]{4}-(0[1-9]|1[0-2])$`)이 `0000-01`을 통과시키면 저장 후 `date(0, 1, 1)`에서 500과 영구 프로필 오염이 발생한다. 저장 전에 `422 invalid_request`로 차단했다.
+3. **`add_months` 오버플로 시 `unsupported_condition` 폴백 (`d1eb657`, T-12 r1 S1)**
+   - **이유:** 비정상적으로 큰 `months`(예: `1_000_000`)가 들어와도 판정 루프가 죽지 않고 `REQ-020-9`대로 해당 조건만 `unknown`으로 넘기게 했다.
+4. **유효한 `on_list` 조건만 명단 우선(`DT-020-33`)·자기신고 허용 (`d1eb657`, T-12 r1 S2)**
+   - **이유:** `params`가 깨져 `other`로 강등된 `on_list` 조건이 명단 우선 우회 경로가 되지 않도록 `has_on_list_condition`에서 `parse_params(c) is not None`까지 함께 확인한다.
+
+*(T-13 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
