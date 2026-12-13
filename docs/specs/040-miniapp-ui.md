@@ -4,20 +4,30 @@
 | 항목 | 값 |
 |---|---|
 | ID | 040 |
-| 상태 | Draft (뼈대만, 내용 미작성) |
-| Intent | [intent.md §4 범위 '텔레그램 미니앱'](../intent.md) |
-| ADR | ADR-0001 |
-| 코드 SSOT | (구현 후) |
-| 의존 | 000, 020, 030 |
+| 상태 | Draft |
+| Intent | [intent.md §4 범위 '텔레그램 미니앱', §3 '사용자가 이해한다'](../intent.md) |
+| ADR | [ADR-0001](../decisions/0001-tech-stack.md)(프론트·캘린더·인증), [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md)(프로필 서버 저장), [ADR-0003](../decisions/0003-demo-clock.md)(기준일) |
+| 코드 SSOT | `web/src/telegram/`, `web/src/pages/`, `web/src/i18n/`, `backend/app/schemas/notice_detail.py` (구현 후) |
+| 의존 | 000(인증·Clock·i18n·출처 표시), 020(`MeResponse`·`Opportunity`·자기 신고), 010(공지 요약·서류), 030(.ics·봇 `sendDocument`·쓰기 권한) |
 
 ## 1. 목적과 범위
-- 목적:
-- 포함(합의된 범위 초안):
-  - 온보딩(만료 월·D-day), 내 기회(카드+이유), 공지 상세(조건·마감·서류·캘린더·원문 링크)
-  - 사기 제안 대응(정적), 선발됨·명단 있음 자기 표시
-  - 공식 telegram-web-app.js 래퍼 + MockWebApp, themeParams, 4개 언어
+- 목적: 대기자가 텔레그램 안에서 자기 효력 만료 월과 D-day를 알고, 공지마다 "왜 해당/비해당/확인 필요인지"를 원문 인용과 함께 이해하고, 마감을 캘린더에 넣게 한다(intent §3 '사용자가 이해한다'). 화면은 서버가 낸 판정을 보여 주기만 하고 스스로 판정하거나 날짜를 계산하지 않는다([constitution](../constitution.md) 1·6).
+- 포함:
+  - 공식 `telegram-web-app.js` 위 자체 래퍼(`TelegramPort`)와 `MockWebApp`, 인증 헤더, `themeParams` 테마
+  - 온보딩·내 정보(등록 연·월, 정확한 만료일, 업종, 점수, 출생 연도, 선발됨, 언어)
+  - 내 기회(만료 카드 + 공지 카드), 공지 상세(조건별 이유·원문 인용, 마감, 서류, 캘린더, 원문 링크, 명단 자기 신고)
+  - 사기 제안 대응(정적 화면), 시연 기준일 배너, `[DEMO]`·`[CACHED]` 표시, 봇 알림에서 공지 상세로 바로 열기
+  - 040이 쓰는 UI 키 목록(000의 50개 한도 안)
 - 제외:
-  - 판단 과정 화면·대시보드(050)
+  - 판단 과정 화면·이주청 대시보드(050), 판정 규칙(020), .ics 내용·봇 발송·알림 문구(030), 공지 요약·서류 추출(010)
+  - 우즈벡어·러시아어 번역문 자체(키와 뜻만 정한다, [Q5](#7-열린-질문)), 접수 대행·선발 개입(intent §4 비범위)
+
+### 1.1 이 spec에서 쓰는 말
+- **래퍼(`TelegramPort`):** `window.Telegram.WebApp`을 감싼 얇은 인터페이스. 화면 코드는 이것만 쓴다. 구현은 `RealWebApp`(텔레그램 안)과 `MockWebApp`(브라우저 시연·개발) 둘이다.
+- **시작 매개변수(`start_param`):** 봇 알림 버튼이 미니앱을 열 때 넘기는 값. 040은 `n-<notice_id>`만 알아듣는다(030 가정, [Q1](#7-열린-질문)).
+- **조건 줄(condition row):** 공지 상세와 카드에서 `ConditionResult` 하나를 보여 주는 줄. 아이콘(✓·✗·?), 이름, 기준값·내 값, 도움말, 원문 인용으로 이뤄진다.
+- **언어 중립 표시(token):** 번역하지 않는 짧은 표시. `[DEMO]`, `[CACHED]`, `[MOCK]`, `D-7`·`D-day`·`D+3`, ISO 날짜, 언어 이름(자기 언어로 쓴 `O‘zbekcha`·`Русский`·`한국어`·`English`). 문장이 아니라서 UI 키로 두지 않는다([Q11](#7-열린-질문)).
+- **쓰기 권한(write access):** 봇이 사용자에게 먼저 메시지를 보낼 수 있는 상태. 미니앱은 `requestWriteAccess`로 요청한다.
 
 ## 2. 동작 규칙
 ### 2.1 시스템 동작 (EARS)
