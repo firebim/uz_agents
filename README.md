@@ -8,4 +8,19 @@ An AI agent that helps Uzbek job seekers on Korea's EPS roster catch short, vali
 - [Intent](docs/intent.md) · [Constitution](docs/constitution.md) · [Specs](docs/specs/) · [Decisions](docs/decisions/) · [Tasks](docs/tasks.md) · [Glossary](docs/glossary.md)
 
 ## Status
-Spec writing (SDD). No code yet.
+Phase 1 implementation (specs 000~050 Approved). Skeleton and data contracts are in place.
+
+## Develop
+```
+cd backend
+uv sync
+uv run pytest
+uv run ruff check .
+uv run python scripts/contracts.py --check   # docs/contracts/ and web types up to date
+
+cd web
+npm install          # npm.cmd on Windows PowerShell
+npm test
+npm run build
+```
+Contracts: `backend/app/schemas/` is the single source; `docs/contracts/` and `web/src/types/contracts.ts` are generated from it. Environment variable names: [.env.example](.env.example).
