@@ -1,0 +1,45 @@
+{
+  "start": {
+    "welcome": "Migratsiya agentligi eʼlonlaridan roʻyxatdagi amal qilish muddatingizga mos keladiganlari va ariza topshirish muddati haqida oldindan xabar beramiz. Quyidagi tugma orqali muddat tugaydigan oyni kiriting."
+  },
+  "help": {
+    "only_alerts": "Bu bot faqat bildirishnoma yuboradi. Batafsil maʼlumotni mini ilovada koʻring."
+  },
+  "alert": {
+    "new_notice": "Tekshirib koʻrishga arziydigan yangi agentlik eʼloni bor.",
+    "deadline_d7": "Ariza topshirish muddati yaqinlashmoqda.",
+    "deadline_d2": "Ariza topshirish muddati tugashiga oz qoldi.",
+    "deadline_changed": "Eʼlondagi ariza topshirish muddati oʻzgardi.",
+    "expiry_90d": "Roʻyxatdagi amal qilish muddatingiz tugashi yaqinlashdi."
+  },
+  "status": {
+    "eligible": "Eʼlonda yozilgan shartlarga mos kelasiz (bu tanlanganingizni bildirmaydi).",
+    "needs_check": "Tekshirish kerak boʻlgan shartlar bor. Sababini mini ilovada koʻring."
+  },
+  "line": {
+    "opens_on": "Qabul boshlanishi: {open_on}",
+    "deadline": "Muddat: {deadline} ({d})",
+    "deadline_unknown": "Muddat: eʼlonda koʻrsatilmagan",
+    "deadline_changed": "Muddat: {previous} → {deadline}",
+    "expiry": "Amal qilish muddati tugashi: {expiry} (taxminan {days} kun qoldi)",
+    "source": "Agentlikning asl eʼloni: {url}"
+  },
+  "word": {
+    "none": "koʻrsatilmagan"
+  },
+  "footer": {
+    "no_brokerage": "Bu bot tanlov yoki ariza topshirishni siz uchun bajarmaydi. Hujjatlarni agentlik filialiga oʻzingiz topshirasiz.",
+    "demo_clock": "Namoyish sanasi: {date}"
+  },
+  "channel": {
+    "intro": "Amal qilish muddati {month} oyida tugaydiganlarga tegishli boʻlishi mumkin boʻlgan eʼlon. Shaxsiy natijani mini ilovada koʻring.",
+    "expiry_intro": "Amal qilish muddati {month} oyida tugaydiganlar: muddat tugashiga taxminan 90 kun qoldi. Oʻz muddatingizni mini ilovada tekshiring."
+  },
+  "button": {
+    "open_notice": "Eʼlonni koʻrish",
+    "open_app": "Mini ilovani ochish"
+  },
+  "calendar": {
+    "caption": "Muddat taqvimi fayli. Uni ochib, taqvimingizga qoʻshing."
+  }
+}
