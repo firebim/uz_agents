@@ -133,6 +133,78 @@
 | DT-030-46 | 200 경우 | `allowed` | 없음 | `sendDocument` 성공 → 204. 403 → DT-030-8 후 409 `write_access_required`. 그 밖 실패 → 502 `telegram_send_failed` |
 
 ## 3. 인터페이스와 데이터 계약
+### 3.1 API
+| 메서드·경로 | 인증 | 요청 | 응답 |
+|---|---|---|---|
+| `POST /telegram/webhook` | 웹훅 비밀(REQ-000-9) | 텔레그램 `Update` | 200 `{}` / 401 `webhook_unauthorized` |
+| `GET /me/notify` | initData | - | 200 `NotifyStatus` |
+| `PUT /me/write-access` | initData | `WriteAccessInput` | 200 `NotifyStatus` |
+| `GET /notices/{id}/calendar.ics?lang=` | 없음 | - | DT-030-40~42 |
+| `POST /me/notices/{id}/calendar/send` | initData | - | 204 / 404 / 409 / 429 / 502 (DT-030-43~46) |
+
+`GET /me/notify`·`PUT /me/write-access`·`calendar/send`는 프로필이 없어도 된다. 000 §3.3 표에 아직 없다([Q5](#7-열린-질문)).
+
+### 3.2 `Notifier` 인터페이스
+```python
+class Notifier(Protocol):
+    mode: Literal["dm", "channel", "log"]
+    def plan(self, intents: list[AlertIntent], ctx: RenderContext) -> list[Delivery]: ...
+    def deliver(self, delivery: Delivery) -> DeliveryResult: ...  # 텔레그램 응답 → DT-030-20~25
+```
+선점·기록(DT-030-10~25)은 `Notifier` 밖의 `notify/dispatcher.py`가 모든 모드에 똑같이 한다. `RenderContext`는 기준일, `clock_source`, 공지·프로필 읽기 함수를 담는다.
+- **`TelegramDM`**(`dm`, 기본): 의도 1개 = 묶음 1개, 받는 곳 `dm:{user_id}`, `sendMessage`. 버튼은 `web_app` 인라인 버튼이고 공지 알림이면 `{MINIAPP_URL}?notice={url 인코딩한 notice_id}`, 아니면 `MINIAPP_URL`이다.
+- **`TelegramChannel`**(`channel`): (`notice_id`, `kind`, `deadline`, `previous_deadline`, 사용자 만료 월)이 같은 의도를 묶어 `TELEGRAM_CHANNEL_MAP[만료 월]` 채널에 1개 보낸다. 판정 줄을 빼고(묶음 안 사람마다 다름) 제목줄 앞에 `channel.intro`를 넣으며, 언어는 `uz`, 버튼은 `url` 버튼(`TELEGRAM_MINIAPP_LINK`)이다. 만료 월이 지도에 없으면 보내지 않고 `skipped_channel_unmapped`로 센다. 성공하면 묶인 의도마다 같은 `telegram_message_id`로 `SentAlert`를 남긴다.
+- **`LogNotifier`**(`log`): 보내지 않고 만든 메시지를 로그에 남기며 DT-030-20처럼 `sent`로 기록한다(`telegram_message_id=null`). 개발·시험 전용(REQ-030-22).
+
+### 3.3 데이터 계약 (Draft 동안 이 표가 계약)
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `DmStatus` / `NotifierMode` | - | `allowed`\|`not_allowed`\|`blocked` / `dm`\|`channel`\|`log` |
+| `NotifyStatus` | `dm_status`, `notifier_mode` | `DmStatus`, `NotifierMode` |
+| `WriteAccessInput` | `granted` | `bool` (`requestWriteAccess` 콜백 값) |
+| `BotContact` (DB `bot_contacts`) | `user_id`, `dm_status`, `dm_status_at` | `int`(PK, telegram user id = 개인 chat id), `DmStatus`, `datetime`(`RealClock`) |
+| | `lang_hint`, `last_help_at` | `Lang \| null`, `datetime \| null` |
+| `SentAlert` (DB `sent_alerts`) | `id`, `dedupe_key` | `int`, `str`(유일) |
+| | `user_id`, `kind`, `notice_id`, `deadline`, `previous_deadline`, `expiry_earliest` | `AlertIntent` 값 그대로 |
+| | `business_date`, `channel`, `recipient`, `lang` | `date`, `NotifierMode`, `str`, `Lang` |
+| | `status`, `attempts` | `pending`\|`sent`\|`unknown`\|`failed`\|`failed_permanent`\|`blocked`, `int` |
+| | `claimed_at`, `sent_at`, `telegram_message_id`, `error_code` | `datetime`, `datetime \| null`, `int \| null`, `str \| null` |
+| `NotifyReport` | `run_id`, `business_date`, `notifier_mode` | `str`, `date`, `NotifierMode` |
+| | `sent`, `unknown`, `failed`, `blocked`, `skipped_duplicate`, `skipped_no_dm`, `skipped_failed`, `skipped_channel_unmapped`, `notice_not_sendable` | `int` |
+| `TelegramUpdateSeen` (DB `telegram_updates`) | `update_id`, `received_at` | `int`(PK), `datetime` |
+
+`dedupe_key`: 공지 알림은 `n:{user_id}:{notice_id}:{kind}:{deadline 또는 -}:{business_date}`, 만료 알림은 `e:{user_id}:{expiry_earliest}`다. 공지 알림 키에 `business_date`를 넣어 같은 날 동시 실행은 하나로 막고, 다른 날 마감이 되돌아가 다시 바뀌는 경우(AC-020-4)는 막지 않는다([Q10](#7-열린-질문)).
+
+불변식:
+- 보낸 기록(`sent`·`unknown`)은 `sent_at`이 있다. 020은 이 두 상태만 읽는다. `failed`·`blocked`는 보낸 기록이 아니라서 020이 다음 실행에 다시 의도를 낸다.
+- 같은 `dedupe_key`로 텔레그램이 성공한 발송은 많아야 1번이다(다시 보내는 것은 `failed`뿐, `unknown`은 다시 보내지 않음).
+- DM 메시지에는 받는 사람 자신의 판정만, 채널 메시지·.ics에는 어떤 사용자 정보·판정도 없다.
+- 공지 알림 메시지와 .ics는 늘 원문 URL과 비알선 문구를 담는다([constitution](../constitution.md) 4).
+
+환경변수(이름만, 000 §3.5에 더할 것, [Q5](#7-열린-질문)): `NOTIFIER_MODE`(API·CLI ○, 기본 `dm`), `TELEGRAM_CHANNEL_MAP`·`TELEGRAM_MINIAPP_LINK`(`channel`일 때 ●), `API_BASE_URL`(봇 설정 CLI ●).
+
+### 3.4 문구 템플릿 키
+`{}`는 자리표시다. 한국어는 예시이고, uz·ru·en 문장은 구현 때 쓰고 현지 팀원이 검수한다([Q4](#7-열린-질문)).
+
+| 키 | 자리표시 | ko 예시 |
+|---|---|---|
+| `start.welcome` | - | 이주청 공지 중 내 명부 효력에 맞는 것과 마감을 먼저 알려 드립니다. 아래 버튼으로 만료 월을 등록하세요. |
+| `help.only_alerts` | - | 이 봇은 알림만 보냅니다. 자세한 내용은 미니앱에서 확인하세요. |
+| `alert.new_notice` | - | 확인해 볼 새 이주청 공지가 있습니다. |
+| `alert.deadline_d7` / `alert.deadline_d2` | - | 접수 마감이 다가옵니다. / 접수 마감이 곧입니다. |
+| `alert.deadline_changed` | - | 공지의 접수 마감일이 바뀌었습니다. |
+| `alert.expiry_90d` | - | 명부 효력 만료가 가까워졌습니다. |
+| `status.eligible` | - | 공지에 적힌 조건에 맞습니다(선발을 뜻하지 않습니다). |
+| `status.needs_check` | - | 확인이 필요한 조건이 있습니다. 미니앱에서 이유를 보세요. |
+| `line.opens_on` / `line.deadline` / `line.deadline_unknown` | `{open_on}` / `{deadline}`, `{d}` / - | 접수 시작: {open_on} / 마감: {deadline} ({d}) / 마감: 공지에 없음 |
+| `line.deadline_changed` | `{previous}`, `{deadline}` | 마감: {previous} → {deadline} |
+| `line.expiry` | `{expiry}`, `{days}` | 효력 만료: {expiry} (약 {days}일 남음) |
+| `line.source` | `{url}` | 이주청 원문: {url} |
+| `footer.no_brokerage` | - | 이 봇은 선발·접수를 대신하지 않습니다. 서류는 본인이 이주청 지부에 직접 냅니다. |
+| `footer.demo_clock` | `{date}` | 시연 기준일: {date} |
+| `channel.intro` | `{month}` | 효력 만료 {month} 묶음에 해당할 수 있는 공지입니다. 개인 판정은 미니앱에서 보세요. |
+| `button.open_notice` / `button.open_app` | - | 공지 보기 / 미니앱 열기 |
+| `calendar.caption` | - | 마감 캘린더 파일입니다. 열어서 캘린더에 추가하세요. |
 
 ## 4. 예외·폴백·보안 경계
 
