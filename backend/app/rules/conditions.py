@@ -103,7 +103,9 @@ def _validity_after(
         return _result(condition, "pass", inferred=inferred)
     if window.latest < t:
         return _result(condition, "fail", code="validity_too_short", inferred=inferred, **detail)
-    return _result(condition, "unknown", code="validity_boundary_month", inferred=inferred, **detail)
+    return _result(
+        condition, "unknown", code="validity_boundary_month", inferred=inferred, **detail
+    )
 
 
 def _expiring_within(

@@ -30,7 +30,9 @@ PROFILE_FIELDS = (
 """Profile fields used by ``evaluate`` (``lang`` is not)."""
 
 
-def compute_input_hash(profile: ProfileInput, notice: NoticeForRules, on_list: OnList | None) -> str:
+def compute_input_hash(
+    profile: ProfileInput, notice: NoticeForRules, on_list: OnList | None
+) -> str:
     profile_json = profile.model_dump(mode="json")
     payload: dict[str, Any] = {
         "rules_version": RULES_VERSION,
@@ -51,5 +53,7 @@ def compute_input_hash(profile: ProfileInput, notice: NoticeForRules, on_list: O
             key=lambda c: (c["group"], c["id"]),
         ),
     }
-    blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    blob = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+    )
     return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
