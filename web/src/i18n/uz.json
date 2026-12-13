@@ -1,5 +1,77 @@
 {
+  "common": {
+    "waking": "Server ishga tushmoqda. Biroz kuting",
+    "retry": "Qayta urinish",
+    "save": "Saqlash",
+    "source_link": "Migratsiya agentligi asl e’lonini ko‘rish"
+  },
+  "demo": {
+    "clock_banner": "Namoyish sanasi {date}"
+  },
   "gate": {
     "open_in_telegram": "Iltimos, ilovani Telegram botidagi menyu tugmasi orqali qayta oching"
+  },
+  "error": {
+    "generic": "Birozdan so‘ng qayta urinib ko‘ring",
+    "invalid_input": "Kiritilgan ma’lumotni tekshiring"
+  },
+  "nav": {
+    "profile": "Mening ma’lumotlarim"
+  },
+  "profile": {
+    "registered_ym": "Bazaga ro‘yxatga olingan yil va oy",
+    "expiry_exact": "Aniq amal qilish muddati (bilsangiz)",
+    "industry": "Soha",
+    "score": "EPS-TOPIK bali (bilsangiz)",
+    "birth_year": "Tug‘ilgan yil (bilsangiz)",
+    "selected": "Mehnat shartnomasini oldim (tanlandim). Xabarnomalar to‘xtatiladi",
+    "lang": "Til"
+  },
+  "industry": {
+    "manufacturing": "Ishlab chiqarish",
+    "construction": "Qurilish",
+    "agriculture": "Qishloq xo‘jaligi va chorvachilik",
+    "fishery": "Baliqchilik",
+    "service": "Xizmat ko‘rsatish"
+  },
+  "label": {
+    "expiry": "Bazadagi ro‘yxat muddati tugashi"
+  },
+  "home": {
+    "empty": "Hozircha ochiq e’lon yo‘q. Yangi e’lon chiqsa, bot xabar beradi"
+  },
+  "status": {
+    "eligible": "E’lon shartlariga mos",
+    "not_eligible": "E’lon shartlariga mos emas",
+    "needs_check": "Tekshirish kerak"
+  },
+  "notice": {
+    "deadline": "Muddat {date}",
+    "upcoming": "{date} dan qabul",
+    "closed": "Muddat tugagan",
+    "may_change": "E’londa jadval o‘zgarishi mumkinligi yozilgan",
+    "documents": "Kerakli hujjatlar (hujjatlarni e’londa ko‘rsatilgan joyga o‘zingiz topshirasiz)",
+    "calendar": "Muddatni kalendarga qo‘shish",
+    "calendar_sent": "Kalendar fayli bot suhbatiga yuborildi"
+  },
+  "cond": {
+    "row": "Talab {threshold} · Sizda {user_value}"
+  },
+  "hint": {
+    "add_field": "Ma’lumotlaringizga ‘{field}’ qo‘shsangiz, natija aniqlanadi",
+    "inferred": "E’londa aniq mezon yo‘q, shart taxminan aniqlangan"
+  },
+  "selfreport": {
+    "question": "Bu e’lon ro‘yxatida ismingiz bormi?",
+    "yes": "Bor",
+    "no": "Yo‘q",
+    "unknown": "Bilmayman"
+  },
+  "notify": {
+    "enable": "Bot xabarnomalarini olish"
+  },
+  "fraud": {
+    "entry": "Tanlovga yordam beraman deb sizdan pul so‘rashdimi?",
+    "body": "Migratsiya agentligi tanlovda uchinchi shaxslar ishtirok etmasligini va pul so‘raganlar firibgar ekanini ma’lum qildi. Quyidagi manzillarga xabar bering"
   }
 }
