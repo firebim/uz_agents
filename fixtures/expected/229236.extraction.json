@@ -1,0 +1,94 @@
+{
+  "notice_id": "govuz:229236",
+  "version": 1,
+  "kind": "opportunity",
+  "verification": "passed",
+  "issues": [],
+  "html_title": "LONG-AWAITED SELECTION: A NEW OPPORTUNITY IN THE SHIPBUILDING SECTOR WITH HD HYUNDAI!",
+  "published_on": "2026-10-06",
+  "documents": [
+    "Application form",
+    "Undertaking",
+    "copy of passport (color)",
+    "2 photos (3.5×4.5)",
+    "language certificate (if available)"
+  ],
+  "submit_where": "Documents are accepted at the 👉 territorial branches 👈 of the Migration Agency",
+  "attachment_links_removed": [
+    "https://api-portal.gov.uz/uploads/130/2026/10/06/12bf3fce-f071-25e0-c662-675d5cd7db86_media_.pdf"
+  ],
+  "rules_input": {
+    "id": "govuz:229236",
+    "version": 1,
+    "kind": "opportunity",
+    "verification": "passed",
+    "published_on": "2026-10-06",
+    "open_on": "2026-10-06",
+    "deadline": "2026-10-23",
+    "deadline_may_change": true,
+    "source_kind": "snapshot",
+    "source_url": "https://gov.uz/en/migration/news/view/229236",
+    "snapshot_at": "2026-12-13T07:44:53Z",
+    "conditions": [
+      {
+        "id": "c9fff3f0155",
+        "notice_id": "govuz:229236",
+        "type": "validity_after",
+        "group": 1,
+        "params": {
+          "anchor_date": "2027-02-05",
+          "months": 6
+        },
+        "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+      },
+      {
+        "id": "c343b39489a",
+        "notice_id": "govuz:229236",
+        "type": "registration_pending",
+        "group": 1,
+        "params": {},
+        "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+      },
+      {
+        "id": "c97d8b9018a",
+        "notice_id": "govuz:229236",
+        "type": "min_score",
+        "group": 2,
+        "params": {
+          "min_score": 80
+        },
+        "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+      },
+      {
+        "id": "c1a63649369",
+        "notice_id": "govuz:229236",
+        "type": "other",
+        "group": 2,
+        "params": {},
+        "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+      },
+      {
+        "id": "c09bcaf1c44",
+        "notice_id": "govuz:229236",
+        "type": "birth_year_range",
+        "group": 3,
+        "params": {
+          "born_from": "1992-01-02",
+          "born_to": null
+        },
+        "evidence_quote": "Those born after January 1, 1992"
+      },
+      {
+        "id": "c1decba5109",
+        "notice_id": "govuz:229236",
+        "type": "birth_year_range",
+        "group": 4,
+        "params": {
+          "born_from": null,
+          "born_to": "2006-12-31"
+        },
+        "evidence_quote": "Those born by December 31, 2006"
+      }
+    ]
+  }
+}

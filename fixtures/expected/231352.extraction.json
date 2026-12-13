@@ -1,0 +1,60 @@
+{
+  "notice_id": "govuz:231352",
+  "version": 1,
+  "kind": "opportunity",
+  "verification": "passed",
+  "issues": [],
+  "html_title": "ATTENTION: CANDIDATES IN KOREA’S SPAS DATABASE!",
+  "published_on": "2026-10-08",
+  "documents": [],
+  "submit_where": "contact the Migration Agency branch in your area of residence",
+  "attachment_links_removed": [
+    "https://api-portal.gov.uz/uploads/130/2026/10/08/a620c6a7-240d-f14b-c691-3e474d263f2c_media_.pdf"
+  ],
+  "rules_input": {
+    "id": "govuz:231352",
+    "version": 1,
+    "kind": "opportunity",
+    "verification": "passed",
+    "published_on": "2026-10-08",
+    "open_on": null,
+    "deadline": "2026-10-18",
+    "deadline_may_change": false,
+    "source_kind": "snapshot",
+    "source_url": "https://gov.uz/en/migration/news/view/231352",
+    "snapshot_at": "2026-12-13T07:44:55Z",
+    "conditions": [
+      {
+        "id": "cb2d9e90109",
+        "notice_id": "govuz:231352",
+        "type": "on_list",
+        "group": 1,
+        "params": {},
+        "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+      },
+      {
+        "id": "c1e90da6688",
+        "notice_id": "govuz:231352",
+        "type": "expiring_within_months",
+        "group": 2,
+        "params": {
+          "anchor_date": null,
+          "months": null
+        },
+        "evidence_quote": "whose registration validity period is approaching its end"
+      },
+      {
+        "id": "c75720a7196",
+        "notice_id": "govuz:231352",
+        "type": "industry",
+        "group": 3,
+        "params": {
+          "industries": [
+            "manufacturing"
+          ]
+        },
+        "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+      }
+    ]
+  }
+}

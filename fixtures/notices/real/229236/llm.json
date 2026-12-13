@@ -1,0 +1,73 @@
+{
+  "is_opportunity": true,
+  "window_quote": "Document submission — October 6–23",
+  "deadline_may_change_quote": "The stated deadlines may change depending on the number of applications and other factors",
+  "submit_where_quote": "Documents are accepted at the 👉 territorial branches 👈 of the Migration Agency",
+  "conditions": [
+    {
+      "type": "validity_after",
+      "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027",
+      "alt_group": "registered_or_pending",
+      "months": 6,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "registration_pending",
+      "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process",
+      "alt_group": "registered_or_pending",
+      "months": null,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "min_score",
+      "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector",
+      "alt_group": "score_or_certificate",
+      "months": null,
+      "min_score": 80,
+      "industries": null
+    },
+    {
+      "type": "other",
+      "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate",
+      "alt_group": "score_or_certificate",
+      "months": null,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "birth_year_range",
+      "evidence_quote": "Those born after January 1, 1992",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "birth_year_range",
+      "evidence_quote": "Those born by December 31, 2006",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": null
+    }
+  ],
+  "documents": [
+    {
+      "quote": "Application form"
+    },
+    {
+      "quote": "Undertaking"
+    },
+    {
+      "quote": "copy of passport (color)"
+    },
+    {
+      "quote": "2 photos (3.5×4.5)"
+    },
+    {
+      "quote": "language certificate (if available)"
+    }
+  ]
+}
