@@ -52,7 +52,7 @@ export type ConditionType = "validity_after" | "expiring_within_months" | "on_li
 export const CONDITION_TYPES = ["validity_after", "expiring_within_months", "on_list", "birth_year_range", "min_score", "industry", "registration_pending", "other"] as const;
 export type NoticeKind = "opportunity" | "info";
 export type Verification = "passed" | "held" | "extract_failed";
-export type PipelineMode = "live" | "snapshot" | "demo_fixture";
+export type PipelineMode = SourceKind;
 export type LlmMode = "live" | "recorded";
 export type NoticeEventKind = "notice_verified" | "deadline_changed";
 

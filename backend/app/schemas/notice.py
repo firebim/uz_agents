@@ -66,8 +66,9 @@ NoticeKind = Literal["opportunity", "info"]
 Verification = Literal["passed", "held", "extract_failed"]
 """Version verification state (010 DT-010-20~27). Only ``passed`` can be the current version."""
 
-PipelineMode = Literal["live", "snapshot", "demo_fixture"]
-"""``pipeline --mode`` (010 §3.1)."""
+PipelineMode = SourceKind
+"""``pipeline --mode`` (010 §3.1). Same values as ``SourceKind``: the mode becomes the
+notice's ``source_kind`` (010 DT-010-28~32)."""
 
 LlmMode = Literal["live", "recorded"]
 """``pipeline --llm`` (010 REQ-010-11)."""

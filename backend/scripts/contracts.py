@@ -100,7 +100,8 @@ def ts_literal(value: Any) -> str:
 
 class TsRenderer:
     def __init__(self, sections: list[tuple[str, list[Export]]]) -> None:
-        # enum values -> alias name, so properties reuse named Literal aliases.
+        # enum values -> first alias with those values, so properties reuse named aliases.
+        # A later alias with the same values is emitted as `type Later = First`.
         self.aliases: dict[tuple[Any, ...], str] = {}
         for _, items in sections:
             for name, obj in items:
@@ -169,14 +170,19 @@ def doc_comment(obj: Any) -> list[str]:
 def build_ts(sections: list[tuple[str, list[Export]]], schemas: dict[str, Any]) -> str:
     renderer = TsRenderer(sections)
     defs = schemas["$defs"]
-    out = [f"// {GENERATED_NOTE}", "// Regenerate: cd backend && uv run python scripts/contracts.py", ""]
+    out = [
+        f"// {GENERATED_NOTE}",
+        "// Regenerate: cd backend && uv run python scripts/contracts.py",
+        "",
+    ]
     for module, items in sections:
         out.append(f"// ---- {module} ----")
         out.append("")
         for name, obj in items:
             if is_literal(obj):
+                first = renderer.aliases[tuple(get_args(obj))]
                 values = " | ".join(ts_literal(v) for v in get_args(obj))
-                out.append(f"export type {name} = {values};")
+                out.append(f"export type {name} = {values if first == name else first};")
             elif is_model(obj):
                 if out[-1] != "":
                     out.append("")
