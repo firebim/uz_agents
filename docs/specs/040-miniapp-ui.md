@@ -26,7 +26,7 @@
 - **래퍼(`TelegramPort`):** `window.Telegram.WebApp`을 감싼 얇은 인터페이스. 화면 코드는 이것만 쓴다. 구현은 `RealWebApp`(텔레그램 안)과 `MockWebApp`(브라우저 시연·개발) 둘이다.
 - **시작 매개변수(`start_param`):** 봇 알림 버튼이 미니앱을 열 때 넘기는 값. 040은 `n-<notice_id>`만 알아듣는다(030 가정, [Q1](#7-열린-질문)).
 - **조건 줄(condition row):** 공지 상세와 카드에서 `ConditionResult` 하나를 보여 주는 줄. 아이콘(✓·✗·?), 이름, 기준값·내 값, 도움말, 원문 인용으로 이뤄진다.
-- **언어 중립 표시(token):** 번역하지 않는 짧은 표시. `[DEMO]`, `[CACHED]`, `[MOCK]`, `D-7`·`D-day`·`D+3`, ISO 날짜, 언어 이름(자기 언어로 쓴 `O‘zbekcha`·`Русский`·`한국어`·`English`). 문장이 아니라서 UI 키로 두지 않는다([Q11](#7-열린-질문)).
+- **언어 중립 표시(token):** 번역하지 않는 짧은 표시. `[DEMO]`, `[CACHED]`, `[MOCK]`, `D-7`·`D-day`·`D+3`, ISO 날짜, 언어 이름(자기 언어로 쓴 `O‘zbekcha`·`Русский`·`한국어`·`English`). 문장이 아니라서 UI 키로 두지 않는다([Q10](#7-열린-질문)).
 - **쓰기 권한(write access):** 봇이 사용자에게 먼저 메시지를 보낼 수 있는 상태. 미니앱은 `requestWriteAccess`로 요청한다.
 
 ## 2. 동작 규칙
@@ -34,7 +34,7 @@
 **래퍼·인증·시작**
 - **REQ-040-1** THE SYSTEM SHALL `window.Telegram`을 `web/src/telegram/` 밖에서 읽지 않고, 화면 코드는 §3.3의 `TelegramPort`만 쓴다. 이 규칙은 CI 검사(`window.Telegram` 문자열 검색)로 확인한다.
 - **REQ-040-2** WHEN 미니앱이 열리면 THE SYSTEM SHALL DT-040-1~4로 래퍼와 인증 방식을 고르고, 래퍼가 있으면 `ready()`와 `expand()`를 부른 뒤 `GET /config` → `GET /me` 순서로 부르고 DT-040-5~8로 첫 화면을 정한다.
-- **REQ-040-3** THE SYSTEM SHALL 인증이 필요한 모든 요청(000 §3.3 '인증' 열이 `initData`)에 래퍼의 `authHeader()` 값을 `Authorization` 헤더로 붙이고, 사용자 id를 본문·경로·쿼리에 넣지 않는다. `initDataUnsafe`의 값은 언어 고르기(REQ-000-21)에만 쓴다.
+- **REQ-040-3** THE SYSTEM SHALL 인증이 필요한 모든 요청(000 §3.3 '인증' 열이 `initData`)에 래퍼의 `authHeader()` 값을 `Authorization` 헤더로 붙이고, 사용자 id를 본문·경로·쿼리에 넣지 않는다. `initDataUnsafe`의 값은 언어 고르기(REQ-000-21)와 `start_param` 읽기에만 쓴다.
 - **REQ-040-4** IF API가 401을 돌려주면 THEN THE SYSTEM SHALL 다시 시도하지 않고 안내 화면(`gate.open_in_telegram`)을 보인다.
 - **REQ-040-5** THE SYSTEM SHALL '오늘'과 D-day를 브라우저 시계로 구하지 않고, 기준일은 `ConfigResponse.today`, 남은 일수는 서버의 `days_left`·`days_to_expiry`만 쓴다. 날짜는 서버가 준 ISO 문자열을 그대로 보이고, `snapshot_at`만 `Asia/Tashkent` 기준 `YYYY-MM-DD HH:mm`으로 바꿔 보인다(REQ-000-6·7).
 - **REQ-040-6** THE SYSTEM SHALL 색을 `themeParams`에서 나온 CSS 변수(`--tg-theme-*`)로만 칠하고, `themeChanged` 이벤트에 다시 칠한다. `MockWebApp`은 밝은 기본 팔레트를 같은 변수 이름으로 넣는다. 판정 상태는 색만이 아니라 아이콘(✓·?·✗)과 글자로도 구분한다.
@@ -45,14 +45,14 @@
 
 **온보딩·내 정보**
 - **REQ-040-9** WHEN `GET /me`의 `profile`이 `null`이면 THE SYSTEM SHALL 온보딩 화면을 보인다. 입력은 등록 연·월(필수), 정확한 만료일(선택), 업종(필수), EPS-TOPIK 점수(선택), 출생 연도(선택), 언어이고, 이름·여권번호·전화번호·구직번호는 받지 않는다([constitution](../constitution.md) 3).
-- **REQ-040-10** THE SYSTEM SHALL 등록 연·월을 연도·월 선택 두 개로 받고, 선택지는 `today` 연도 − 4년 1월부터 `today`의 달까지로 한다([Q9](#7-열린-질문)). 점수는 0~200, 출생 연도는 1900~`today` 연도 정수만 받고, 범위를 벗어나면 보내지 않고 그 칸에 `error.invalid_input`을 보인다.
+- **REQ-040-10** THE SYSTEM SHALL 등록 연·월을 연도·월 선택 두 개로 받고, 선택지는 `today` 연도 − 4년 1월부터 `today`의 달까지로 한다([Q8](#7-열린-질문)). 점수는 0~200, 출생 연도는 1900~`today` 연도 정수만 받고, 범위를 벗어나면 보내지 않고 그 칸에 `error.invalid_input`을 보인다.
 - **REQ-040-11** IF `PUT /me/profile`이 422를 주면 THEN THE SYSTEM SHALL `registration_in_future`는 등록 연·월 칸에, `expiry_before_registration`은 정확한 만료일 칸에, 그 밖의 422는 폼 위에 `error.invalid_input`을 보이고 입력값을 지우지 않는다.
-- **REQ-040-12** WHEN 온보딩 저장이 성공하면 THE SYSTEM SHALL 응답 `MeResponse`로 만료 카드를 그리고, DT-040-30~33으로 알림 쓰기 권한을 한 번 요청한 뒤, 시작 매개변수가 가리킨 공지가 있으면 그 상세로, 없으면 내 기회로 간다.
+- **REQ-040-12** WHEN 온보딩 저장이 성공하면 THE SYSTEM SHALL 응답 `MeResponse`로 만료 카드를 그리고, DT-040-30~32로 알림 쓰기 권한을 한 번 요청한 뒤, 시작 매개변수가 가리킨 공지가 있으면 그 상세로, 없으면 내 기회로 간다.
 - **REQ-040-13** WHEN 사용자가 내 정보에서 `selected`(근로계약을 받음)를 켜고 저장하면 THE SYSTEM SHALL 내 기회 맨 위에 `profile.selected` 문구를 보이고 카드에 캘린더 버튼을 보이지 않는다(서버 판정이 `already_selected`이므로 DT-040-13).
 
 **내 기회·공지 상세**
-- **REQ-040-14** THE SYSTEM SHALL 내 기회 화면에 만료 카드(`label.expiry`, `expiry_month` 또는 `exact=true`이면 `expiry_earliest`, D-day 표시)와 `GET /opportunities`(기본 `include_closed=false`)의 카드를 서버가 준 순서대로 보이고, 카드가 없으면 `home.empty`를 보인다. 사기 대응 입구(`fraud.entry`)는 카드 유무와 상관없이 늘 보인다.
-- **REQ-040-15** THE SYSTEM SHALL 카드와 상세의 상태 배지·날짜 줄·캘린더 버튼을 DT-040-10~18로, 조건 줄을 DT-040-20~29로 그린다. 카드에는 `eligibility.codes`에 든 조건 줄 중 첫 줄만, 상세에는 모든 조건 줄을 보인다.
+- **REQ-040-14** THE SYSTEM SHALL 내 기회 화면에 만료 카드(`label.expiry`, `expiry_month` 또는 `exact=true`이면 `expiry_earliest`, `days_to_expiry`로 `D-n`·`D-day`, 음수면 `D+n`)와 `GET /opportunities`(기본 `include_closed=false`)의 카드를 서버가 준 순서대로 보이고, 카드가 없으면 `home.empty`를 보인다. 같은 때 `GET /me/notify`를 읽어 DT-040-33에 쓴다. 사기 대응 입구(`fraud.entry`)는 카드 유무와 상관없이 늘 보인다.
+- **REQ-040-15** THE SYSTEM SHALL 카드와 상세의 상태 배지·날짜 줄·캘린더 버튼을 DT-040-10~18로, 조건 줄을 DT-040-20~29로 그린다. 카드에는 `codes`의 첫 코드를 가진 조건 줄 하나만(`eligible`이면 없음, [Q4](#7-열린-질문)), 상세에는 모든 조건 줄을 보인다.
 - **REQ-040-16** WHEN 공지 상세가 열리면 THE SYSTEM SHALL `GET /notices/{id}`의 `NoticeDetail`로 제목·출처 표시·요약·단계·마감·조건 줄·서류·캘린더 버튼·원문 링크를 보인다. `opportunity`가 `null`이면 상태 배지·조건 줄·캘린더를 숨긴다.
 - **REQ-040-17** THE SYSTEM SHALL `evidence_quote`를 서버가 준 원문 그대로(번역·요약·잘라 내기 없이) 인용 모양으로 보이고, 조건 줄과 서류 항목마다 붙인다([constitution](../constitution.md) 2).
 - **REQ-040-18** WHEN 사용자가 `on_list` 조건 줄의 자기 신고(`selfreport.yes`·`no`·`unknown`)를 고르면 THE SYSTEM SHALL 요청 중에는 세 버튼을 막고 `PUT /me/notices/{id}/self-report`를 보내, 200이면 응답 `Opportunity`로 상세와 내 기회 카드를 바꾼다. 실패하면 이전 선택으로 되돌리고 `error.generic`을 보인다. 409(`profile_required`)면 온보딩으로 간다.
@@ -116,8 +116,8 @@
 | DT-040-22 | `unknown` | `validity_boundary_month`, `expiry_window_boundary_month` | ? | `cond.row` + `hint.add_field`(`{field}`=`profile.expiry_exact`) + 내 정보 열기 |
 | DT-040-23 | `unknown` | `birth_year_missing` | ? | `hint.add_field`(`profile.birth_year`) + 내 정보 열기 |
 | DT-040-24 | `unknown` | `score_missing` | ? | `hint.add_field`(`profile.score`) + 내 정보 열기 |
-| DT-040-25 | `unknown` | `birth_boundary_year` | ? | `cond.row`만(정확한 생일은 받지 않음, [Q9](#7-열린-질문)) |
-| DT-040-26 | 상관없음 | type `on_list` | 결과대로 | 자기 신고 버튼 3개, 지금 값(`Opportunity.on_list`)을 선택 상태로 (`closed`면 숨김) |
+| DT-040-25 | `unknown` | `birth_boundary_year` | ? | `cond.row`만(정확한 생일은 받지 않음, [Q8](#7-열린-질문)) |
+| DT-040-26 | 상관없음 | type `on_list` | 결과대로 | `cond.row` 없이, 상세에서만 자기 신고 버튼 3개와 지금 값(`Opportunity.on_list`) 선택 표시 (`closed`면 버튼 숨김) |
 | DT-040-27 | `unknown` | `unsupported_condition` 또는 type `other` | ? | `cond.row` 없이 `evidence_quote` + 원문 링크 |
 | DT-040-28 | 상관없음 | `inferred=true` | 결과대로 | `hint.inferred` 한 줄 더 |
 | DT-040-29 | 상관없음 | `code`가 `already_selected` | - | 조건 줄이 아니라 배지 쪽에 표시(DT-040-13) |
@@ -126,12 +126,12 @@
 
 | ID | 래퍼 | 상황 | 동작 | 결과 표시 |
 |---|---|---|---|---|
-| DT-040-30 | `RealWebApp` | 온보딩 저장 성공, `isVersionAtLeast("6.9")`, `notify.dm_allowed`가 `true`가 아님 | `requestWriteAccess` 한 번 → 결과와 상관없이 다음 화면 | 없음 |
+| DT-040-30 | `RealWebApp` | 온보딩 저장 성공, `isVersionAtLeast("6.9")`, `GET /me/notify`의 `dm_allowed`가 `true`가 아님 | `requestWriteAccess` 한 번 → 결과와 상관없이 다음 화면 | 없음 |
 | DT-040-31 | `RealWebApp` | 온보딩 저장 성공, 6.9 미만 또는 `dm_allowed=true` | 요청 안 함 | 없음 |
 | DT-040-32 | `MockWebApp` | 온보딩 저장 성공 | 요청 안 함 | 없음 |
 | DT-040-33 | 상관없음 | 내 기회에서 `dm_allowed=false` | `notify.enable` 버튼 → 누르면 `requestWriteAccess` 후 `GET /me/notify` 다시 읽기 | 버튼은 `true`가 되면 사라짐 |
-| DT-040-34 | `RealWebApp` | 캘린더, 지원 | `downloadFile({url: calendar_url, file_name})`, 콜백 `true`·`false`(사용자가 거절) 모두 끝 | 없음 |
-| DT-040-35 | `RealWebApp` | 캘린더, 미지원 또는 `downloadFile`이 예외를 던짐 | 봇 보내기 | 200이면 `notice.calendar_sent` |
+| DT-040-34 | `RealWebApp` | 캘린더, 지원 | `downloadFile({url: calendar_url, file_name: "notice-<id>.ics"})`, 콜백 `true`·`false`(사용자가 거절) 모두 끝 | 없음 |
+| DT-040-35 | `RealWebApp` | 캘린더, 미지원 또는 `downloadFile`이 예외를 던짐 | 봇 보내기 | 200이면 `notice.calendar_sent`, 403은 DT-040-36, 그 밖의 실패는 `error.generic` |
 | DT-040-36 | `RealWebApp` | 봇 보내기가 403(`bot_cannot_write`) | `requestWriteAccess` → `true`면 봇 보내기 한 번 더, `false`면 끝 | 다시 403이거나 `false`면 `error.generic` |
 | DT-040-37 | `MockWebApp` | 캘린더 | `openLink(calendar_url)` | 없음 |
 
@@ -221,14 +221,77 @@
 | 허가 사설 고용기관 명부 | `https://gov.uz/en/migration/activity_page/xususiy-bandlik-agentliklari_` |
 
 ## 4. 예외·폴백·보안 경계
+| 상황 | 처리 | 관련 |
+|---|---|---|
+| Render 잠듦·느린 응답 | 10초 `common.waking`, 90초 `common.retry` | REQ-040-23, REQ-000-15 |
+| `GET /config` 실패 | 기준일 없이는 아무것도 보이지 않고 `common.retry`만 | DT-040-5 |
+| 401(서명 틀림·만료·mock 거절) | 다시 시도하지 않고 안내 화면 | REQ-040-4, DT-040-4 |
+| `downloadFile` 미지원·예외 | 봇 `sendDocument`로 받기 | DT-040-35, 000 §4 |
+| 봇이 보낼 수 없음(403) | `requestWriteAccess` 뒤 한 번만 다시 | DT-040-36 |
+| 공지 404·틀린 `start_param` | 내 기회로 | REQ-040-19 |
+| 모르는 이유 코드·조건 type | 결과 아이콘 + `cond.row`(+`other`면 인용만) | DT-040-20~29 |
+| 번역 키 빠짐 | 000 대체 순서(uz → ko → 키 이름) | REQ-000-22 |
+| `themeParams` 값 빠짐 | 그 변수만 기본 팔레트 값 | REQ-040-6 |
+
+보안·원칙 경계:
+- 사용자 식별은 서버가 검증한 initData로만 한다(000 §4). `initDataUnsafe`는 언어 고르기와 `start_param` 읽기에만 쓴다.
+- `MockWebApp`은 빌드 변수가 켜진 번들에만 들어가고, production 서버는 `mock` 인증을 받지 않는다(REQ-000-11, DT-000-7).
+- 밖에서 불러오는 스크립트는 `telegram-web-app.js` 하나뿐이고, 분석 도구·외부 글꼴을 넣지 않는다. 링크는 `https://`로 시작할 때만 그린다.
+- 화면은 선발·접수를 대신하지 않는다. 버튼은 원문 보기, 캘린더 넣기, 자기 신고, 내 정보 저장뿐이다([constitution](../constitution.md) 4).
 
 ## 5. 수락 기준
+아래 판정 값은 020 AC-020-1의 사용자 A와 공지를 쓴다. 서버 응답은 고정한 픽스처다.
+- **AC-040-1** 처음 연 사용자가 온보딩 뒤 이유가 붙은 판정을 본다
+  - Given 기준일 2026-10-08(`clock_source=admin`), 텔레그램 안, `language_code=uz`, 프로필 없음. 조선 훈련·업종 전환 공지는 `snapshot`이다
+  - When 등록 연·월 2025-02, 제조업, 85점, 1996년을 넣고 저장한다
+  - Then 모든 화면 위에 `demo.clock_banner`(2026-10-08)가 있고, 만료 카드는 `2027-02`와 `D-116`이다. 조선 훈련 카드는 ✗ `status.not_eligible`과 `cond.row`(기준 2027-08-05 · 내 값 2027-02-01~2027-02-28)를, 업종 전환 카드는 ? `status.needs_check`를 보이고, 두 카드 모두 `[CACHED]`와 스냅샷 시각, 원문 링크가 있다. 화면은 `Date.now()`·인자 없는 `new Date()`를 부르지 않는다
+- **AC-040-2** 자기 신고가 판정과 캘린더 버튼을 바꾼다
+  - Given AC-040-1 뒤 업종 전환 상세, 텔레그램 버전 8.0
+  - When `selfreport.yes`를 누른다
+  - Then `PUT /me/notices/{id}/self-report {"on_list":"yes"}`가 가고, 응답 뒤 배지가 ✓ `status.eligible`로 바뀌며 캘린더 버튼이 보인다. 누르면 `downloadFile`이 `calendar_url`로 불린다. 내 기회로 돌아가도 카드가 `eligible`이다
+- **AC-040-3** 캘린더는 봇으로 대신 받는다
+  - Given AC-040-2와 같지만 텔레그램 버전이 7.10이고, 봇 보내기가 처음에는 403 `bot_cannot_write`를 준다
+  - When 캘린더 버튼을 누르고 `requestWriteAccess`에서 허용한다
+  - Then 봇 보내기 요청이 두 번 가고, 두 번째 200 뒤 `notice.calendar_sent`가 보인다. `downloadFile`은 불리지 않는다
+- **AC-040-4** 텔레그램 밖에서는 빌드 설정대로만 연다
+  - Given 일반 브라우저(텔레그램 밖)
+  - When `VITE_ALLOW_MOCK_WEBAPP`가 없는 빌드로 열고, 다음에 `true`인 빌드를 `?mock_user=7`로 연다
+  - Then 앞은 `gate.open_in_telegram`만 보이고 네트워크 요청이 0건이다. 뒤는 `[MOCK]`이 보이고 모든 인증 요청에 `Authorization: mock 7`이 붙는다. 서버가 401 `auth_mock_disabled`를 주면 안내 화면으로 간다
+- **AC-040-5** 봇 알림에서 시연 공지 상세로 바로 간다
+  - Given 기준일 2027-07-04, 프로필 `lang=ko`, `language_code=en`, `[DEMO]` 공지(`deadline` 2027-07-14, 판정 `eligible`)
+  - When `start_param=n-<그 공지 id>`로 미니앱을 연다
+  - Then 내 기회를 거치지 않고 그 상세가 한국어로 열리고, `[DEMO]`, `notice.deadline`(2027-07-14)과 `D-10`, 조건 줄마다 원문 인용, 캘린더 버튼, 원문 링크(이주청 뉴스 목록 URL, `openLink`)가 보인다. `BackButton`을 누르면 내 기회로 간다
 
 ## 6. 테스트 매핑
+040은 코어 spec이 아니라 테스트 연결이 CI 필수는 아니지만 DT·AC는 모두 연결한다(vitest는 테스트 이름에 ID).
+| ID | 테스트 |
+|---|---|
+| DT-040-1~4 | vitest `web/src/telegram/select.test.ts` `DT-040-1..4 select wrapper` |
+| DT-040-5~8 | vitest `web/src/app/startRoute.test.ts` `DT-040-5..8 start route` |
+| DT-040-10~18 | vitest `web/src/components/OpportunityCard.test.tsx` `DT-040-10..18 badge and date line` |
+| DT-040-20~29 | vitest `web/src/components/ConditionRow.test.tsx` `DT-040-20..29 condition row` |
+| DT-040-30~37 | vitest `web/src/lib/calendar.test.ts` `DT-040-30..37 calendar and write access` |
+| AC-040-1~5 | vitest `web/src/app/flows.test.tsx` `AC-040-1` … `AC-040-5` (API는 픽스처로 대신) |
+| REQ-040-1 | `backend/tests/ci/test_forbidden_calls.py::test_window_telegram_only_in_wrapper` |
+| REQ-040-24·25 | vitest `REQ-040-24 fraud page sends no request`, `REQ-040-25 no web storage` |
+| REQ-040-26 | `[manual]` i18n 파일 검토 |
 
 ## 7. 열린 질문
+- [Q1] 030(T-04, 병렬 작성)에 대한 가정: ① `NoticeDetail.calendar_url`을 030이 채우고 `closed`·`deadline=null`이면 `null`, ② `POST /me/notices/{id}/calendar/send`(403 `bot_cannot_write`), ③ `GET /me/notify` → `NotifyStatus.dm_allowed`(`/start`·`write_access_allowed` 수신 때 `true`, 발송 403 때 `false`), ④ 알림 버튼의 `start_param` = `n-<notice_id>`(공지 id는 `[A-Za-z0-9_-]` 60자 이하). 030과 맞추고, 확정되면 000 §3.3 API 표에 ②·③을 더한다.
+- [Q2] 텔레그램 `downloadFile`(8.0+)의 콜백 의미(사용자 거절이 `false`인지), 실패 때 예외·이벤트 이름, .ics 응답에 필요한 헤더(`Content-Type: text/calendar`, `Content-Disposition`)와 `requestWriteAccess`(6.9+)가 이미 허용된 사용자에게 창 없이 `true`를 주는지 확인하지 못했다. 공식 문서(core.telegram.org/bots/webapps)로 구현 전에 확인한다.
+- [Q3] UI 키 50개 중 040이 42개를 쓰면 050(판단 과정·대시보드)에는 8개가 남는다. 한도를 올리거나(000 수정), 관리자 대시보드를 한국어 전용으로 두어 한도에서 뺄지 사용자가 정한다.
+- [Q4] 카드에 보이는 '첫 조건 줄'은 `codes`의 첫 코드를 가진 조건 줄이다(020 REQ-020-8의 순서). `eligible`이면 카드에 조건 줄이 없다. 이 요약 방식이 현장 사용자에게 충분한지 5일차 피드백으로 본다.
+- [Q5] §3.4는 한국어 뜻만 적었다. 우즈벡어(라틴)·러시아어 문장은 지어내지 않고 구현 때 현지 팀원이 쓰거나 검수한다. `industry.*` 이름과 `fraud.body`는 이주청 공식 표현을 따를지 확인한다.
+- [Q6] 사기 대응 상수(§3.5)는 v4가 2026-12-04에 확인한 값이다. 구현 때 링크와 연락처, 1282 운영 시간을 다시 확인한다. 공식 입장 인용을 영어 원문으로 둘지, 이주청 우즈벡어·러시아어 원문을 찾아 언어별로 둘지 정한다.
+- [Q7] 010(T-03)에 대한 가정: 공지마다 사용자 언어 요약(`summary`)과 서류 목록(`documents`, 항목마다 검증된 `evidence_quote`)을 준다. 서류 추출이 없으면 서류 칸은 제목과 원문 링크만 보인다. `GET /notices/{id}`가 `verification`이 `passed`가 아닌 공지와 `kind=info` 공지를 404로 줄지 보여 줄지(`opportunity=null`) 010과 정한다.
+- [Q8] 등록 연·월 선택지(기준일 연도 − 4년부터)는 제안값이다. `birth_boundary_year`는 정확한 생일을 받지 않아 화면에서 풀 수 없다(DT-040-25). 생일 입력을 더할지 정한다.
+- [Q9] 공개 Pages 배포에서 `VITE_ALLOW_MOCK_WEBAPP`을 켜도 production 서버는 mock 인증을 거절하므로, 포트폴리오 방문자가 브라우저로 열면 안내 화면만 본다. 브라우저용 시연 배포(별도 API, `APP_ENV=development`)를 둘지, 녹화 영상으로 대신할지 정한다.
+- [Q10] 언어 중립 표시(§1.1: `[DEMO]`·`[CACHED]`·`[MOCK]`·`D-n`·언어 이름)를 UI 키 밖 상수로 둔 것이 REQ-000-20('문장을 직접 쓰지 않는다')에 맞는지 000 담당자가 확인한다.
+- [Q11] 마감된 공지 목록(`include_closed=true`)은 이번에 보이지 않는다(P1).
+- [Q12] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 미니앱 `mini_app`, 래퍼 `telegram_port`, 시작 매개변수 `start_param`, 쓰기 권한 `write_access`, 조건 줄 `condition_row`, 캘린더 파일 `calendar_ics`, 사기 의심 제안 `fraud_offer`, 시연 배너 `clock_banner`.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-12 | Draft | 뼈대 생성 | |
+| 2026-12-13 | Draft | 본문 작성: 래퍼·Mock·인증, 온보딩, 내 기회·공지 상세, 조건 줄, 캘린더·쓰기 권한 폴백, 출처·시연 표시, 사기 대응, UI 키 42개, 030·010 가정 (coder(Claude)) | REQ-040-1~26, DT-040-1~8·10~18·20~37, AC-040-1~5 |
