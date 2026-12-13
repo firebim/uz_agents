@@ -20,7 +20,7 @@
 2. `agy usage` 확인(Gemini 주간 30% 미만이면 중단) 후 `ops/night-log.md`에 1단계 시작 기록.
 3. `main`에서 `git checkout -b night/2026-12-14 main` 생성.
 4. `reviewer`(`w7:p2`) 컨텍스트를 `/clear`로 비움.
-5. `w7:p3`에서 `bash ops/watchdog.sh` 재가동.
+5. `w7:p3`에서 `& 'C:\Program Files\Git\bin\bash.exe' ops/watchdog.sh`로 watchdog 재가동(`bash`는 WSL로 연결되므로 반드시 Git Bash 경로 사용).
 6. 아래 루프 시작(첫 작업 `T-10`).
 
 ## 4. 루프 (orch)
@@ -51,7 +51,7 @@
    git merge --no-ff task/T-1x -m "merge T-1x"
    ```
    - 충돌이 나면 `git merge --abort` 후 `사용자 확인 필요`로 두고 워크트리를 남겨 둔다.
-   - 병합 성공 후 메인 체크아웃에서 **전체 회귀 테스트**(`backend` 있으면 `uv run pytest`·`uv run ruff check`, `web` 있으면 `npm test`·`npm run build`)를 돌린다.
+   - 병합 성공 후 메인 체크아웃에서 **전체 회귀 테스트**(`backend` 있으면 `uv run pytest`·`uv run ruff check`, `web` 있으면 `npm.cmd test`·`npm.cmd run build` — PowerShell 실행 정책 때문에 `npm` 대신 `npm.cmd` 사용)를 돌린다.
      - 실패하면 원인을 `ops/night-log.md`에 적고, `git reset --hard HEAD~1`로 병합을 되돌린 뒤 해당 코더에게 회귀 수정 요청(최대 1회; 재실패 시 `사용자 확인 필요`).
    - 통과하면:
      ```
@@ -73,7 +73,7 @@
 - 모든 날짜 계산은 주입된 Clock(BusinessClock / RealClock)만 쓰고 date.today()·datetime.now()·Date.now()·new Date()를 직접 부르지 않는다.
 - backend/app/rules/는 backend/app/llm/·DB·Clock을 import하지 않는다. 비밀값은 코드·테스트·커밋에 넣지 않는다.
 - 테스트를 반드시 작성하고 spec ID를 단다(pytest: @pytest.mark.spec("DT-..."), vitest: 테스트 이름에 ID 포함). 외부 API(gov.uz, Qwen, Telegram)는 mock·로컬 픽스처만 쓴다.
-- 큰 단계마다 "T-1x: wip ..." 커밋을 남긴다. 최종 커밋 전 반드시 워크트리 안에서 pytest / ruff / vitest(해당 영역)를 실행해 모두 통과함을 확인하고 영문 커밋("T-1x: ...")으로 마무리한다(push 금지).
+- 큰 단계마다 "T-1x: wip ..." 커밋을 남긴다. 최종 커밋 전 반드시 워크트리 안에서 pytest / ruff / vitest(PowerShell에서는 npm.cmd 사용)를 실행해 모두 통과함을 확인하고 영문 커밋("T-1x: ...")으로 마무리한다(push 금지).
 - 리뷰 파일(C:/Users/guszh/uz_agents/ops/reviews/T-1x-rN.md)을 받으면 지적마다 고치고 테스트를 다시 통과시킨 뒤 커밋한다.
 ```
 
