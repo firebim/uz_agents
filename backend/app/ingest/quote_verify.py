@@ -27,10 +27,10 @@ MIN_QUOTE_CHARS = 10
 MIN_DOCUMENT_QUOTE_CHARS = 3
 """DT-010-2: document quotes may be short (``Passport``)."""
 
-_ZERO_WIDTH = dict.fromkeys(map(ord, "​‌‍⁠﻿"))
-_DASHES = "‐‑‒–—―−"
-_DOUBLE_QUOTES = "“”„«»"
-_SINGLE_QUOTES = "‘’‚"
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))
+_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"
+_DOUBLE_QUOTES = "\u201c\u201d\u201e\u00ab\u00bb"
+_SINGLE_QUOTES = "\u2018\u2019\u201a"
 _PUNCT_MAP = str.maketrans(
     dict.fromkeys(_DASHES, "-")
     | dict.fromkeys(_DOUBLE_QUOTES, '"')
