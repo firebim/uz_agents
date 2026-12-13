@@ -1,0 +1,2 @@
+# Keep real notice snapshots byte-for-byte as fetched (010 §3.1: page.html is the original as-is).
+notices/real/*/page.html -text

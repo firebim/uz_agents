@@ -1,0 +1,1176 @@
+{
+  "business_date": "2026-10-08",
+  "rules_input_from": [
+    "229236.extraction.json",
+    "231352.extraction.json"
+  ],
+  "personas": {
+    "A": {
+      "expiry_date_exact": null,
+      "industry": "manufacturing",
+      "eps_topik_score": 85,
+      "birth_year": 1996,
+      "selected": false,
+      "registered_ym": "2025-02"
+    },
+    "B": {
+      "expiry_date_exact": null,
+      "industry": "manufacturing",
+      "eps_topik_score": 85,
+      "birth_year": 1996,
+      "selected": false,
+      "registered_ym": "2025-09"
+    },
+    "C": {
+      "expiry_date_exact": null,
+      "industry": "manufacturing",
+      "eps_topik_score": 85,
+      "birth_year": 1996,
+      "selected": false,
+      "registered_ym": "2025-08"
+    },
+    "C_exact_0820": {
+      "expiry_date_exact": "2027-08-20",
+      "industry": "manufacturing",
+      "eps_topik_score": 85,
+      "birth_year": 1996,
+      "selected": false,
+      "registered_ym": "2025-08"
+    },
+    "C_exact_0801": {
+      "expiry_date_exact": "2027-08-01",
+      "industry": "manufacturing",
+      "eps_topik_score": 85,
+      "birth_year": 1996,
+      "selected": false,
+      "registered_ym": "2025-08"
+    },
+    "S75": {
+      "expiry_date_exact": null,
+      "industry": "manufacturing",
+      "eps_topik_score": 75,
+      "birth_year": 1996,
+      "selected": false,
+      "registered_ym": "2025-09"
+    },
+    "Y1992": {
+      "expiry_date_exact": null,
+      "industry": "manufacturing",
+      "eps_topik_score": 85,
+      "birth_year": 1992,
+      "selected": false,
+      "registered_ym": "2025-09"
+    }
+  },
+  "sent_records": [],
+  "results": [
+    {
+      "case": "A/229236",
+      "persona": "A",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-02-01",
+        "expiry_latest": "2027-02-28",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "needs_check",
+        "codes": [
+          "unsupported_condition",
+          "validity_too_short"
+        ],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "fail",
+            "code": "validity_too_short",
+            "threshold": "2027-08-05",
+            "user_value": "2027-02-01~2027-02-28",
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "B/229236",
+      "persona": "B",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "eligible",
+        "codes": [],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "C/229236",
+      "persona": "C",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-08-01",
+        "expiry_latest": "2027-08-31",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "needs_check",
+        "codes": [
+          "unsupported_condition",
+          "validity_boundary_month"
+        ],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "unknown",
+            "code": "validity_boundary_month",
+            "threshold": "2027-08-05",
+            "user_value": "2027-08-01~2027-08-31",
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "C_exact_0820/229236",
+      "persona": "C_exact_0820",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-08-20",
+        "expiry_latest": "2027-08-20",
+        "exact": true
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "eligible",
+        "codes": [],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "C_exact_0801/229236",
+      "persona": "C_exact_0801",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-08-01",
+        "expiry_latest": "2027-08-01",
+        "exact": true
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "needs_check",
+        "codes": [
+          "unsupported_condition",
+          "validity_too_short"
+        ],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "fail",
+            "code": "validity_too_short",
+            "threshold": "2027-08-05",
+            "user_value": "2027-08-01",
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "S75/229236",
+      "persona": "S75",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "needs_check",
+        "codes": [
+          "unsupported_condition",
+          "score_below_min"
+        ],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "fail",
+            "code": "score_below_min",
+            "threshold": "80",
+            "user_value": "75",
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "Y1992/229236",
+      "persona": "Y1992",
+      "notice_id": "govuz:229236",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 15,
+      "eligibility": {
+        "status": "needs_check",
+        "codes": [
+          "birth_boundary_year"
+        ],
+        "conditions": [
+          {
+            "condition_id": "c077ed2c09d",
+            "type": "other",
+            "group": 1,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
+          },
+          {
+            "condition_id": "c9fff3f0155",
+            "type": "validity_after",
+            "group": 1,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
+          },
+          {
+            "condition_id": "c1a63649369",
+            "type": "other",
+            "group": 2,
+            "result": "unknown",
+            "code": "unsupported_condition",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored less than 80 points but have a TOPIK or “King Sejong” certificate"
+          },
+          {
+            "condition_id": "c97d8b9018a",
+            "type": "min_score",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination for the manufacturing sector"
+          },
+          {
+            "condition_id": "c09bcaf1c44",
+            "type": "birth_year_range",
+            "group": 3,
+            "result": "unknown",
+            "code": "birth_boundary_year",
+            "threshold": "1992-01-02~",
+            "user_value": "1992",
+            "inferred": false,
+            "evidence_quote": "Those born after January 1, 1992"
+          },
+          {
+            "condition_id": "c1decba5109",
+            "type": "birth_year_range",
+            "group": 4,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "Those born by December 31, 2006"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "A/231352",
+      "persona": "A",
+      "notice_id": "govuz:231352",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-02-01",
+        "expiry_latest": "2027-02-28",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "needs_check",
+        "codes": [
+          "on_list_unknown"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "unknown",
+            "code": "on_list_unknown",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "B/231352",
+      "persona": "B",
+      "notice_id": "govuz:231352",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "not_eligible",
+        "codes": [
+          "expiry_not_near"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "unknown",
+            "code": "on_list_unknown",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "fail",
+            "code": "expiry_not_near",
+            "threshold": "2026-10-08~2027-04-08",
+            "user_value": "2027-09-01~2027-09-30",
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": null
+    },
+    {
+      "case": "C/231352",
+      "persona": "C",
+      "notice_id": "govuz:231352",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-08-01",
+        "expiry_latest": "2027-08-31",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "not_eligible",
+        "codes": [
+          "expiry_not_near"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "unknown",
+            "code": "on_list_unknown",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "fail",
+            "code": "expiry_not_near",
+            "threshold": "2026-10-08~2027-04-08",
+            "user_value": "2027-08-01~2027-08-31",
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": null
+    },
+    {
+      "case": "S75/231352",
+      "persona": "S75",
+      "notice_id": "govuz:231352",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "not_eligible",
+        "codes": [
+          "expiry_not_near"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "unknown",
+            "code": "on_list_unknown",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "fail",
+            "code": "expiry_not_near",
+            "threshold": "2026-10-08~2027-04-08",
+            "user_value": "2027-09-01~2027-09-30",
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": null
+    },
+    {
+      "case": "Y1992/231352",
+      "persona": "Y1992",
+      "notice_id": "govuz:231352",
+      "on_list": null,
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "not_eligible",
+        "codes": [
+          "expiry_not_near"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "unknown",
+            "code": "on_list_unknown",
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "fail",
+            "code": "expiry_not_near",
+            "threshold": "2026-10-08~2027-04-08",
+            "user_value": "2027-09-01~2027-09-30",
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": null
+    },
+    {
+      "case": "A/231352/on_list=yes",
+      "persona": "A",
+      "notice_id": "govuz:231352",
+      "on_list": "yes",
+      "expiry": {
+        "expiry_earliest": "2027-02-01",
+        "expiry_latest": "2027-02-28",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "eligible",
+        "codes": [],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "A/231352/on_list=no",
+      "persona": "A",
+      "notice_id": "govuz:231352",
+      "on_list": "no",
+      "expiry": {
+        "expiry_earliest": "2027-02-01",
+        "expiry_latest": "2027-02-28",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "not_eligible",
+        "codes": [
+          "on_list_no"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "fail",
+            "code": "on_list_no",
+            "threshold": null,
+            "user_value": "no",
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": null
+    },
+    {
+      "case": "B/231352/on_list=yes",
+      "persona": "B",
+      "notice_id": "govuz:231352",
+      "on_list": "yes",
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "eligible",
+        "codes": [],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": "new_notice"
+    },
+    {
+      "case": "B/231352/on_list=no",
+      "persona": "B",
+      "notice_id": "govuz:231352",
+      "on_list": "no",
+      "expiry": {
+        "expiry_earliest": "2027-09-01",
+        "expiry_latest": "2027-09-30",
+        "exact": false
+      },
+      "phase": "open",
+      "days_left": 10,
+      "eligibility": {
+        "status": "not_eligible",
+        "codes": [
+          "on_list_no",
+          "expiry_not_near"
+        ],
+        "conditions": [
+          {
+            "condition_id": "cb2d9e90109",
+            "type": "on_list",
+            "group": 1,
+            "result": "fail",
+            "code": "on_list_no",
+            "threshold": null,
+            "user_value": "no",
+            "inferred": false,
+            "evidence_quote": "If your name is on the list and you wish to switch to the service sector"
+          },
+          {
+            "condition_id": "c1e90da6688",
+            "type": "expiring_within_months",
+            "group": 2,
+            "result": "fail",
+            "code": "expiry_not_near",
+            "threshold": "2026-10-08~2027-04-08",
+            "user_value": "2027-09-01~2027-09-30",
+            "inferred": true,
+            "evidence_quote": "whose registration validity period is approaching its end"
+          },
+          {
+            "condition_id": "c75720a7196",
+            "type": "industry",
+            "group": 3,
+            "result": "pass",
+            "code": null,
+            "threshold": null,
+            "user_value": null,
+            "inferred": false,
+            "evidence_quote": "candidates registered in the manufacturing sector in the SPAS database"
+          }
+        ]
+      },
+      "pipeline_notify_intent": null
+    }
+  ]
+}
