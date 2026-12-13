@@ -40,3 +40,8 @@
 | 2026-12-14 00:17 | T-10 | 리뷰 1회차 PASS · 병합·회귀 통과 | ops/reviews/T-10-r1.md, 메인 회귀 79 pytest+ruff+2 vitest+build 통과 (Gemini 주간 53% / 5시간 72%) |
 | 2026-12-14 00:18 | T-11 | 코더 시작 | coder-t-11, 브랜치 task/T-11 (Wave 2, T-12와 2병렬) |
 | 2026-12-14 00:18 | T-12 | 코더 시작 | coder-t-12, 브랜치 task/T-12 (Wave 2, T-11과 2병렬) |
+| 2026-12-14 00:29 | T-12 | 리뷰 1회차 요청 | coder-t-12(2676e04) 완료: pytest 263 passed, ruff ok (Gemini 주간 52% / 5시간 67%) |
+| 2026-12-14 00:36 | T-12 | 리뷰 1회차 FIX | R1~R2 수정 요청 (ops/reviews/T-12-r1.md), Gemini 주간 50% / 5시간 57% |
+| 2026-12-14 00:36 | T-11 | 리뷰 1회차 요청 | coder-t-11(50f708e, pytest 219 passed, ruff ok) 완료, T-12 수정과 병렬로 reviewer 투입 |
+| 2026-12-14 00:45 | T-11 | 리뷰 1회차 PASS · 병합·회귀 통과 | ops/reviews/T-11-r1.md, 메인 회귀 219 pytest+ruff 통과 (Gemini 주간 47% / 5시간 46%) |
+| 2026-12-14 00:45 | T-12 | 리뷰 2회차 요청 | coder-t-12(d1eb657, pytest 277 passed) 완료, ops/reviews/T-12-r2.md 요청 |
