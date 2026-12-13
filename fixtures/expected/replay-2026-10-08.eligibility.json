@@ -77,20 +77,20 @@
       "phase": "open",
       "days_left": 15,
       "eligibility": {
-        "status": "needs_check",
+        "status": "not_eligible",
         "codes": [
-          "unsupported_condition",
+          "already_registered",
           "validity_too_short"
         ],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-02",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },
@@ -151,7 +151,7 @@
           }
         ]
       },
-      "pipeline_notify_intent": "new_notice"
+      "pipeline_notify_intent": null
     },
     {
       "case": "B/229236",
@@ -170,13 +170,13 @@
         "codes": [],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-09",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },
@@ -254,18 +254,18 @@
       "eligibility": {
         "status": "needs_check",
         "codes": [
-          "unsupported_condition",
+          "already_registered",
           "validity_boundary_month"
         ],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-08",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },
@@ -345,13 +345,13 @@
         "codes": [],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-08",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },
@@ -427,20 +427,20 @@
       "phase": "open",
       "days_left": 15,
       "eligibility": {
-        "status": "needs_check",
+        "status": "not_eligible",
         "codes": [
-          "unsupported_condition",
+          "already_registered",
           "validity_too_short"
         ],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-08",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },
@@ -501,7 +501,7 @@
           }
         ]
       },
-      "pipeline_notify_intent": "new_notice"
+      "pipeline_notify_intent": null
     },
     {
       "case": "S75/229236",
@@ -523,13 +523,13 @@
         ],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-09",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },
@@ -611,13 +611,13 @@
         ],
         "conditions": [
           {
-            "condition_id": "c077ed2c09d",
-            "type": "other",
+            "condition_id": "c343b39489a",
+            "type": "registration_pending",
             "group": 1,
-            "result": "unknown",
-            "code": "unsupported_condition",
+            "result": "fail",
+            "code": "already_registered",
             "threshold": null,
-            "user_value": null,
+            "user_value": "2025-09",
             "inferred": false,
             "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"
           },

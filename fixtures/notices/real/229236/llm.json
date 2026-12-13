@@ -13,7 +13,7 @@
       "industries": null
     },
     {
-      "type": "other",
+      "type": "registration_pending",
       "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process",
       "alt_group": "registered_or_pending",
       "months": null,
@@ -54,10 +54,20 @@
     }
   ],
   "documents": [
-    {"quote": "Application form"},
-    {"quote": "Undertaking"},
-    {"quote": "copy of passport (color)"},
-    {"quote": "2 photos (3.5×4.5)"},
-    {"quote": "language certificate (if available)"}
+    {
+      "quote": "Application form"
+    },
+    {
+      "quote": "Undertaking"
+    },
+    {
+      "quote": "copy of passport (color)"
+    },
+    {
+      "quote": "2 photos (3.5×4.5)"
+    },
+    {
+      "quote": "language certificate (if available)"
+    }
   ]
 }

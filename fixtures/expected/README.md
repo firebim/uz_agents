@@ -25,7 +25,7 @@
 | 묶음 | type | 값 | 근거 |
 |---|---|---|---|
 | 1 | `validity_after` | `anchor_date=2027-02-05`, `months=6` (August 2027과 일치, DT-010-14) | 효력 6개월 |
-| 1 | `other` | - | 2026 합격 후 승인 대기 (T07-Q1) |
+| 1 | `registration_pending` | - | 2026 합격 후 승인 대기 (2026-12-13 확정, 020 DT-020-66) |
 | 2 | `min_score` | 80 | 80점 이상 |
 | 2 | `other` | - | 80점 미만 + TOPIK·세종 자격증 (T07-Q2) |
 | 3 | `birth_year_range` | `born_from=1992-01-02` (DT-010-15, T07-Q3) | born after January 1, 1992 |
@@ -47,13 +47,13 @@
 
 | 경우 | 결과 | `codes` | notify 의도 | 손 픽스처(AC-020)와 다른가 |
 |---|---|---|---|---|
-| A / 229236 | `needs_check` | `unsupported_condition`, `validity_too_short` | `new_notice` | 다름: AC-020-1은 `not_eligible` (T07-Q1) |
+| A / 229236 | `not_eligible` | `already_registered`, `validity_too_short` | 없음 | 같음 (2026-12-13 `registration_pending` 확정) |
 | B / 229236 | `eligible` | - | `new_notice` | 같음 |
-| C / 229236 | `needs_check` | `unsupported_condition`, `validity_boundary_month` | `new_notice` | 결과 같음, 코드 하나 더 (T07-Q1) |
+| C / 229236 | `needs_check` | `already_registered`, `validity_boundary_month` | `new_notice` | 결과 같음, 코드 하나 더 |
 | C_exact_0820 / 229236 | `eligible` | - | `new_notice` | 같음 |
-| C_exact_0801 / 229236 | `needs_check` | `unsupported_condition`, `validity_too_short` | `new_notice` | 다름: AC-020-2는 `not_eligible` (T07-Q1) |
-| S75 / 229236 | `needs_check` | `unsupported_condition`, `score_below_min` | `new_notice` | (AC 없음, T07-Q2) |
-| Y1992 / 229236 | `needs_check` | `birth_boundary_year` | `new_notice` | (AC 없음, T07-Q3) |
+| C_exact_0801 / 229236 | `not_eligible` | `already_registered`, `validity_too_short` | 없음 | 같음 (2026-12-13 `registration_pending` 확정) |
+| S75 / 229236 | `needs_check` | `unsupported_condition`, `score_below_min` | `new_notice` | (AC 없음, ④ `other` 유지 확정) |
+| Y1992 / 229236 | `needs_check` | `birth_boundary_year` | `new_notice` | (AC 없음, `1992-01-02` 확정) |
 | A / 231352 | `needs_check` | `on_list_unknown` | `new_notice` | 같음 |
 | B / 231352 | `not_eligible` | `expiry_not_near` | 없음 | 같음 |
 | C, S75, Y1992 / 231352 | `not_eligible` | `expiry_not_near` | 없음 | (AC 없음) |

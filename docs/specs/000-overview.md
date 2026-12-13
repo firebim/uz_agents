@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 000 |
-| 상태 | Draft |
+| 상태 | Approved (2026-12-13) |
 | Intent | [intent.md §4 범위, §5 제약, §6 v4와 달라진 결정](../intent.md) |
 | ADR | [ADR-0001](../decisions/0001-tech-stack.md), [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md), [ADR-0003](../decisions/0003-demo-clock.md), [ADR-0004](../decisions/0004-sdd-format.md) |
 | 코드 SSOT | `backend/app/core/`(Clock·인증·설정), `backend/app/schemas/common.py` (구현 후) |
@@ -50,7 +50,7 @@
 - **REQ-000-16** THE SYSTEM SHALL `CORS_ORIGINS`에 적힌 출처에만 `Access-Control-Allow-Origin`을 그 출처 그대로 돌려주고(`*` 금지), 허용 메서드는 `GET`·`PUT`·`POST`·`OPTIONS`, 허용 헤더는 `Authorization`·`Content-Type`으로 한다. `X-Admin-Token`은 서버 간 호출 전용이라 허용 헤더에 넣지 않는다.
 
 **작업**
-- **REQ-000-17** THE SYSTEM SHALL 작업(`pipeline`, `remind`)을 `backend/app/jobs/`의 함수 하나씩으로 두고, cron은 GitHub Actions 러너에서 CLI로 그 함수를 직접 실행하며(HTTP 호출 아님), 대시보드는 `POST /admin/jobs/{job}`으로 같은 함수를 실행하게 한다.
+- **REQ-000-17** THE SYSTEM SHALL 작업(`pipeline`, `remind`)을 `backend/app/jobs/`의 함수 하나씩으로 두고, cron은 GitHub Actions 러너에서 CLI로 그 함수를 직접 실행하며(HTTP 호출 아님), 대시보드는 `POST /admin/jobs/{job}`으로 같은 함수를 실행하게 한다. 단, CLI가 `--allow-demo` 인자 없이 실행됐는데 `demo_mode=true`이면 실행을 건너뛰고 종료 코드 0으로 끝낸다(시연 중 cron 충돌 방지, 050).
 - **REQ-000-18** WHEN 같은 작업이 같은 입력·같은 기준일로 다시 실행되면 THE SYSTEM SHALL 공지·조건·판정을 중복 저장하지 않고 이미 보낸 알림을 다시 보내지 않는다(발송 멱등 키는 030).
 - **REQ-000-19** IF 같은 이름의 작업이 API나 CLI 어느 쪽에서든 이미 실행 중이면 THEN THE SYSTEM SHALL 새 실행을 시작하지 않고 API는 409(`job_running`), CLI는 종료 코드 0으로 건너뛴다. 잠금은 공유 DB의 세션 수준 advisory lock(`pg_try_advisory_lock`, 작업 이름별 키)으로 잡고 작업 내내 그 연결을 유지해, 프로세스가 비정상 종료돼 연결이 끊기면 잠금이 자동으로 풀리게 한다.
 
@@ -58,7 +58,7 @@
 - **REQ-000-20** THE SYSTEM SHALL 미니앱 UI 문자열을 `web/src/i18n/{uz,ru,ko,en}.json`의 키로만 보이고, 화면 코드에 문장을 직접 쓰지 않는다. 봇 알림 문구는 UI 키가 아니며 030이 정한다.
 - **REQ-000-21** WHEN 사용자가 미니앱을 처음 열면 THE SYSTEM SHALL initData의 `user.language_code`를 `-` 앞부분만 소문자로 보고(예: `en-US` → `en`) 그것이 `uz`·`ru`·`ko`·`en` 중 하나면 그 언어를, 아니면 `uz`를 고른다. 사용자가 바꾼 언어는 프로필 `lang`에 저장해 미니앱과 봇 알림에 함께 쓴다.
 - **REQ-000-22** IF 고른 언어 파일에 키가 없거나 값이 빈 문자열이면 THEN THE SYSTEM SHALL `uz` → `ko` 순서로 값을 찾아 보이고, 둘 다 없으면 키 이름을 보인다.
-- **REQ-000-23** IF 네 언어 파일의 리프 키 합집합이 50개를 넘거나, `uz`·`ko` 파일에 없거나 빈 키가 있으면 THEN THE SYSTEM SHALL CI를 실패시킨다. `ru`·`en`의 없거나 빈 키는 리포트만 한다([tasks.md](../tasks.md) '자르는 순서' 3).
+- **REQ-000-23** IF 네 언어 파일에서 관리자 키(`admin.*`, 050)를 뺀 사용자 미니앱 리프 키 합집합이 50개를 넘거나, `uz`·`ko` 파일에 없거나 빈 키가 있으면 THEN THE SYSTEM SHALL CI를 실패시킨다. `ru`·`en`의 없거나 빈 키는 리포트만 한다([tasks.md](../tasks.md) '자르는 순서' 3).
 - **REQ-000-24** IF `uz.json`의 값에 키릴 문자(U+0400~U+04FF)가 있으면 THEN THE SYSTEM SHALL CI를 실패시킨다(우즈벡어는 라틴 문자로만 쓴다).
 
 **환경변수·비밀값·로그**
@@ -143,12 +143,17 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | `GET /config` | 없음 | 000 | 기준일·언어 목록 (`ConfigResponse`) |
 | `POST /telegram/webhook` | 웹훅 비밀 (REQ-000-9) | 030 | 텔레그램 업데이트 수신 |
 | `GET /me`, `PUT /me/profile` | initData | 020·040 | 내 프로필·만료 월 |
+| `GET /me/notify` | initData | 030·040 | DM 알림 허용 상태 |
 | `GET /opportunities` | initData | 020·040 | 내 기회(판정 결과와 이유) |
-| `GET /notices/{id}` | initData | 010·040 | 공지 상세·조건·근거 인용 |
+| `PUT /me/notices/{id}/self-report` | initData | 020·040 | 명단 포함 자기 신고 |
+| `GET /notices/{id}` | initData | 010·040 | 공지 상세·조건·근거 인용·`calendar_url` |
 | `GET /notices/{id}/calendar.ics` | 없음 (개인 값을 넣지 않는 공지 공통 파일) | 030 | 마감 캘린더 |
-| `GET /admin/dashboard` | 관리자 (REQ-000-10) | 050 | 공지별 해당 인원·도달 수 |
-| `POST /admin/jobs/{pipeline\|remind}` | 관리자 | 000 (실행 규칙·`JobAccepted`), 010·030 (작업 내용) | 대시보드 작업 실행 (REQ-000-17·19) |
+| `POST /me/notices/{id}/calendar/send` | initData | 030·040 | 봇 `sendDocument` `.ics` 발송 |
+| `GET /admin/dashboard` | 관리자 (REQ-000-10) | 050 | 공지별 해당 인원·도달 수·`job_runs` |
+| `GET /admin/notices/{id}/trace` | 관리자 | 050 | 판단 과정·인용 검증 기록 |
+| `POST /admin/jobs/{pipeline\|remind}` | 관리자 | 000 (`JobAccepted`), 010 (`PipelineRunRequest`), 050 (`job_runs`) | 대시보드 작업 실행 (REQ-000-17·19) |
 | `PUT /admin/clock` | 관리자 | 000 | 기준일 설정·해제 (REQ-000-4) |
+| `POST /admin/demo/reset` | 관리자 | 050 | 시연 데이터 초기화 (`demo_mode` 전용) |
 
 기능 spec이 경로를 바꾸면 이 표도 같이 고친다. 모든 오류 응답은 `ErrorResponse`를 쓰고, 요청 본문·경로 검증 실패는 모든 경로에서 422(`invalid_request`)다.
 
@@ -182,22 +187,24 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 |---|---|---|---|---|---|---|
 | `DATABASE_URL` | ● | ● | | | 예 | |
 | `TELEGRAM_BOT_TOKEN` | ● | ● | | | 예 | |
-| `TELEGRAM_WEBHOOK_SECRET` | ● | | | | 예 | |
+| `TELEGRAM_WEBHOOK_SECRET` | ● | ○ | | | 예 | 봇 설정 CLI(`bot_setup`, 030) 필수 |
 | `LLM_BASE_URL`, `LLM_API_KEY` | ● | ● | | | 예 | 연구실 Qwen 주소·키 |
 | `LLM_MODEL` | ● | ● | | | 아니오 | |
 | `ADMIN_TOKEN` | ● | | | | 예 | `X-Admin-Token` 비교값(서버 간 수동 호출용) |
 | `ADMIN_TELEGRAM_IDS` | ○ | | | | 예 | 쉼표로 구분한 양의 정수. 없으면 대시보드 관리자 없음 |
+| `DEMO_TELEGRAM_IDS` | ○ | | | | 예 | 쉼표로 구분한 양의 정수. 시연 초기화 대상(050) |
 | `APP_ENV` | ● | ● | | | 아니오 | `development` \| `production` |
 | `CLOCK_TODAY` | ○ | ○ | | | 아니오 | `YYYY-MM-DD` |
 | `ALLOW_MOCK_AUTH` | ○ | | | | 아니오 | `true` \| `false`(기본) |
 | `CORS_ORIGINS` | ● | | | | 아니오 | 쉼표로 구분한 출처 |
 | `MINIAPP_URL` | ● | ● | | | 아니오 | 봇 메뉴 버튼·알림 링크 |
-| `API_BASE_URL` | | | ● | | 아니오 | `/health` 호출 대상 |
+| `API_BASE_URL` | ● | ○ | ● | | 아니오 | `/health` 호출, `.ics` URL·봇 웹훅 등록(030) |
+| `NOTIFIER_MODE`, `TELEGRAM_CHANNEL_MAP`, `TELEGRAM_MINIAPP_LINK` | ○ | ○ | | | 아니오 | 발송 모드(`dm`\|`channel`\|`log`)·채널 맵·직접 링크(030) |
 | `VITE_API_BASE_URL` | | | | ● | 아니오 | 번들에 공개됨 |
 | `VITE_ALLOW_MOCK_WEBAPP` | | | | ○ | 아니오 | `true` \| `false`(기본) |
 
 ### 3.6 저장소 구조와 CI 공통 검사
-- 구조: `backend/app/{core,schemas,api,jobs,llm,notify,rules}/`, `backend/tests/`, `web/src/{telegram,i18n,lib/clock.ts,pages}/`, `fixtures/notices/{real,demo}/`, `fixtures/expected/`, `.github/workflows/{ci,health,pipeline,remind}.yml`.
+- 구조: `backend/app/{core,schemas,api,ingest,jobs,llm,notify,rules}/`, `backend/tests/`, `web/src/{telegram,i18n,lib/clock.ts,pages}/`, `fixtures/notices/{real,demo}/`, `fixtures/expected/`, `.github/workflows/{ci,health,pipeline,remind}.yml`. 작업 실행 기록(`job_runs`) 스키마·표시는 050이 소유한다.
 - CI(`ci.yml`)는 push·PR마다 ruff, pytest, vitest, `docs/contracts/` 스냅샷 비교, spec ID 추적([ADR-0004](../decisions/0004-sdd-format.md)), 금지 호출 검사(REQ-000-7), i18n 키 검사(REQ-000-23·24)를 돌린다.
 - cron 시각(UTC): `health` `*/14 * * * *`, `pipeline` 03·07·11·15시(타슈켄트 08·12·16·20시), `remind` 04시(타슈켄트 09시).
 
@@ -259,14 +266,12 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 ## 7. 열린 질문
 - [Q1] ADR-0001은 cron 대상을 `/remind`로 적었다. 이 spec은 `remind`를 HTTP가 아니라 러너의 CLI로 직접 돌리게 정했다(REQ-000-17, r1 R3). Render 잠듦과 상관없이 돌기 때문이다. ADR의 `/remind`를 '`remind` 작업'으로 읽어도 되는지 사용자가 확인한다.
 - [Q2] initData 허용 나이 86400초(24시간)와 미래 허용 60초는 제안값이다. 텔레그램 문서에 권장값이 있는지, 시연 중 미니앱을 오래 열어 둘 때 문제가 없는지 확인이 필요하다.
-- [Q3] 관리자 인증을 `ADMIN_TOKEN`(서버 간 수동 호출)과 `ADMIN_TELEGRAM_IDS`(대시보드) 두 길로 둔 것을 사용자가 확인한다. 시연에서 이주청 역할을 누가 하는지도 정해야 한다(050).
-- [Q4] 리플레이(실제 2026 공지 스냅샷)에 `[CACHED]`를 붙였다(DT-000-14). constitution 5는 '캐시 폴백'만 말한다. 리플레이용 표시를 따로 둘지(예: `[REPLAY]`)는 constitution을 고쳐야 하므로 사용자가 정한다. r1 S6의 DT-000-13·14 합치기는 이 결정 전까지 미룬다.
-- [Q5] `[DEMO]` 공지의 원문 링크를 이주청 뉴스 목록 URL로 정했다(DT-000-15). 정확한 목록 URL은 T-07에서 원문을 받을 때 확인한다.
-- [Q6] GitHub Actions schedule은 부하가 크면 늦게 돌 수 있고, 활동 없는 공개 저장소에서는 일정 기간 뒤 꺼질 수 있다고 알려져 있다. 정확한 조건과, 14분 간격이 Render 15분 잠듦을 실제로 막는지는 세팅할 때 공식 문서로 확인한다.
-- [Q7] Supabase 연결 풀러의 트랜잭션 모드에서는 세션 수준 advisory lock(REQ-000-19)이 유지되지 않을 수 있다. 작업 잠금용 연결은 직접 연결이나 세션 모드를 써야 하는지 세팅할 때 확인한다.
-- [Q8] 우즈벡어를 라틴 문자로만 쓰는 것(REQ-000-24)이 대상 사용자에게 맞는지 현지 팀원 확인이 필요하다. 키릴 문자 우즈벡어 사용자의 `language_code`가 무엇으로 오는지도 모른다.
-- [Q9] `pipeline` 하루 4번(타슈켄트 08·12·16·20시)은 제안값이다. intent §3 '같은 날' 지표에 충분한지, Qwen 서버 부담이 괜찮은지 사용자가 정한다.
-- [Q10] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 기준일 `business_date`, 실제 시각 `real_time`, 출처 종류 `source_kind`(`live`·`snapshot`·`demo_fixture`), 리플레이 `replay`, 시연 모드 `demo_mode`, 작업 `job`(`pipeline`·`remind`), 미니앱 초기 데이터 `init_data`.
+- [Q3] 관리자 인증은 두 경로(`ADMIN_TOKEN`, `ADMIN_TELEGRAM_IDS`)로 둔다. 시연 이주청 역할은 050 Q7 제안을 따른다.
+- [Q5] `[DEMO]` 원문 링크인 이주청 영어 뉴스 목록 URL은 배포 세팅 시 확인한다.
+- [Q6] GitHub Actions schedule 지연·비활성화 조건과 14분 간격의 Render 잠듦 방지 여부는 세팅 때 확인한다.
+- [Q7] Supabase 연결 풀러 트랜잭션 모드에서 세션 수준 advisory lock(REQ-000-19) 유지 여부를 세팅 때 확인한다(필요 시 직접·세션 연결 사용).
+- [Q8] 우즈벡어 라틴 문자 전용 정책(REQ-000-24)과 키릴 우즈벡어 `language_code`는 현지 팀원이 확인한다.
+- [Q9] `pipeline` 하루 4번(타슈켄트 08·12·16·20시)은 제안값이며 운영 중 조정할 수 있다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
@@ -274,3 +279,4 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-12 | Draft | 본문 작성: 구성요소·데이터 흐름, Clock·인증·깨우기·CORS·i18n·비밀값·출처 표시 규칙 (coder(Claude)) | REQ-000-1~30, DT-000-1~15, AC-000-1~5 |
 | 2026-12-12 | Draft | r1 리뷰 반영 (coder(Claude)): 환경변수 이름을 `.env.example`(`LLM_*`, `CLOCK_TODAY`)에 맞춤, 프론트 경로 `web/`, 기준일 시작 검사 분리, cron 실행 경로 확정, 000 담당 응답·오류 코드, 작업 잠금, 구성요소별 필수 변수, 인증 경계 DT-000-16 추가 | REQ-000-4·5·7·9·10·12·13·14·16·17·19~24·26·27, DT-000-1·2·8~11·16, AC-000-1~5 |
+| 2026-12-13 | Approved | 사용자 결정 7건 반영(010~050 API·환경변수·`ingest/`·`job_runs` 역반영, `demo_mode` cron CLI 자동 스킵, 50키 한도에서 `admin.*` 제외, `[CACHED]` 유지, 용어집 반영) 및 승인 (agy) | REQ-000-17·23, §3.3·3.5·3.6 |

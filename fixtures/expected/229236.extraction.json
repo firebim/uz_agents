@@ -42,9 +42,9 @@
         "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after February 5, 2027, meaning they are valid until August 2027"
       },
       {
-        "id": "c077ed2c09d",
+        "id": "c343b39489a",
         "notice_id": "govuz:229236",
-        "type": "other",
+        "type": "registration_pending",
         "group": 1,
         "params": {},
         "evidence_quote": "Those who successfully passed the 2026 EPS-TOPIK test, submitted their documents for entry into the SPAS database, and are currently undergoing the approval process"

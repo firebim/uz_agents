@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 020 |
-| 상태 | Draft |
+| 상태 | Approved (2026-12-13) |
 | Intent | [intent.md §2 문제, §3 '판정이 맞다'](../intent.md) |
 | ADR | [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md)(프로필 서버 저장), [ADR-0003](../decisions/0003-demo-clock.md)(Clock), [ADR-0004](../decisions/0004-sdd-format.md)(결정표) |
 | 코드 SSOT | `backend/app/rules/`, `backend/app/schemas/eligibility.py` (구현 후) |
@@ -14,7 +14,7 @@
 - 목적: 사용자 프로필로 명부 효력 만료 구간을 계산하고, 010이 검증한 공지 조건을 결정론적 규칙으로 사람마다 판정해 `eligible`·`not_eligible`·`needs_check`와 그 이유를 낸다. 알림을 보낼 시점(알림 의도)도 정한다([constitution](../constitution.md) 1).
 - 포함:
   - 프로필 검증과 만료 구간 계산(등록 연·월, 정확한 만료일 선택 입력)
-  - 조건 7종 평가: `validity_after`, `expiring_within_months`, `on_list`(자기 신고), `birth_year_range`, `min_score`, `industry`, `other`
+  - 조건 8종 평가: `validity_after`, `expiring_within_months`, `on_list`(자기 신고), `birth_year_range`, `min_score`, `industry`, `registration_pending`, `other`
   - 조건 묶음(묶음 안 OR, 묶음끼리 AND)으로 결과 조합
   - 공지 단계(`upcoming`·`open`·`closed`)와 알림 의도 5종: 새 공지, 마감 D-7·D-2, 마감 변경, 만료 90일 전
   - API: `GET /me`, `PUT /me/profile`, `GET /opportunities`, `PUT /me/notices/{id}/self-report`
@@ -43,11 +43,11 @@
 - **REQ-020-6** WHEN 사용자가 `PUT /me/notices/{id}/self-report`로 명단 포함 여부를 바꾸면 THE SYSTEM SHALL 그 공지만 다시 판정해 `Opportunity`를 돌려준다. 공지가 없거나 판정 대상이 아니면(REQ-020-3) 404(`notice_not_found`), 그 공지에 `on_list` 조건이 없으면 422(`on_list_not_applicable`)를 주고 신고를 저장하지 않는다.
 - **REQ-020-7** WHEN 같은 (사용자, 공지)를 다시 판정할 때 `input_hash`(판정에 쓰는 프로필 필드, 조건 id·type·group·params·`evidence_quote`, 공지 `published_on`, 자기 신고, `RULES_VERSION`의 해시)가 저장된 값과 같으면 THE SYSTEM SHALL 판정 행을 바꾸지 않는다(REQ-000-18).
 - **REQ-020-8** THE SYSTEM SHALL 판정마다 모든 조건의 평가값을 남기고, `fail`·`unknown` 조건에는 이유 코드, 비교한 기준값, 사용자 값, 그 조건의 `evidence_quote`를 붙인다(040 이유 표시, 050 판단 과정 화면). `selected=true`여도(DT-020-35) 조건 평가값은 모두 채운다. `codes`는 중복 없이 (`group`, `condition_id`) 순서로 쌓는다.
-- **REQ-020-9** IF 조건 type이 7종 밖이거나 params가 §3.3에서 그 type이 요구하는 필드·제약을 갖추지 않으면 THEN THE SYSTEM SHALL 그 조건을 `other`로 보고 `unknown`(`unsupported_condition`)으로 평가하며, 판정을 멈추지 않는다.
+- **REQ-020-9** IF 조건 type이 8종 밖이거나 params가 §3.3에서 그 type이 요구하는 필드·제약을 갖추지 않으면 THEN THE SYSTEM SHALL 그 조건을 `other`로 보고 `unknown`(`unsupported_condition`)으로 평가하며, 판정을 멈추지 않는다.
 - **REQ-020-10** IF 프로필이 없는 사용자가 `GET /opportunities`나 `self-report`를 부르면 THEN THE SYSTEM SHALL 409(`profile_required`)를 준다.
 
 **알림 시점**
-- **REQ-020-11** WHEN `pipeline`의 notify 단계가 실행되면 THE SYSTEM SHALL 그 실행의 기준일로 DT-020-50·56(새 공지·마감 변경)만 계산하고, WHEN `remind` 작업이 실행되면 DT-020-50~60 전부(새 공지는 notify 실패를 따라잡는 용도)를 계산해 알림 의도를 030에 넘긴다. '보낸 기록'은 030이 저장한 (사용자, 공지, kind, 그때의 `deadline`, 보낸 기준일, 보낸 실제 시각 `sent_at`)을 `sent_at` 순서로 읽는다.
+- **REQ-020-11** WHEN `pipeline`의 notify 단계가 실행되면 THE SYSTEM SHALL 그 실행의 기준일로 DT-020-50·56(새 공지·마감 변경)만 계산하고, WHEN `remind` 작업이 실행되면 DT-020-50~60·65 전부(새 공지는 notify 실패를 따라잡는 용도)를 계산해 알림 의도를 030에 넘긴다. '보낸 기록'은 030 §3.3 `SentAlert` 중 `status`가 `sent`·`unknown`인 행(사용자, 공지, kind, 그때의 `deadline`, 보낸 기준일, 보낸 실제 시각 `sent_at`)을 `sent_at` 순서로 읽는다.
 - **REQ-020-12** IF 한 실행에서 같은 사용자·같은 공지에 알림 의도가 둘 이상 생기면 THEN THE SYSTEM SHALL `deadline_changed` > `new_notice` > `deadline_d2` > `deadline_d7` 순서로 하나만 낸다. 낸 의도는 그 `days_left`에서 더 낮은 순위의 의도를 덮은 것으로 센다(DT-020-53·54).
 - **REQ-020-13** IF 사용자의 `selected`가 `true`이면 THEN THE SYSTEM SHALL 그 사용자에게 어떤 알림 의도도 내지 않는다.
 - **REQ-020-14** THE SYSTEM SHALL `expiry_90d`를 공지와 상관없이 같은 `expiry_earliest` 값마다 한 번만 낸다.
@@ -96,6 +96,7 @@
 | DT-020-32 | 위와 같음 | 위와 같음 | `null` | `unknown` | `on_list_unknown` |
 | DT-020-33 | `inferred` 조건 아무것, 같은 공지에 `on_list` 조건이 있음 | 자기 신고 `yes`면 명단이 우선 | 평가가 `fail`·`unknown`이어도 | `pass` | - |
 | DT-020-64 | `inferred` 조건, 같은 공지에 `on_list` 조건 없음(재추출 전 `yes` 신고가 남아 있어도) | 명단 우선 없음 | 상관없음 | 원래 평가값 | 원래 이유 코드 |
+| DT-020-66 | `registration_pending` | 명부 등록 완료 프로필(`registered_ym` 있음) | 있음 | `fail` | `already_registered` |
 | DT-020-34 | `other`, 모르는 type, params 빠짐·제약 위반 | - | 상관없음 | `unknown` | `unsupported_condition` |
 
 **결과 조합** (REQ-020-2). 묶음 평가: 묶음 안에 `pass`가 하나라도 있으면 `pass`, 모두 `fail`이면 `fail`, 그 밖은 `unknown`.
@@ -149,7 +150,7 @@
 | `GET /opportunities?include_closed=false` | - | 200 `list[Opportunity]` / 409 `profile_required` |
 | `PUT /me/notices/{id}/self-report` | `SelfReportInput` | 200 `Opportunity` / 404 `notice_not_found`(없거나 판정 대상 아님) / 409 `profile_required` / 422 `on_list_not_applicable` |
 
-`GET /opportunities` 정렬: 판정(`eligible` → `needs_check` → `not_eligible`), 단계(`open` → `upcoming` → `closed`), `deadline` 오름차순(`null`은 뒤), 공지 id. `include_closed=false`면 `closed`를 뺀다. `self-report` 경로는 000 §3.3 표에 아직 없다([Q8](#7-열린-질문)).
+`GET /opportunities` 정렬: 판정(`eligible` → `needs_check` → `not_eligible`), 단계(`open` → `upcoming` → `closed`), `deadline` 오름차순(`null`은 뒤), 공지 id. `include_closed=false`면 `closed`를 뺀다.
 
 ### 3.2 데이터 계약 (Draft 동안 이 표가 계약)
 | 모델 | 필드 | 타입·값 |
@@ -164,7 +165,7 @@
 | `MeResponse` | `profile`, `expiry` | `ProfileInput \| null`, `ExpiryInfo \| null` |
 | `SelfReportInput` | `on_list` | `yes`\|`no`\|`null` |
 | `ConditionResult` | `condition_id`, `type`, `group`, `result` | `str`, 조건 type, `int`, `pass`\|`fail`\|`unknown` |
-| | `code`, `threshold`, `user_value` | `str \| null`(이유 코드), `str \| null`(기준값: ISO 날짜·구간·숫자), `str \| null`(사용자 값: 만료 구간·출생 연도·점수·업종·신고) |
+| | `code`, `threshold`, `user_value` | `str \| null`, `str \| null`, `str \| null` (`pass`면 모두 `null`; `fail`·`unknown`은 구간 `lo~hi`, 하루는 ISO 날짜, 출생 `born_from~born_to`(없는 쪽 빈 칸), 만료 임박 `anchor~T`, 업종은 쉼표 목록, `registration_pending`은 `threshold=null`·`user_value=registered_ym`) |
 | | `inferred`, `evidence_quote` | `bool`, `str` |
 | `Eligibility` | `status`, `codes` | `eligible`\|`not_eligible`\|`needs_check`, `list[str]` |
 | | `conditions`, `rules_version`, `evaluated_on`, `input_hash` | `list[ConditionResult]`, `str`, `date`(판정한 기준일, 기록용), `str` |
@@ -177,12 +178,12 @@
 | | `source_kind`, `source_url`, `snapshot_at` | `SourceKind \| null`, `str \| null`, `datetime \| null`(`snapshot`이면 필수) |
 | | `expiry_earliest` | `date \| null`(`expiry_90d`일 때) |
 
-### 3.3 010에서 받는 입력 (가정, [Q7](#7-열린-질문))
+### 3.3 010에서 받는 입력 (010 §3.3 확정)
 | 모델 | 필드 | 타입·값 |
 |---|---|---|
 | `NoticeForRules` | `id`, `kind`, `verification` | `str`, `opportunity`\|`info`, `passed`\|그 밖(010이 정함) |
 | | `published_on`, `open_on`, `deadline`, `source_kind`, `source_url`, `snapshot_at` | `date`, `date \| null`, `date \| null`(접수 마지막 날, 포함), `SourceKind`, `str`, `datetime \| null`(`snapshot`이면 필수) |
-| `Condition` | `id`, `notice_id`, `type`, `group`, `params`, `evidence_quote` | `str`, `str`, 7종, `int`(같은 값끼리 OR), 아래 표, `str` |
+| `Condition` | `id`, `notice_id`, `type`, `group`, `params`, `evidence_quote` | `str`, `str`, 8종, `int`(같은 값끼리 OR), 아래 표, `str` |
 
 | type | `params` (날짜는 010이 인용구에서 코드로 해석한 값) |
 |---|---|
@@ -192,6 +193,7 @@
 | `birth_year_range` | `born_from: date \| null`, `born_to: date \| null` (포함 경계, 둘 중 하나 이상, 둘 다 있으면 `born_from ≤ born_to`) |
 | `min_score` | `min_score: int` (EPS-TOPIK 점수, 0~200) |
 | `industry` | `industries: list[Industry]` (1개 이상) |
+| `registration_pending` | 없음. 이미 명부에 등록된 프로필(`registered_ym` 있음)은 `fail`(`already_registered`) |
 | `other` | 없음. 규칙으로 못 푸는 조건. `evidence_quote`가 "무엇을 확인할지"가 된다 |
 
 불변식:
@@ -220,9 +222,9 @@
 ## 5. 수락 기준
 아래 조건은 손으로 쓴 판정 입력 픽스처다. 실제 공지 229236·231352를 010이 추출한 결과의 기대값은 T-07이 정한다.
 - **AC-020-1** 2026 리플레이에서 사람마다 다른 판정과 이유가 나온다
-  - Given 기준일 2026-10-08. 사용자 A(`registered_ym` 2025-02, `manufacturing`, 85점, 1996년생)와 B(2025-09, `manufacturing`, 85점, 1996년생). 조선 훈련 공지 조건: 묶음1 `validity_after`(2027-02-05, 6), 묶음2 `birth_year_range`(1992-01-01~2006-12-31), 묶음3 `min_score` 80. 업종 전환 공지(`published_on` 2026-10-08) 조건: 묶음1 `on_list`, 묶음2 `expiring_within_months`(`null`, `null`), 묶음3 `industry` [`manufacturing`]
+  - Given 기준일 2026-10-08. 사용자 A(`registered_ym` 2025-02, `manufacturing`, 85점, 1996년생)와 B(2025-09, `manufacturing`, 85점, 1996년생). 조선 훈련 공지 조건: 묶음1 `validity_after`(2027-02-05, 6) OR `registration_pending`, 묶음2 `min_score` 80, 묶음3 `birth_year_range`(1992-01-02~2006-12-31). 업종 전환 공지(`published_on` 2026-10-08) 조건: 묶음1 `on_list`, 묶음2 `expiring_within_months`(`null`, `null`), 묶음3 `industry` [`manufacturing`]
   - When `pipeline` evaluate가 두 공지를 판정한다
-  - Then 조선 훈련은 A `not_eligible`(`validity_too_short`, 기준값 2027-08-05, 사용자 값 2027-02-01~2027-02-28), B `eligible`이다. 업종 전환은 A `needs_check`(`on_list_unknown`), B `not_eligible`(`expiry_not_near`)이다. A가 업종 전환에 `on_list=yes`를 신고하면 A는 `eligible`이 되고, B가 `yes`를 신고하면 추정 조건이 명단에 밀려 B도 `eligible`이 된다(DT-020-33)
+  - Then 조선 훈련은 A `not_eligible`(`validity_too_short`·`already_registered`, 기준값 2027-08-05, 사용자 값 2027-02-01~2027-02-28), B `eligible`이다. 업종 전환은 A `needs_check`(`on_list_unknown`), B `not_eligible`(`expiry_not_near`)이다. A가 업종 전환에 `on_list=yes`를 신고하면 A는 `eligible`이 되고, B가 `yes`를 신고하면 추정 조건이 명단에 밀려 B도 `eligible`이 된다(DT-020-33)
 - **AC-020-2** 경계 월은 확인을 요청하고, 정확한 만료일로 풀린다
   - Given 사용자 C(`registered_ym` 2025-08, 나머지는 A와 같음), AC-020-1의 조선 훈련 공지
   - When 판정하고, C가 `PUT /me/profile`로 `expiry_date_exact`를 2027-08-20으로, 다시 2027-08-01로 바꾼다
@@ -244,7 +246,7 @@
 | ID | 테스트 |
 |---|---|
 | DT-020-1~5·61·62 | `backend/tests/rules/test_expiry.py::test_expiry_window` (parametrize) |
-| DT-020-10~34·63·64 | `backend/tests/rules/test_conditions.py::test_condition_eval` (parametrize) |
+| DT-020-10~34·63·64·66 | `backend/tests/rules/test_conditions.py::test_condition_eval` (parametrize) |
 | DT-020-35~41 | `backend/tests/rules/test_combine.py::test_combine` (parametrize) |
 | DT-020-45~47 | `backend/tests/rules/test_phase.py::test_phase` (parametrize) |
 | DT-020-50~60·65 | `backend/tests/rules/test_alerts.py::test_alert_intents` (parametrize) |
@@ -256,20 +258,12 @@
 | REQ-020-1·2 | `backend/tests/ci/test_forbidden_calls.py::test_rules_pure` (Clock·DB·`llm` import 금지), `test_combine.py::test_today_independent` |
 
 ## 7. 열린 질문
-- [Q1] 만료 월 = 등록 연·월 + 24개월은 가정이다. 2년이 명부 등록일부터인지(EPS-TOPIK 합격·기능시험 기준이 아닌지), 만료일이 등록일과 같은 날인지 하루 앞인지 모른다. 실제 업종 전환 명단의 만료일이 2026-11-13~12-01에 몰려 있어(v4 [35]) 만료 월 단위 계산이 한 달 어긋날 수 있다. HRDK·이주청 원문으로 확인할 때까지 정확한 만료일 입력(`expiry_date_exact`)으로 보완한다.
-- [Q2] 경계 포함 여부: "at least 6 months after February 5, 2027"를 `만료 ≥ 2027-08-05`로, "born after January 1, 1992"를 `born_from = 1992-01-01`(포함)로 읽었다. 원문 의도가 다를 수 있다. 010이 인용구를 `born_from`·`born_to`(포함 경계)로 바꾸는 규칙과 함께 사용자가 확인한다.
-- [Q3] 229236 원문에는 "2026 EPS-TOPIK 합격 후 명부 등록 승인 중인 사람"도 대상으로 적혀 있다(v4 [4]). 이것이 효력 조건과 OR인지, 010이 같은 묶음의 `other`로 넣을지에 따라 A의 결과가 `not_eligible`에서 `needs_check`로 바뀐다(DT-020-41). 우리 사용자(2024·2025 등록자)에게는 해당하지 않으므로 `registration_pending` 같은 type을 더할지 010과 정하고, T-07 기대값에 반영한다.
-- [Q4] 업종 전환 공지는 "효력 만료가 가까운"만 적었다. 기본 6개월 창(`NEAR_EXPIRY_DEFAULT_MONTHS`)과 기준일=공지일은 v4 제안을 따른 값이다. 추정 조건은 자기 신고 `yes`에 밀린다(DT-020-33). 이 두 규칙을 사용자가 확인한다.
-- [Q5] `Industry` 값(제조업·건설업·농축산업·어업·서비스업)은 고용허가제 업종으로 알고 있는 것을 적었다. 2026년 기준 업종 목록과 조선업이 따로 있는지 확인이 필요하다.
-- [Q6] 나이 조건("aged 20–35", v4 [32])은 기준 날짜가 없으면 출생 범위로 바꿀 수 없어 지금은 `other`(`needs_check`)다. `age_range`(나이를 계산할 기준일 포함)를 더할지 정한다.
-- [Q7] 010(T-03)에 대한 가정: 공지에 `kind`·`verification`·`published_on`·`open_on`·`deadline`(포함, 날짜만)을 주고, 조건에 `type`·`group`·`params`·`evidence_quote`를 준다. 기본값 채우기(`inferred`)는 020이 하고 010은 원문에 없는 값을 `null`로 둔다. 마감이 바뀌면 010이 공지의 `deadline`을 새 값으로 바꾸고 020은 보낸 기록의 `deadline`과 비교해 알아챈다. 010 spec과 맞춰야 한다.
-- [Q8] 000 §3.3 API 표에 `PUT /me/notices/{id}/self-report`와 오류 코드 `profile_required`·`notice_not_found`·`on_list_not_applicable`·`registration_in_future`·`expiry_before_registration`를 더해야 한다(000 담당자가 고친다).
-- [Q9] 000은 발송 멱등 키를 030에 맡겼다. 020은 '보낸 기록'에 (사용자, 공지, kind, 그때의 `deadline`, 보낸 기준일, 보낸 실제 시각 `sent_at`)이 있다고 가정한다. 마감 변경 판단(DT-020-56)은 `sent_at` 순서에 기댄다. 030이 이 필드를 저장하는지 확인한다.
-- [Q10] 이유 코드가 16개라 화면에 모두 UI 키로 두면 000의 50개 한도(REQ-000-23)를 많이 쓴다. 코드별 문장을 040이 어떻게 줄일지(예: 조건 type별 키 + 기준값 끼워 넣기) 정한다.
-- [Q11] `needs_check`에도 새 공지·D-7·D-2 알림을 보낸다. 명단 확인이 필요한 사람이 많으면 알림이 잦을 수 있다. 또 조건만 바뀌어 `not_eligible`이 `eligible`로 바뀐 경우는 '새 공지' 알림으로 간다(DT-020-50, 그 공지 기록이 없을 때). 이 정책을 사용자가 확인한다.
-- [Q12] EPS-TOPIK 점수 범위 0~200, `selected=true`면 모든 알림을 멈추는 것은 제안값이다.
-- [Q13] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 만료 구간 `expiry_window`, 등록 연·월 `registered_ym`, 조건 묶음 `condition_group`, 추정 조건 `inferred`, 자기 신고 `self_report`, 선발됨 `selected`, 공지 단계 `phase`(`upcoming`·`open`·`closed`), 알림 의도 `alert_intent`, 남은 일수 `days_left`, 경계 월 `boundary_month`.
-- [Q14] 스냅샷 저장 시각 `snapshot_at`(R6)은 010이 `NoticeForRules`에 채워 줘야 한다. 010 spec의 필드 이름과 맞춘다.
+*(2026-12-13 확정으로 닫힌 항목: Q2 출생 하한 `1992-01-02`·효력 포함, Q3 `registration_pending` 추가, Q7·Q14 010 정합 완료, Q8 000 API 역반영, Q9 030 `SentAlert` 정합, Q10 040 조건 줄 키 축약, Q13 `docs/glossary.md` 반영.)*
+- [Q1] 만료 월 = 등록 연·월 + 24개월 기산일(등록일 vs 시험 합격일, 당일 vs 전일)은 HRDK·이주청 원문 확인 전까지 정확한 만료일 입력(`expiry_date_exact`)으로 보완한다.
+- [Q4] 업종 전환 기본 6개월 창(`NEAR_EXPIRY_DEFAULT_MONTHS`)·공지일 기준과 명단 자기 신고 우선 규칙(DT-020-33)은 v4 제안대로 운영하며 현장 피드백으로 조정한다.
+- [Q5] 2026 EPS 업종 5종 목록과 조선업 별도 포함 여부는 현지 확인 뒤 필요 시 확장한다.
+- [Q6] 나이 조건(`"aged 20–35"`)용 `age_range` type은 실제 사례가 늘면 추가한다.
+- [Q11] `needs_check` 알림 빈도와 `not_eligible`→`eligible` 전환 시 `new_notice` 발송 정책, EPS-TOPIK 점수 범위 0~200·`selected=true` 알림 중지(Q12)는 운영·시연 피드백으로 조정한다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
@@ -277,3 +271,4 @@
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-12 | Draft | 본문 작성: 만료 구간, 조건 7종 평가, 묶음 조합, 공지 단계, 알림 의도 결정표, API·데이터 계약, 010 입력 가정 (coder(Claude)) | REQ-020-1~15, DT-020-1~5·10~41·45~47·50~60, AC-020-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): 마감 변경을 최근 기록 기준으로 바꾸고 `previous_deadline`·`null` 비교 정의(R1), anchor 경계 월 행(R2), 프로필 검사 순서·`expiry_month` 정의(R3), 판정 대상을 `closed` 포함 전체로 통일(R4), 명단 우선을 `on_list` 조건이 있는 공지로 한정·self-report 404/422(R5), `snapshot_at` 추가(R6), pipeline·remind 의도 범위, params 제약, `codes` 순서, `lang` 선택(S1~S4) | REQ-020-4~9·11·15, DT-020-3·5·33·35·56·61~65, AC-020-2·4 |
+| 2026-12-13 | Approved | 사용자 결정 반영(`registration_pending`·`DT-020-66` 추가, `AC-020-1` 출생 하한 `1992-01-02`, `threshold`/`user_value` 형식·`010`/`030` 계약 확정, r2 S1 표기 보정) 및 승인 (agy) | REQ-020-9·11, DT-020-66, §3.2~3.3, AC-020-1 |

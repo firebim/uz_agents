@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 010 |
-| 상태 | Draft |
+| 상태 | Approved (2026-12-13) |
 | Intent | [intent.md §2 문제, §3 '잘못된 날짜를 보내지 않는다'·'판정이 맞다', §4 범위](../intent.md) |
 | ADR | [ADR-0001](../decisions/0001-tech-stack.md), [ADR-0003](../decisions/0003-demo-clock.md) |
 | 코드 SSOT | `backend/app/schemas/notice.py`, `backend/app/schemas/extraction.py` (구현 후) |
@@ -38,14 +38,14 @@
 **수집(collect)**
 - **REQ-010-1** WHEN `pipeline`이 `live` 모드로 돌면 THE SYSTEM SHALL gov.uz 이주청 영어 뉴스 목록과 `https://t.me/s/uzmigration`에서 각각 최근 20개 항목을 읽고, gov.uz 항목은 `https://gov.uz/en/migration/news/view/<번호>` 개별 페이지를 받는다. 요청은 차례로 1초 간격, 제한 시간 15초, 개인 정보가 없는 일반 User-Agent로 한다.
 - **REQ-010-2** WHEN 원문을 받으면 THE SYSTEM SHALL 원문 HTML, 본문, HTML에서 코드로 꺼낸 제목(`html_title`)과 게시일, `content_hash`(정규화한 본문의 SHA-256), 원문 URL, `source_kind`, `RealClock`으로 잰 `fetched_at`을 스냅샷으로 저장한다(DT-010-28~32).
-- **REQ-010-3** THE SYSTEM SHALL 본문을 만들 때 첨부 링크(확장자 `.pdf`·`.xls`·`.xlsx`·`.doc`·`.docx`·`.zip`, 또는 `api-portal.gov.uz/uploads/` 아래 주소)를 지우고, 그 링크를 따라가거나 내려받거나 저장하지 않는다.
+- **REQ-010-3** THE SYSTEM SHALL 본문을 `div.body_body__*` DOM에서 HTML 엔티티를 풀고 인라인 태그(`strong`·`em`·`a`·`span`)는 구분자 없이 이어 붙이고 `<br>`·블록 태그는 줄바꿈으로 합쳐 만들며, 첨부 링크(확장자 `.pdf`·`.xls`·`.xlsx`·`.doc`·`.docx`·`.zip` 또는 `api-portal.gov.uz/uploads/` 아래 주소)의 `<a>` 요소는 글째 지우고 따라가거나 내려받지 않는다.
 - **REQ-010-4** WHEN 텔레그램 게시가 gov.uz 이주청 뉴스 개별 페이지(언어 경로 `/en/`·`/uz/`·`/ru/` 상관없이)로 링크하면 THE SYSTEM SHALL 링크의 `<번호>`로 그 게시를 `govuz:<번호>` 공지로 합치고 본문은 `/en/` 개별 페이지에서 가져온다. 링크가 없으면 `tme:<게시 번호>` 공지로 두고 게시 글을 본문으로 쓴다.
 - **REQ-010-5** WHEN `pipeline`이 `snapshot`·`demo_fixture` 모드로 돌면 THE SYSTEM SHALL 네트워크를 쓰지 않고 `fixtures/notices/real/`·`fixtures/notices/demo/` 아래 디렉터리를 입력으로 읽으며, 원문 URL·`fetched_at`·게시일은 그 디렉터리의 `meta.json` 값을 바꾸지 않고 쓴다.
 - **REQ-010-6** IF `demo_fixture` 입력의 공지 id가 `demo:`로 시작하지 않거나 `snapshot` 입력의 공지 id가 `demo:`로 시작하면 THEN THE SYSTEM SHALL 그 입력을 거절하고(`fixture_kind_mismatch`) 나머지 입력을 계속 처리한다.
 
 **추출(extract)**
 - **REQ-010-7** WHEN 공지 id와 `content_hash` 조합이 처음 나오면 THE SYSTEM SHALL `backend/app/llm/`을 통해 Qwen에 시스템 프롬프트와 본문만 보내고, `LlmExtraction`(§3.2)의 JSON Schema를 구조화 출력으로 요구하며, `temperature=0`, 제한 시간 60초로 부른다.
-- **REQ-010-8** WHEN 같은 공지 id와 `content_hash`가 다시 나오면 THE SYSTEM SHALL 새 판을 만들지 않고 LLM을 부르지 않으며 `last_seen_at`(`RealClock`)만 고친다(REQ-000-18).
+- **REQ-010-8** WHEN 같은 공지 id와 `content_hash`가 다시 나오면 THE SYSTEM SHALL 새 판을 만들지 않고 LLM을 부르지 않으며 `last_seen_at`(`RealClock`)과 DT-010-29의 출처 상태만 고친다(REQ-000-18).
 - **REQ-010-9** IF LLM 호출이 실패하거나 시간을 넘기거나 응답이 `LlmExtraction` 검증(필드 밖 값 금지, 유형에 맞지 않는 파라미터 금지, §3.2 숫자 범위)을 통과하지 못하면 THEN THE SYSTEM SHALL 한 번만 다시 부르고, 또 실패하면 그 판을 `extract_failed`로 둔다.
 - **REQ-010-10** THE SYSTEM SHALL 추출 결과를 `(content_hash, prompt_version, LLM_MODEL)` 키로 저장하고, 같은 키가 있으면 LLM을 부르지 않고 그것을 쓴다.
 - **REQ-010-11** WHERE 작업에 `--llm recorded`를 주면 THE SYSTEM SHALL LLM을 부르지 않고 입력 디렉터리의 `llm.json`을 LLM 응답으로 쓴다. 이 옵션은 `snapshot`·`demo_fixture` 모드에서만 받고, `live`와 함께 오면 CLI는 종료 코드 2로 끝나고 API는 422(`invalid_request`)를 준다(CI·시연 폴백, [constitution](../constitution.md) 10).
@@ -127,8 +127,8 @@
 Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 원본이 되고 `docs/contracts/`를 다시 생성한다([constitution](../constitution.md) 7). 새 환경변수는 없다. `LLM_BASE_URL`·`LLM_API_KEY`·`LLM_MODEL`·`DATABASE_URL`·`APP_ENV`(000 §3.5)만 쓰고, 이 spec의 제한값(20개, 15초, 60초, 20,000자, 280자, 10자·3자, 30일)은 코드 상수다.
 
 ### 3.1 작업 입력
-- CLI: `python -m app.jobs pipeline [--mode live|snapshot|demo_fixture] [--path DIR] [--llm live|recorded]`. 기본값은 `live`, `live`. `--path`는 `snapshot`·`demo_fixture`에서 필수다.
-- 대시보드: `POST /admin/jobs/pipeline`의 본문(선택) `PipelineRunRequest{mode, path, llm}`. 없으면 CLI 기본값과 같다. 응답은 000의 `JobAccepted`. `path`는 `fixtures/notices/real/`(`snapshot`)·`fixtures/notices/demo/`(`demo_fixture`) 아래 상대 경로만 받고, 절대 경로·`..`·심볼릭 링크로 그 밖을 가리키면 422(`invalid_request`)다.
+- CLI: `python -m app.jobs pipeline [--mode live|snapshot|demo_fixture] [--path DIR] [--llm live|recorded] [--allow-demo]`. 기본값은 `live`, `live`. `--path`는 `snapshot`·`demo_fixture`에서 필수이며 **공지 디렉터리 하나**(`fixtures/notices/{real|demo}/<이름>/`)를 가리킨다.
+- 대시보드: `POST /admin/jobs/pipeline`의 본문(선택) `PipelineRunRequest{mode, path, llm}`. 없으면 CLI 기본값과 같다. 응답은 000의 `JobAccepted`. `path`는 `fixtures/notices/real/`(`snapshot`)·`fixtures/notices/demo/`(`demo_fixture`) 아래 **단일 공지 상대 경로**만 받고, 절대 경로·`..`·심볼릭 링크로 그 밖을 가리키면 422(`invalid_request`)다.
 - 픽스처 디렉터리 `fixtures/notices/{real|demo}/<이름>/`: `page.html`(원문 그대로), `meta.json`(`id`, `source_url`, `source_kind`, `fetched_at`, `published_on`), `llm.json`(선택, 녹화한 `LlmExtraction`). 실제 공지 2건은 T-07이 만든다.
 
 ### 3.2 LLM 출력 `LlmExtraction` (LLM에 보이는 스키마, 날짜 필드 없음)
@@ -151,6 +151,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | `birth_year_range` | 없음 | 날짜 + 경계 단어 → 한쪽 포함 경계 (DT-010-15~19) | `born_from` 또는 `born_to`(`date`). 양쪽 경계는 인용 2개라 조건 2개 |
 | `min_score` | `min_score: int`(0~200) | 없음 | `min_score` |
 | `industry` | `industries: list[Industry]`(1개 이상) | 없음 | `industries`(후보의 현재 명부 업종) |
+| `registration_pending` | 없음 | 없음 | 없음(신규 시험 합격 후 명부 등록 승인 대기 중 대상군. 이미 등록된 SPAS 프로필 사용자는 020에서 `fail`) |
 | `other` | 없음 | 없음 | 없음(`evidence_quote`가 확인할 내용, 020이 `unknown`) |
 
 `Industry`는 020 §3.2의 값(`manufacturing`\|`construction`\|`agriculture`\|`fishery`\|`service`)을 그대로 쓴다. 조선 같은 다른 업종 문구는 `other`로 뽑는다(Q6).
@@ -165,9 +166,9 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | | `deadline_may_change` | `bool` |
 | | `source_kind`, `source_url`, `snapshot_at` | `SourceKind`(000 §3.4), `str`, `datetime \| null`(`notices`의 현재 값, DT-010-28~32. `snapshot`이면 필수) |
 | | `conditions` | `list[Condition]` |
-| `Condition` | `id`, `notice_id`, `type`, `group`, `params`, `evidence_quote` | `str`, `str`, 7종, `int`, §3.2 표, `str` |
+| `Condition` | `id`, `notice_id`, `type`, `group`, `params`, `evidence_quote` | `str`, `str`, 8종, `int`, §3.2 표, `str` |
 
-- `Condition.id` = `c` + SHA-256(`type` \| 키 순서로 직렬화한 `params` \| 정규화한 `evidence_quote`)의 앞 10자리 16진수. 같은 내용이면 판이 바뀌어도 같은 id라 020의 `input_hash`가 불필요하게 바뀌지 않는다. 한 판 안에서 id가 같은 조건은 하나만 남긴다.
+- `Condition.id` = `c` + UTF-8 SHA-256(`type + "|" + json.dumps(params, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "|" + 정규화한 evidence_quote`)의 앞 10자리 16진수(빈 params는 `{}`, 날짜는 ISO 문자열). 같은 내용이면 판이 바뀌어도 같은 id라 020의 `input_hash`가 불필요하게 바뀌지 않는다. 한 판 안에서 id가 같은 조건은 하나만 남긴다.
 - `group`: LLM의 `alt_group`이 `null`인 조건은 저마다 새 묶음, 같은 `alt_group` 문자열은 한 묶음으로 하고, 처음 나온 순서대로 1부터 번호를 붙인다(묶음 안 OR, 묶음끼리 AND는 020이 평가).
 - 판 이력 `NoticeEvent` = `notice_id`, `version`, `kind`(`notice_verified`\|`deadline_changed`), `old_deadline`, `new_deadline`, `created_at`(`RealClock`). `(notice_id, version, kind)`는 유일하다. 050 이력·감사 화면만 읽고 020·030의 입력이 아니다.
 
@@ -176,16 +177,16 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 |---|---|---|
 | `notices` | `id` | `source_url`, `source_kind`, `snapshot_at`, `current_version`(유효 판, `null` 가능), `latest_version`, `last_seen_at` |
 | `notice_snapshots` | `id` | `notice_id`, `content_hash`, `raw_html`, `body_text`, `html_title`, `published_on`, `source_kind`, `fetched_at` |
-| `notice_versions` | `(notice_id, version)` | `snapshot_id`, `kind`, `verification`, `extraction`(JSON), `rules_input`(`NoticeForRules` JSON, `passed`만), `issues`(`list[VerificationIssue]`) |
+| `notice_versions` | `(notice_id, version)` | `snapshot_id`, `kind`, `verification`, `hold_reason`(`str \| null`, 이슈 없는 보류 코드), `extraction`(JSON), `rules_input`(`NoticeForRules` JSON, `passed`만), `issues`(`list[VerificationIssue]`) |
 | `extraction_cache` | `(content_hash, prompt_version, model)` | `extraction`(JSON) |
 | `notice_summaries` | `(content_hash, lang)` | `text` |
 | `notice_events` | `(notice_id, version, kind)` | §3.3 |
-| `extraction_runs` | `id` | REQ-010-22의 기록 |
+| `extraction_runs` | `id` | `run_id`, `notice_id`, `version`, REQ-010-22의 기록(050 REQ-050-13 연계) |
 
 `VerificationIssue` = `target`(`window` \| `conditions[i]` \| `documents[i]` \| `deadline_may_change` \| `submit_where`), `code`(§2.2 이유 코드), `severity`(`error` \| `warn`).
 
 ### 3.5 API `GET /notices/{id}` (인증 initData, 000 §3.3)
-- 200 `NoticeDetail` = `id`, `title`(사용자 `lang` 요약, 없으면 `html_title`), `html_title`, `source_kind`, `source_url`, `snapshot_at`, `published_on`, `open_on`, `deadline`, `deadline_may_change`, `conditions`(`Condition` 목록, 근거 인용 포함), `documents`(`list[str]`), `submit_where`(검증된 인용 또는 `null`). 값은 유효 판과 `notices`의 현재 출처 값에서 가져온다.
+- 200 `NoticeDetail` = `id`, `title`(사용자 `lang` 요약, 없으면 `html_title`), `html_title`, `source_kind`, `source_url`, `snapshot_at`, `published_on`, `open_on`, `deadline`, `deadline_may_change`, `conditions`(`Condition` 목록, 근거 인용 포함), `documents`(`list[str]`), `submit_where`(검증된 인용 또는 `null`), `calendar_url`(`str \| null`, 030 §3.1 규칙). 값은 유효 판과 `notices`의 현재 출처 값에서 가져온다.
 - 404 `notice_not_found`: id가 없거나, 유효 판이 없거나(`held`·`extract_failed`만 있음), 유효 판이 `kind=info`다. 개인 판정은 이 응답에 넣지 않는다(020 `/opportunities`).
 
 불변식:
@@ -212,7 +213,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 - **AC-010-1** 조선 훈련 공지(229236) 리플레이가 원문대로 추출된다
   - Given `fixtures/notices/real/229236/`(게시일 2026-10-06)과 녹화 `llm.json`이 있다
   - When `pipeline --mode snapshot --llm recorded`를 돌린다
-  - Then 판은 `kind=opportunity`, `verification=passed`이고 네트워크·LLM 호출이 0번이다. "Document submission — October 6–23"에서 `open_on=2026-10-06`, `deadline=2026-10-23`(DT-010-8·10), "at least 6 months after February 5, 2027 , meaning they are valid until August 2027"에서 `validity_after`의 `anchor_date=2027-02-05`, `months=6`(DT-010-14 일치), `min_score=80`, "born after January 1, 1992"에서 `born_from=1992-01-02`(DT-010-15), "born by December 31, 2006"에서 `born_to=2006-12-31`(DT-010-17), `deadline_may_change=true`, `source_kind=snapshot`, `snapshot_at`=`meta.json`의 `fetched_at`이다. 전체 값은 T-07의 `fixtures/expected/229236.extraction.json`과 같다
+  - Then 판은 `kind=opportunity`, `verification=passed`이고 네트워크·LLM 호출이 0번이다. "Document submission — October 6–23"에서 `open_on=2026-10-06`, `deadline=2026-10-23`(DT-010-8·10), "at least 6 months after February 5, 2027, meaning they are valid until August 2027"에서 `validity_after`의 `anchor_date=2027-02-05`, `months=6`(DT-010-14 일치), 2026 승인 대기 문구는 같은 묶음의 `registration_pending`, `min_score=80`(80점 미만 자격증 대안은 같은 묶음의 `other`), "born after January 1, 1992"에서 `born_from=1992-01-02`(DT-010-15), "born by December 31, 2006"에서 `born_to=2006-12-31`(DT-010-17), `deadline_may_change=true`, `source_kind=snapshot`, `snapshot_at`=`meta.json`의 `fetched_at`이다. 전체 값은 T-07의 `fixtures/expected/229236.extraction.json`과 같다
 - **AC-010-2** 업종 전환 공지(231352)는 명단 파일 없이 조건만 넘긴다
   - Given `fixtures/notices/real/231352/`(게시일 2026-10-08, 본문에 명단 PDF 링크가 있음)과 녹화 `llm.json`이 있다
   - When `pipeline --mode snapshot --llm recorded`를 돌린다
@@ -249,29 +250,13 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | REQ-010-21 | `backend/tests/ingest/test_summary.py::test_summary_rejects_long_digits_and_cyrillic` |
 
 ## 7. 열린 질문
-**원문·출처 (T-07에서 확인)**
-- [Q1] gov.uz 이주청 영어 뉴스 목록의 정확한 URL, 개별 페이지에서 본문·제목·게시일이 들어 있는 HTML 요소, t.me/s 미리보기의 게시 번호·게시 시각 요소를 모른다. 원문을 받을 때 확인해 수집 코드의 선택자로 정한다(000 Q5와 같은 작업).
-- [Q2] GitHub Actions 러너(미국 IP)에서 gov.uz가 열리는지 모른다([ADR-0001](../decisions/0001-tech-stack.md)). 막히면 수집만 다른 곳에서 돌리고 DB에 스냅샷을 넣는 방법을 따로 정해야 한다.
-- [Q3] 날짜·경계 해석은 영어(gov.uz `/en`)만 정했다. 러시아어·우즈벡어 달 이름과 경계 단어는 지어내지 않았다. 현지 팀원이 표를 채우기 전까지 gov.uz 링크가 없는 텔레그램 게시(`tme:` 공지)는 대부분 `date_unparseable`로 `held`가 된다. P0 범위에서 괜찮은지 사용자가 정한다.
-- [Q4] 229236 원문(v4 출처 4)의 "Those who successfully passed the 2026 EPS-TOPIK test, ... currently undergoing the approval process" 줄이 효력 조건과 AND인지 OR(다른 대상군)인지 v4 인용만으로는 알 수 없다. T-07에서 원문 구조를 보고 정한다. OR이면 효력 조건과 같은 `alt_group`의 `other`로 뽑는 것을 제안한다(020 Q3의 `registration_pending` type을 더하면 그쪽으로 바꾼다).
-
-**020과의 경계 (r1 R1·R2로 020 §3.3에 맞춤, 남은 것)**
-- [Q5] "born after January 1, 1992"를 이 spec은 글자 그대로 미포함으로 읽어 `born_from=1992-01-02`로 넘긴다(DT-010-15). 020 Q2와 AC-020-1은 `1992-01-01`(포함)로 가정했다. 연 단위로는 1992년생이 `unknown`(`birth_boundary_year`, DT-020-23)이 되는 차이다. 어느 해석이 이주청 의도인지 사용자가 정하고, 정해지면 010·020 중 한쪽을 고친다.
-- [Q6] `Industry`에 `shipbuilding`을 두지 않았다(020 §3.2 값 그대로). 조선 훈련 공지의 업종 문구는 `other`가 된다. 020 Q5에서 업종 목록이 바뀌면 이 spec도 따라 고친다.
-- [Q7] 020 §3.3은 `kind`를 `opportunity`\|`info`로 두었다. 010은 LLM을 못 돌린 판(`too_long`·`extract_failed`)의 `kind`를 `null`로 두지만, 이런 판은 유효 판이 될 수 없어 020으로 가지 않는다. 020 쪽 수정은 필요 없다고 본다.
-
-**동작 선택 (사용자 확인)**
-- [Q8] 조건이 0개인 기회 공지를 `held`(`no_conditions`)로 둔 것은 '추출 누락으로 모두에게 보내는 것'을 막기 위해서다. 020은 조건 0개를 `eligible`(DT-020-36)로 보므로, 조건 없이 모두에게 열린 공지(예: EPS-TOPIK 접수)를 보내려면 관리자 승인 경로(Q9)가 필요하다.
-- [Q9] `held` 판을 사람이 보고 승인하는 API가 없다. 지금은 050 판단 과정 화면에 이유만 보인다. 승인 API(예: `POST /admin/notices/{id}/approve`)를 둘지 사용자가 정한다. 두면 000 §3.3 표도 고친다.
-- [Q10] `is_opportunity=false`(`info`)를 LLM 판단 하나로 정한다. 기회 공지를 `info`로 잘못 고르면 놓친다. 대시보드에 `info` 목록을 보일지 050과 정한다.
-- [Q11] 숫자를 글자로 쓴 공지("six months")는 `number_not_in_quote`로 `held`가 된다. 영어 숫자 단어를 받을지 정한다.
-- [Q12] 한 인용에 두 경계가 있는 출생 조건("born between 1992 and 2006", 또는 229236의 두 줄을 한 인용으로 묶은 경우)은 `bound_unknown`이다. 프롬프트는 경계마다 조건을 나누라고 지시한다. 범위 형식을 더할지 실제 공지를 더 보고 정한다.
-- [Q13] 제안값: 목록 20개, 요청 1초 간격·15초, LLM 60초·재시도 1번, 본문 20,000자, 인용 최소 10자(서류 3자), 연도 없는 날짜의 30일 되돌아보기, 요약 280자.
-
-**기술·문서**
-- [Q14] 연구실 Qwen4-35B가 `response_format=json_schema`를 지원하는지는 ADR-0001에서도 '가정'이다. 안 되면 JSON 모드 + Pydantic 검증(REQ-010-9)으로 바꾼다. 세팅할 때 확인한다.
-- [Q15] 000 §3.6 저장소 구조에 수집·검증 코드 위치가 없다. `backend/app/ingest/`(collect, body_text, quote_verify, date_parse)를 제안하며, 테스트 경로(§6)도 그 기준이다. `POST /admin/jobs/pipeline`의 선택 본문 `PipelineRunRequest`(§3.1)와 함께 000에 반영할지 정한다.
-- [Q16] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 공지 id `notice_id`, 본문 `body_text`, 판 `version`, 유효 판 `current_version`, 접수 시작 `open_on`, 마감 `deadline`, 게시일 `published_on`, 보류 `held`, 기회·안내 공지 `opportunity`·`info`, 대체 그룹 `alt_group`, 판 이력 `notice_event`, 효력 기준일 `anchor_date`.
+*(2026-12-13 확정으로 닫힌 항목: Q3 P0 영어 파싱 한정·비영어 `tme:` held 유지, Q4 229236 ②=`registration_pending`·④=`other`, Q5 `born_from=1992-01-02`, Q9 `held` 수동 승인 API P1 보류, Q15 000 역반영, Q16 `docs/glossary.md` 반영.)*
+- [Q1] gov.uz 영어 뉴스 목록 URL과 `t.me/s/uzmigration` HTML 선택자는 수집 구현 때 확인한다(개별 페이지 DOM은 `fixtures/README.md §1.3`에서 확인됨).
+- [Q2] GitHub Actions 러너(미국 IP)에서 gov.uz 접속 가능 여부는 배포 세팅 때 확인한다([ADR-0001](../decisions/0001-tech-stack.md)).
+- [Q6] `Industry`에 `shipbuilding`을 두지 않았다(020 Q5와 연계). 바뀌면 같이 고친다.
+- [Q8] 조건 0개 기회 공지(`no_conditions` → `held`)와 `is_opportunity=false`(`info`) 대시보드 표시(Q10)는 운영 중 필요하면 P1 수동 승인 API와 함께 연다.
+- [Q11] 영어 숫자 단어(`"six months"`)와 한 인용 두 출생 경계(`"born between 1992 and 2006"`, Q12)는 실제 공지 사례가 늘면 확장한다.
+- [Q13] 제안 상수값(목록 20개, 1초/15초, LLM 60초/재시도 1회, 20,000자, 인용 10자/서류 3자, 30일, 요약 280자)과 Qwen `response_format=json_schema` 지원 여부(Q14)는 구현·세팅 때 확인한다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
@@ -279,3 +264,4 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-12 | Draft | 본문 작성 (coder(Claude)): 수집·폴백, LLM 출력 스키마, 근거 인용 대조, 인용구 날짜·경계 해석, 판 상태·이벤트, 020 전달 계약, `GET /notices/{key}` | REQ-010-1~22, DT-010-1~32, AC-010-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): 020 §3.3에 맞춰 `NoticeForRules`·`Condition`으로 계약 통일(`id`·`open_on`·`deadline`·`kind`/`verification`·`snapshot_at`·`group`·`params`·`industries`·`Condition.id`), 기회 공지 게시일 필수(R1), 출생 경계를 포함 날짜 `born_from`·`born_to`로 넘기고 숫자 범위 추가(R2), 접수 장소 인용 검증(R3), 개별 페이지 폴백·복구 시 `source_kind` 규칙(R4), 두 날짜 범위·'효력 기준일' 용어(R5), `NoticeEvent`를 050 이력용으로 한정, 윤년·경로 제한·`html_title`·uz/ru 링크·서류 인용 길이(S1~S4) | REQ-010-2·4·9·11·13·15~18·21, DT-010-2·10·11·13·14·15~18·20~32, AC-010-1~5 |
+| 2026-12-13 | Approved | 사용자 결정 반영(`registration_pending` 8번째 조건 추가, `body_text` 추출·`Condition.id` 직렬화·`NoticeDetail.calendar_url`·`extraction_runs.run_id`/`version`·`hold_reason`·`path` 단일 디렉터리·`AC-010-1` 오타 수정) 및 승인 (agy) | REQ-010-3·8, §3.1~3.5, AC-010-1 |

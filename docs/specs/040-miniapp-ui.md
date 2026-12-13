@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 040 |
-| 상태 | Draft |
+| 상태 | Approved (2026-12-13) |
 | Intent | [intent.md §4 범위 '텔레그램 미니앱', §3 '사용자가 이해한다'](../intent.md) |
 | ADR | [ADR-0001](../decisions/0001-tech-stack.md)(프론트·캘린더·인증), [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md)(프로필 서버 저장), [ADR-0003](../decisions/0003-demo-clock.md)(기준일) |
 | 코드 SSOT | `web/src/telegram/`, `web/src/pages/`, `web/src/lib/`, `web/src/i18n/` (구현 후). 백엔드 계약은 010 §3.5·020 §3.2·030 §3.1을 그대로 쓰고 040은 새 모델을 두지 않는다 |
@@ -115,11 +115,11 @@
 | DT-040-17 | `open` | 상관없음 | `null` | 날짜 줄 없음 |
 | DT-040-18 | `closed` | 상관없음 | 상관없음 | `notice.closed` |
 
-**조건 줄** (REQ-040-15·17). 이름은 type으로 고른다: `validity_after`·`expiring_within_months` → `label.expiry`, `birth_year_range` → `profile.birth_year`, `min_score` → `profile.score`, `industry` → `profile.industry`, `on_list` → `selfreport.question`, `other` → 이름 없음. 기준값·내 값은 `cond.row`(`{threshold}`, `{user_value}`)로 넣고, 업종 코드는 `industry.*`, 신고 값은 `selfreport.*`로 바꿔 보인다. 모든 줄 아래에 `evidence_quote`를 붙인다. 표에 없는 새 코드는 결과 아이콘과 `cond.row`만 보인다. 행이 겹치면 DT-040-22~27·29가 DT-040-20·21보다 앞서고, DT-040-28은 다른 행에 더해 적용한다.
+**조건 줄** (REQ-040-15·17). 이름은 type으로 고른다: `validity_after`·`expiring_within_months` → `label.expiry`, `birth_year_range` → `profile.birth_year`, `min_score` → `profile.score`, `industry` → `profile.industry`, `on_list` → `selfreport.question`, `registration_pending` → `profile.registered`, `other` → 이름 없음. 기준값·내 값은 둘 다 `null`이 아닐 때(또는 하나라도 값이 있을 때, 없는 쪽은 `-`) `cond.row`(`{threshold}`, `{user_value}`)로 넣고, 업종 코드는 `industry.*`, 신고 값은 `selfreport.*`로 바꿔 보인다. 모든 줄 아래에 `evidence_quote`를 붙인다. 표에 없는 새 코드는 결과 아이콘과 `cond.row`(값이 있을 때)만 보인다. 행이 겹치면 DT-040-22~27·29가 DT-040-20·21보다 앞서고, DT-040-28은 다른 행에 더해 적용한다.
 
 | ID | `result` | `code`·플래그 | 아이콘 | 덧붙이는 것 |
 |---|---|---|---|---|
-| DT-040-20 | `pass` | - | ✓ | `cond.row` |
+| DT-040-20 | `pass` | - | ✓ | `threshold`·`user_value`가 있으면 `cond.row`, 둘 다 `null`이면(020 §3.2) 생략하고 `evidence_quote`만 |
 | DT-040-21 | `fail` | 아무 코드 | ✗ | `cond.row` |
 | DT-040-22 | `unknown` | `validity_boundary_month`, `expiry_window_boundary_month` | ? | `cond.row` + `hint.add_field`(`{field}`=`profile.expiry_exact`) + 내 정보 열기 |
 | DT-040-23 | `unknown` | `birth_year_missing` | ? | `hint.add_field`(`profile.birth_year`) + 내 정보 열기 |
@@ -159,7 +159,7 @@
 오류 표시: 401은 REQ-040-4, 409는 `code`로 나눠 `profile_required`는 온보딩·`write_access_required`는 DT-040-36, 422는 REQ-040-11을 따른다. 그 밖에는 `ErrorResponse.message_key`가 §3.4 키이면 그 키를, 아니면 `error.generic`을 보인다.
 
 ### 3.2 쓰는 계약과 불변식
-040은 새 백엔드 모델을 두지 않는다([constitution](../constitution.md) 7). 쓰는 것: `ConfigResponse`(000 §3.4), `MeResponse`·`Opportunity`·`NoticeBrief`·`ConditionResult`(020 §3.2), `NoticeDetail`(010 §3.5, `documents: list[str]`·`submit_where`·`deadline_may_change` 포함), `calendar_url`·`NotifyStatus`(030 §3.1·§3.2). 웹 쪽 타입은 OpenAPI에서 생성한 것만 쓴다.
+040은 새 백엔드 모델을 두지 않는다([constitution](../constitution.md) 7). 쓰는 것: `ConfigResponse`(000 §3.4), `MeResponse`·`Opportunity`·`NoticeBrief`·`ConditionResult`(020 §3.2), `NoticeDetail`(010 §3.5, `documents: list[str]`·`submit_where`·`deadline_may_change`·`calendar_url` 포함), `NotifyStatus`(030 §3.3). 웹 쪽 타입은 OpenAPI에서 생성한 것만 쓴다.
 - 미니앱은 이 응답들을 보이기만 하고 판정·날짜를 다시 계산하지 않는다(REQ-040-5).
 - 상세에 쓰는 `Opportunity`는 `opportunity.notice.id == NoticeDetail.id`인 것이다.
 - `source_kind=snapshot`이면 `snapshot_at`이 있고 `source_url`은 비어 있지 않다(010 §3.5 불변식, REQ-020-15).
@@ -181,7 +181,7 @@
 - `web/index.html`은 공식 `https://telegram.org/js/telegram-web-app.js`를 `<head>`에서 불러온다. 텔레그램 SDK 패키지(`@telegram-apps/*`)는 쓰지 않는다([ADR-0001](../decisions/0001-tech-stack.md)).
 - `MockWebApp`은 `import.meta.env.VITE_ALLOW_MOCK_WEBAPP === "true"`일 때만 번들에 들어가는 동적 import로 둔다.
 
-### 3.4 UI 키 (43개, 000의 50개 한도 중 040 몫)
+### 3.4 UI 키 (43개, 000의 50개 한도는 040 사용자 미니앱 전용 — 050 관리자 키 제외)
 뜻은 한국어로만 적는다. 네 언어 문장은 구현 때 쓰고 우즈벡어·러시아어는 현지 팀원이 검수한다([Q5](#7-열린-질문)). `{…}`는 끼워 넣는 값이다.
 
 | 키 | 뜻 |
@@ -275,18 +275,12 @@
 | REQ-040-26 | `[manual]` i18n 파일 검토 |
 
 ## 7. 열린 질문
-- [Q1] r1 R2~R4로 030 §3.1 '040 연동 계약'(T-04 브랜치, 아직 Draft)에 1:1로 맞췄다: `?notice=`·`n-{base64url}`, 409 `write_access_required`·429·502, `dm_allowed`(`null`=`not_allowed`), 2초 재확인, `.ics` 파일 이름. 030이 바뀌면 같이 고친다. 000 §3.3 표에 `GET /me/notify`·`calendar/send`를 더하는 일은 030 Q5로 넘긴다. `demo:<slug>`의 허용 문자를 010이 정하지 않아 DT-040-38~40의 id 정규식(`[A-Za-z0-9_-]{1,40}`)은 제안값이다. `start_param` 64자 한도 때문에 base64url로 넣을 수 있는 id는 46바이트까지다.
-- [Q2] 텔레그램 `downloadFile`(8.0+)의 콜백 의미(사용자 거절이 `false`인지), 실패 때 예외·이벤트 이름, .ics 응답에 필요한 헤더(`Content-Type: text/calendar`, `Content-Disposition`)와 `requestWriteAccess`(6.9+)가 이미 허용된 사용자에게 창 없이 `true`를 주는지 확인하지 못했다. 공식 문서(core.telegram.org/bots/webapps)로 구현 전에 확인한다.
-- [Q3] UI 키 50개 중 040이 43개(r1에서 `notice.may_change` 추가)를 쓰면 050(판단 과정·대시보드)에는 7개가 남는다. 한도를 올리거나(000 수정), 관리자 대시보드를 한국어 전용으로 두어 한도에서 뺄지 사용자가 정한다.
-- [Q4] 카드에 보이는 '첫 조건 줄'은 `codes`의 첫 코드를 가진 조건 줄이다(020 REQ-020-8의 순서). `eligible`이면 카드에 조건 줄이 없다. 이 요약 방식이 현장 사용자에게 충분한지 5일차 피드백으로 본다.
-- [Q5] §3.4는 한국어 뜻만 적었다. 우즈벡어(라틴)·러시아어 문장은 지어내지 않고 구현 때 현지 팀원이 쓰거나 검수한다. `industry.*` 이름과 `fraud.body`는 이주청 공식 표현을 따를지 확인한다.
-- [Q6] 사기 대응 상수(§3.5)는 v4가 2026-12-04에 확인한 값이다. 구현 때 링크와 연락처, 1282 운영 시간을 다시 확인한다. 공식 입장 인용을 영어 원문으로 둘지, 이주청 우즈벡어·러시아어 원문을 찾아 언어별로 둘지 정한다.
-- [Q7] r1 R1로 010 §3.5 `NoticeDetail`을 그대로 쓴다(`summary`·`DocumentItem`·`opportunity` 필드 삭제, 404 규칙도 010을 따름). 남은 것: ① `calendar_url`은 030이 정했지만 010 §3.5 필드 목록에 아직 없어 010 담당자가 더해야 한다(030 Q7 ④). ② `documents`·`submit_where`는 원문 인용(대개 영어)이라 우즈벡어 사용자가 못 읽을 수 있다. 번역을 보일지는 인용 검증 원칙과 부딪치므로 현장 피드백 뒤 정한다.
-- [Q8] 등록 연·월 선택지(기준일 연도 − 4년부터)는 제안값이다. `birth_boundary_year`는 정확한 생일을 받지 않아 화면에서 풀 수 없다(DT-040-25). 생일 입력을 더할지 정한다.
-- [Q9] 공개 Pages 배포에서 `VITE_ALLOW_MOCK_WEBAPP`을 켜도 production 서버는 mock 인증을 거절하므로, 포트폴리오 방문자가 브라우저로 열면 안내 화면만 본다. 브라우저용 시연 배포(별도 API, `APP_ENV=development`)를 둘지, 녹화 영상으로 대신할지 정한다.
-- [Q10] 언어 중립 표시(§1.1: `[DEMO]`·`[CACHED]`·`[MOCK]`·`D-n`·언어 이름)를 UI 키 밖 상수로 둔 것이 REQ-000-20('문장을 직접 쓰지 않는다')에 맞는지 000 담당자가 확인한다.
-- [Q11] 마감된 공지 목록(`include_closed=true`)은 이번에 보이지 않는다(P1).
-- [Q12] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 미니앱 `mini_app`, 래퍼 `telegram_port`, 공지 지정 `deep_link`(`?notice=`·`start_param`), 쓰기 권한 `write_access`, 조건 줄 `condition_row`, 캘린더 파일 `calendar_ics`, 사기 의심 제안 `fraud_offer`, 시연 배너 `clock_banner`.
+*(2026-12-13 확정으로 닫힌 항목: Q1 030 연동 완료, Q3 UI 키 50개 한도 040 전용 확정(43/50), Q7 ① 010 `NoticeDetail.calendar_url` 반영 완료, Q12 `docs/glossary.md` 반영 완료.)*
+- [Q1] `demo:<slug>` 허용 문자 정규식(`[A-Za-z0-9_-]{1,40}`)과 `start_param` 64자(base64url 46바이트) 제약은 구현 시 유지한다.
+- [Q2] `WebApp.downloadFile`(8.0+) 콜백·오류 이벤트, .ics 응답 헤더, `requestWriteAccess`(6.9+) 재호출 동작은 구현 전 Telegram WebApp 문서로 확인한다.
+- [Q4] 카드 첫 조건 줄 요약 방식과 `documents`·`submit_where`(영어 원문 인용) 번역 필요성(Q7 ②)은 5일차 현지 피드백 뒤 조정한다.
+- [Q5] P0 다국어 범위 확정: `ko` 완성, `uz`(라틴) 초안 작성 후 현지 검수, `ru`·`en`은 키만 배치한다. 사기 대응 링크·1282 운영 시간(Q6)은 구현 때 재확인한다.
+- [Q8] 등록 연·월 선택 범위(기준일 − 4년), `birth_boundary_year` 생일 입력, 브라우저 시연용 개발 API vs 녹화 영상(Q9), 언어 중립 표기 상수(Q10), 마감 공지 목록(Q11)은 P1·구현 단계에서 필요 시 조정한다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
@@ -294,3 +288,4 @@
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-13 | Draft | 본문 작성: 래퍼·Mock·인증, 온보딩, 내 기회·공지 상세, 조건 줄, 캘린더·쓰기 권한 폴백, 출처·시연 표시, 사기 대응, UI 키 42개, 030·010 가정 (coder(Claude)) | REQ-040-1~26, DT-040-1~8·10~18·20~37, AC-040-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): `NoticeDetail`을 010 §3.5 모델로 바꾸고 상세의 판정·단계는 `Opportunity`에서 읽음, `notice.may_change` 키 추가(R1), 공지 지정을 `?notice=`·`n-{base64url}`로 읽는 DT-040-38~40과 .ics 파일 이름(R2), 409 `write_access_required`·429·502와 2초 재확인(R3), 알림 켜기 버튼을 6.9 이상·`dm_allowed`가 `true`가 아닐 때로(R4), 조건 줄 우선순위·프로필 저장 뒤 다시 읽기·계약 표 중복 삭제(S1~S3) | REQ-040-2·3·8·12·13·16·17·19, DT-040-5~8·33~36·38~40, AC-040-2·3·5 |
+| 2026-12-13 | Approved | 사용자 결정 반영(50키 한도 040 전용 확정, `registration_pending`·`pass` 조건 줄 null 처리, `030 §3.3` 참조·010 `calendar_url`·P0 다국어 정리) 및 승인 (agy) | DT-040-20, §3.2·3.4 |

@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 050 |
-| 상태 | Draft |
+| 상태 | Approved (2026-12-13) |
 | Intent | [intent.md §3 성공 지표, §4 범위 '투명성', §5 '현장'](../intent.md) |
 | ADR | [ADR-0003](../decisions/0003-demo-clock.md)(시연 기준일·리플레이·`[DEMO]`), [ADR-0001](../decisions/0001-tech-stack.md)(대시보드 버튼으로 작업 실행) |
 | 코드 SSOT | `backend/app/api/admin.py`, `backend/app/schemas/admin.py`, `web/src/pages/admin/` (구현 후) |
@@ -50,12 +50,12 @@
 - **REQ-050-11** THE SYSTEM SHALL 관리자 응답(`NoticeTrace`·`DashboardResponse`)에 telegram user id, 프로필 값, 메시지 본문, 비밀값(§3.5 포함)을 넣지 않는다.
 
 **작업 실행 기록**
-- **REQ-050-12** WHEN `pipeline`·`remind`가 잠금(REQ-000-19)을 잡으면 THE SYSTEM SHALL 먼저 같은 `job`의 남은 `status=running` 행(잠금이 풀린 채 남은 죽은 실행)을 `failed`·`error_code="abandoned"`·`finished_at`=지금(`RealClock`)으로 마감한 뒤, `job_runs`에 `status=running` 행을 넣고(`business_date`는 그 실행의 기준일, `started_at`은 `RealClock`), 끝나면 `succeeded`와 요약(공지별 결과, `NotifyReport`)을, 예외로 끝나면 `failed`와 `error_code`(예외 클래스 이름만, 메시지 없음, REQ-000-26)를 같은 행에 적는다. 잠금을 못 잡아 건너뛴 실행은 행을 남기지 않는다.
+- **REQ-050-12** WHEN `pipeline`·`remind`가 잠금(REQ-000-19)을 잡으면 THE SYSTEM SHALL 먼저 같은 `job`의 남은 `status=running` 행(잠금이 풀린 채 남은 죽은 실행)을 `failed`·`error_code="abandoned"`·`finished_at`=지금(`RealClock`)으로 마감한 뒤, `job_runs`에 `status=running` 행을 넣고(`business_date`는 그 실행의 기준일, `started_at`은 `RealClock`), 끝나면 `succeeded`와 요약(공지별 결과, `NotifyReport`)을, 예외로 끝나면 `failed`와 `error_code`(예외 클래스 이름만, 메시지 없음, REQ-000-26)를 같은 행에 적는다. 잠금을 못 잡거나 `demo_mode=true`에서 cron CLI가 `--allow-demo` 없이 건너뛴 실행(REQ-000-17)은 행을 남기지 않는다.
 - **REQ-050-13** THE SYSTEM SHALL `extraction_runs` 행에 그 판을 만든 `run_id`를 적어 판단 과정이 판과 작업 실행을 잇게 한다(010 REQ-010-22에 더함, [Q2](#7-열린-질문)).
 - **REQ-050-14** THE SYSTEM SHALL `job_runs`의 표시 상태를 DT-050-16~19로 정한다.
 
 **화면·프리셋**
-- **REQ-050-15** THE SYSTEM SHALL 대시보드와 판단 과정을 미니앱 안 관리자 화면(`web/src/pages/admin/`)으로 두고, API가 403(`admin_forbidden`)을 주면 UI 키 `admin.forbidden`만 보인다. 관리자 화면의 UI 키는 `admin.*` 6개 이하로 하고(REQ-000-23 한도 안), 이유 코드·상태 값·필드 이름은 번역하지 않고 계약 값 그대로 보인다.
+- **REQ-050-15** THE SYSTEM SHALL 대시보드와 판단 과정을 미니앱 안 관리자 화면(`web/src/pages/admin/`)으로 두고, API가 403(`admin_forbidden`)을 주면 UI 키 `admin.forbidden`만 보인다. 관리자 화면의 UI 키는 `admin.*` 6개 이하로 하되 040 사용자 미니앱 50키 한도에서는 제외하며(REQ-000-23), 이유 코드·상태 값·필드 이름은 번역하지 않고 계약 값 그대로 보인다.
 - **REQ-050-16** WHEN 관리자가 프리셋 버튼을 누르면 THE SYSTEM SHALL §3.4의 호출을 차례로 보내고, 작업 호출 뒤에는 `GET /admin/dashboard`를 3초마다 읽어 그 `run_id`의 표시 상태가 `running`이 아니게 되면 다음 호출로 간다. 응답이 2xx가 아니거나, 표시 상태가 `failed`·`abandoned`이거나, 5분이 지나면 남은 호출을 멈추고 그 코드를 보인다. 작업이 없는 프리셋(`clock_demo`·`clock_system`)은 `PUT /admin/clock`만 보내고 끝난다.
 - **REQ-050-17** THE SYSTEM SHALL 공지를 보이는 모든 관리자 화면 행에 DT-000-12~15의 출처 표시와 원문 링크를 붙인다. 시연 기준일 표시는 REQ-000-5를 따른다.
 
@@ -191,14 +191,14 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 초기화(`POST /admin/demo/reset`)는 프리셋이 아니라 따로 확인 창을 거치는 버튼이다(`admin.confirm_reset`).
 
 ### 3.5 환경변수와 UI 키
-- `DEMO_TELEGRAM_IDS`(API ○, 비밀 예): 쉼표로 구분한 양의 정수. 없으면 초기화는 `demo:` 공지 데이터만 지운다. 형식이 틀리면 REQ-000-27처럼 시작하지 않는다. 000 §3.5에 더할 것([Q1](#7-열린-질문)).
-- UI 키(6개): `admin.dashboard`, `admin.trace`, `admin.run`, `admin.reset`, `admin.confirm_reset`, `admin.forbidden`.
+- `DEMO_TELEGRAM_IDS`(API ○, 비밀 예): 쉼표로 구분한 양의 정수. 없으면 초기화는 `demo:` 공지 데이터만 지운다. 형식이 틀리면 REQ-000-27처럼 시작하지 않는다(000 §3.5 반영됨).
+- UI 키(6개, 040 50키 한도 제외): `admin.dashboard`, `admin.trace`, `admin.run`, `admin.reset`, `admin.confirm_reset`, `admin.forbidden`.
 
 ## 4. 예외·폴백·보안 경계
 | 상황 | 처리 | 관련 |
 |---|---|---|
 | 프리셋 중간 작업이 `failed`·`abandoned`·5분 초과 | 남은 호출을 멈추고 코드를 보임. 다시 누르면 처음부터(작업이 멱등, REQ-000-18) | REQ-050-16 |
-| 프리셋을 누를 때 cron 작업이 도는 중 | 409 `job_running`을 보이고 멈춤. 시연 시간에는 `pipeline`·`remind` cron을 꺼 둔다(시나리오 §1) | REQ-000-19 |
+| 프리셋을 누를 때 cron 작업이 도는 중 | 409 `job_running`을 보이고 멈춤. 시연 시간에는 `pipeline`·`remind` cron을 꺼 두고, 잊더라도 `demo_mode=true`에서 cron CLI가 `--allow-demo` 없이 자동 건너뛴다(REQ-000-17) | REQ-000-17·19 |
 | 리허설로 `[DEMO]` 판·발송 기록이 이미 있음 | 같은 해시라 새 판·알림이 없다(REQ-010-8, DT-020-50). 본편 전에 초기화한다 | DT-050-22 |
 | 리플레이 때 시연 계정 프로필이 있음 | 2026 공지의 `new_notice`가 시연 폰에 간다. 초기화 → 리플레이 → 프로필 입력 순서를 지킨다(시나리오 §1) | REQ-020-5 |
 | 시연장에서 텔레그램 발송 불가 | 대시보드 `reach`·`notify_report`와 녹화 영상으로 이어 감(030 §4) | DT-050-10~15 |
@@ -254,20 +254,12 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 | REQ-050-20·21 | `backend/tests/demo/test_fixtures.py::test_demo_fixtures_parse_and_quotes` (`-fabricated` 예외 포함) |
 
 ## 7. 열린 질문
-- [Q1] 000 담당자가 고칠 것: §3.3 표에 `GET /admin/notices/{id}/trace`·`POST /admin/demo/reset`과 오류 코드 `demo_mode_required`, §3.5에 `DEMO_TELEGRAM_IDS`. 또 000 REQ-000-17·030 REQ-030-9가 말하는 '작업 기록'을 이 spec의 `job_runs`(REQ-050-12)로 보고 000으로 옮길지 정한다.
-- [Q2] 010 담당자에게: `extraction_runs`에 `run_id`·`version` 열이 있어야 한다(REQ-050-13). `PipelineRunRequest.path`가 공지 디렉터리 하나인지 그 위 디렉터리(여러 공지)인지 010 §3.1이 분명하지 않다. 하나로 가정해 `replay_2026`이 작업을 두 번 부른다. 이슈 없는 보류 이유 코드(`too_long`·`no_conditions` 등)를 `notice_versions`에 저장하는 칸도 필요하다.
-- [Q3] `[DEMO]` 공지의 `source_url`인 이주청 영어 뉴스 목록 URL을 아직 확인하지 않았다(000 Q5, 010 Q1). 시나리오의 `meta.json`은 자리표시로 두고, 확인되면 채운다.
-- [Q4] 리플레이의 `[CACHED]` 시각은 스냅샷을 받은 2026-12-13이라 기준일 2026-10-08보다 늦다(T07-Q9). 원문을 바꾸지 않는 원칙(constitution 5)대로 그대로 보이고 발표에서 말로 설명하기로 제안한다. `[REPLAY]` 표시를 따로 둘지는 000 Q4와 같이 사용자가 정한다.
-- [Q5] 기준일이 전역이라 시연 중 실제 사용자가 있으면 그들에게도 시연 기준일로 판정·알림이 간다. 해커톤 동안은 시연 계정만 프로필을 두는 것으로 하고, 실제 운영과 시연을 함께 할 때 시연용 배포를 따로 둘지 사용자가 정한다.
-- [Q6] 시연 시간에 `pipeline`·`remind` cron을 꺼 두는 방법(GitHub Actions 워크플로 끄기)과, 끄는 것을 잊었을 때 막는 장치가 필요한지 정한다. `health` cron은 켜 둔다.
-- [Q7] 000 Q3의 답으로, 이주청 역할은 팀원 1명이 노트북의 텔레그램 데스크톱에서 관리자 화면을 여는 것으로 제안한다(그 계정을 `ADMIN_TELEGRAM_IDS`에 넣고 페르소나 E를 겸함). 텔레그램 데스크톱에서 미니앱 initData가 휴대폰과 같게 오는지 세팅할 때 확인한다.
-- [Q8] 관리자 화면은 UI 키 6개만 쓰고 이유 코드·필드 이름을 영어 계약 값 그대로 보인다(REQ-050-15). 청중(이주청·우즈벡 심사위원)에게 충분한지, 040의 UI 키 한도 계산에 6개를 넣는지 040 담당자와 정한다.
-- [Q9] 리플레이 기대값은 T07-Q1~Q3 결정 전이다. 장면 1에서 "판정이 기대값과 맞다"고 말하는 근거는 CI의 리플레이 테스트이고, 무대에서는 판단 과정의 추출·검증 값만 보인다. 결정이 바뀌면 `fixtures/expected/`와 시나리오의 말을 같이 고친다.
-- [Q10] 녹화 `llm.json`은 실제 Qwen 출력이 아니라 사람이 손으로 쓴 것이다(fixtures/README §1.2). 화면에 `recorded`로 보이지만, 질의응답에서 `llm=live`로 `[DEMO]` 픽스처를 실제 Qwen에 보내는 장면을 넣을지 정한다. 결과가 녹화본과 다르면 `held`가 될 수 있다.
-- [Q11] 초기화는 지우는 동작이라 시연 모드·`DEMO_TELEGRAM_IDS`로만 막았다. 이 정도 막음으로 충분한지 사용자가 정한다.
-- [Q12] 제안값: 작업 `abandoned` 30분, 프리셋 3초 간격·5분 한도, 최근 실행 10개, 관리자 UI 키 6개.
-- [Q13] `[DEMO]` 공지 내용(용접 훈련 선발, 날짜, 조건)은 시연을 위해 지어낸 것이고 실제 2027 계획과 상관없다. 제목에 `FICTIONAL NOTICE`를 넣고 본문 밖에 가상 공지 문장을 둔 것으로 오해를 막는 데 충분한지 사용자가 확인한다.
-- [Q14] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 판단 과정 `trace`, 인용 확인 `quote_check`, 대상자 `target`, 도달 `reached`, 게시→알림 지연 `lag_days`, 작업 실행 기록 `job_run`, 시연 프리셋 `demo_preset`, 시연 초기화 `demo_reset`, 시연 계정 `demo_account`.
+*(2026-12-13 확정으로 닫힌 항목: Q1 000 역반영 및 `job_runs` 050 소유 확정, Q2 010 역반영 완료, Q4 `[CACHED]`+실제 수집 시각 유지, Q6 cron 수동 비활성화+`demo_mode` CLI 자동 스킵 확정, Q8 관리자 6키 50키 한도 제외 확정, Q9 T07-Q1~Q3 확정 반영, Q14 `docs/glossary.md` 반영 완료.)*
+- [Q3] `[DEMO]` 공지 `source_url`(이주청 영어 뉴스 목록 URL)은 배포 세팅 때 확인해 채운다.
+- [Q5] 실제 운영과 시연을 함께 돌리게 되면 시연 전용 배포 분리 여부를 그때 정한다(해커톤 동안은 시연 계정만 프로필 유지).
+- [Q7] 텔레그램 데스크톱에서 관리자 미니앱 `initData` 동일 동작 여부는 세팅·리허설 때 확인한다.
+- [Q10] 질의응답 시 `[DEMO]` 픽스처를 실제 Qwen(`llm=live`)으로 호출하는 장면 포함 여부는 리허설에서 정한다.
+- [Q11] 초기화 보호 경계(`demo_mode`+`DEMO_TELEGRAM_IDS`), 제안 상수값(`abandoned` 30분, 프리셋 3초/5분, 최근 10개, Q12), `[DEMO]` `FICTIONAL NOTICE` 문구(Q13)는 리허설 뒤 필요 시 다듬는다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
@@ -275,3 +267,4 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-13 | Draft | 본문 작성 (coder(Claude)): 판단 과정 `NoticeTrace`·인용 확인, 대시보드 `NoticeStat`·도달 집계·게시→알림 지연, `job_runs`, 시연 프리셋, 시연 초기화, `[DEMO]` 픽스처 요건, 시나리오 장면과 1:1인 수락 기준 | REQ-050-1~21, DT-050-1~22, AC-050-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): 공지 없이 기준일만 두는 `clock_demo` 프리셋(R1), 새 실행이 남은 `running` 행을 `failed`(`abandoned`)로 마감해 `running` 1행 불변식 성립(R2), `ConditionStat` 필드를 `pass_count` 등으로(S1), `channel_posts` 삭제 기준·초기화 보존 범위(S2), AC-050-5에 `demo_d7` 추가(S3) | REQ-050-12·16·18·19, DT-050-17, AC-050-4·5 |
+| 2026-12-13 | Approved | 사용자 결정 반영(`demo_mode` cron CLI 자동 스킵 연계, 관리자 6키 50키 한도 제외, `[CACHED]` 유지, 000·010·T-07 역반영 정리) 및 승인 (agy) | REQ-050-12·15, §3.5·4 |

@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 030 |
-| 상태 | Draft |
+| 상태 | Approved (2026-12-13) |
 | Intent | [intent.md §4 범위 '1:1 봇의 선제 알림', §3 '해당자가 공지를 늦지 않게 안다'](../intent.md) |
 | ADR | [ADR-0001](../decisions/0001-tech-stack.md)(봇·캘린더), [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md)(1:1 알림·`Notifier`), [ADR-0003](../decisions/0003-demo-clock.md)(시연 기준일) |
 | 코드 SSOT | `backend/app/notify/`, `backend/app/api/telegram.py`, `backend/app/schemas/notify.py` (구현 후) |
@@ -273,18 +273,12 @@ class Notifier(Protocol):
 | REQ-030-6 | `[manual]` 배포 뒤 `getWebhookInfo`·메뉴 버튼 확인 |
 
 ## 7. 열린 질문
-- [Q1] initData `user.allows_write_to_pm`(DT-030-5·6)과 `requestWriteAccess` 허용 때 오는 `write_access_allowed` 서비스 메시지(DT-030-4, r1 R3)는 기억과 리뷰에 기댄 것이다. 세팅할 때 Bot API 문서로 확인하고, 없는 필드의 행은 지운다. 403의 `description`("bot was blocked by the user", "bot can't initiate conversation" 등)을 모두 `blocked`로 보는데, 한 번도 허용하지 않은 경우를 `not_allowed`로 남길지도 정한다.
-- [Q2] `WebApp.downloadFile`(Bot API 8.0+)이 서버 응답에 요구하는 조건(HTTPS 외에 헤더·CORS 등)을 공식 문서로 확인한다. 버전 검사와 대체 호출 시점은 040이 정한다.
-- [Q3] 발송 속도 한도(전체 초당 약 30건, 같은 chat 초당 1건)는 알려진 값이라 25·1로 잡았다(REQ-030-13). 공식 문서로 확인한다.
-- [Q4] uz·ru·en 템플릿 문장은 이 spec에 쓰지 않았다(지어내지 않음). 현지 팀원이 쓰고 검수해야 한다. 날짜를 모든 언어에서 `YYYY-MM-DD`로 쓸지, 메뉴 버튼 글자(전역 1개)를 무엇으로 할지도 정한다.
-- [Q5] 000 담당자가 고칠 것: §3.3 API 표에 `GET /me/notify`·`POST /me/notices/{id}/calendar/send`, 오류 코드 `calendar_unavailable`·`write_access_required`·`calendar_send_too_often`·`telegram_send_failed`, §3.5에 `NOTIFIER_MODE`·`TELEGRAM_CHANNEL_MAP`·`TELEGRAM_MINIAPP_LINK`와 API·봇 설정 CLI의 `API_BASE_URL`, 봇 설정 CLI의 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_WEBHOOK_SECRET`·`MINIAPP_URL`.
-- [Q6] 020 [Q9]에 대한 답: 030은 (사용자, 공지, kind, 그때의 `deadline`, `business_date`, `sent_at`)을 저장하고, 보낸 기록은 `sent`·`unknown`뿐이다. 그래서 차단·실패한 알림은 020이 다음 실행에 다시 낸다(AC-030-3). 차단을 며칠 뒤 풀면 그동안의 공지 알림이 그때 가는 이 정책을 사용자가 확인한다. 020이 `SentAlert`와 이 정의를 참조하도록 020 담당자가 맞춘다.
-- [Q7] 040(T-05)에 맞춰 달라고 할 것(r1 R4, 030이 §3.1에 정한 계약): ① 공지 열기는 DM `?notice=` 쿼리와 채널 `start_param` `n-{base64url(id)}`를 둘 다 읽는다(040의 `n-<id>` 그대로는 `govuz:231352`의 `:` 때문에 못 씀). ② `NotifyStatus.dm_allowed`는 040 기대대로 두고 `PUT /me/write-access`는 만들지 않는다. `requestWriteAccess` 직후 `GET /me/notify`가 웹훅보다 먼저 읽힐 수 있으니 `true` 콜백이면 2초 뒤 한 번 더 읽는다. ③ `calendar/send` 성공 200 `{"sent": true}`, 쓰기 허용 없음 409 `write_access_required`(040의 403 `bot_cannot_write`를 바꿈). ④ `NoticeDetail.calendar_url`은 §3.1 규칙으로 채운다. `NoticeDetail`은 010 모델이라 010 담당자도 필드를 더한다.
-- [Q8] `TelegramChannel`은 발송 경로만 바꾼다. 묶음은 여전히 서버 프로필의 만료 월로 정하므로 ADR-0002가 말하는 개인정보 전환(v4 방식, 프로필 없음)과 같지 않다. 채널 언어 `uz` 하나, `TELEGRAM_MINIAPP_LINK`(t.me 미니앱 직접 링크)와 `startapp` 인자 규칙(64자·`[A-Za-z0-9_-]`로 알고 있음), 채널에서 `web_app` 버튼을 못 쓰는지 확인한다. `post_key`에 날짜가 없어 채널은 같은 마감으로 되돌아간 `deadline_changed`를 다시 올리지 않는다.
-- [Q9] 제안값: `pending` 10분, 재시도 3번, 요청 한도 10초, 429 대기 30초, 안내·캘린더 재요청 60초, 캘린더 알림 D-7·D-2 09:00(기기 시간대). 사용자가 정한다.
-- [Q10] `dedupe_key`에 `business_date`가 있어 같은 기준일에 마감이 A→B→A→B로 두 번 바뀌면 두 번째 A→B 알림이 막힌다. 드문 경우라 받아들이는지 정한다.
-- [Q11] `expiry_90d`는 공지 안내가 아니라 원문 링크를 붙이지 않았고, 다음 EPS-TOPIK 일정 같은 다음 단계는 근거가 없어 넣지 않았다. 이주청 뉴스 목록 링크를 붙일지 정한다.
-- [Q12] 용어집에 넣을 말(우즈벡어·러시아어는 모름): DM 허용 상태 `dm_status`(`allowed`·`not_allowed`·`blocked`), 발송 기록 `sent_alert`, 멱등 키 `dedupe_key`, 선점 `claim`, 받는 곳 `recipient`, 발송 묶음 `delivery`, 묶음 채널 `bucket_channel`, 비알선 문구 `no_brokerage_notice`, 캘린더 파일 `ics`.
+*(2026-12-13 확정으로 닫힌 항목: Q5 000 역반영 완료, Q7 040·010 `calendar_url` 정합 완료, Q12 `docs/glossary.md` 반영 완료.)*
+- [Q1] initData `user.allows_write_to_pm`(DT-030-5·6), `write_access_allowed` 서비스 메시지(DT-030-4), 403 `description` 세분화는 세팅 때 Bot API 문서로 확인한다.
+- [Q2] `WebApp.downloadFile`(Bot API 8.0+) 응답 헤더·CORS 요건과 발송 속도 한도(25/초·1/초, Q3)는 공식 문서로 확인한다.
+- [Q4] P0 다국어 범위 확정: `ko` 완성, `uz`(라틴) 초안 작성 후 현지 팀원 검수, `ru`·`en`은 키만 배치한다. 날짜 형식(`YYYY-MM-DD`)과 메뉴 버튼 문구는 현지 검수 때 맞춘다.
+- [Q6] 차단 해제 뒤 과거 공지 따라잡기(AC-030-3)와 `TelegramChannel` 묶음 운영 제약(`startapp` 64자·채널 `web_app` 버튼, Q8), `expiry_90d` 링크 첨부 여부(Q11)는 구현·운영 중 확인한다.
+- [Q9] 제안 상수값(`pending` 10분, 재시도 3회, 요청 10초, 429 대기 30초, 재요청 60초, 캘린더 알림 D-7·D-2 09:00)과 같은 날 마감 A→B→A→B 경계(Q10)는 운영 중 조정할 수 있다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
@@ -293,3 +287,4 @@ class Notifier(Protocol):
 | 2026-12-13 | Draft | 본문 작성: 웹훅·봇 설정, DM 허용 상태, `Notifier`(DM·채널·log), 선점·멱등·응답 처리, 문구 템플릿, .ics와 `sendDocument` 대체 (coder(Claude)) | REQ-030-1~22, DT-030-1~8·10~16·20~25·30~34·40~46, AC-030-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): `blocked` 행을 차단이 풀리면 다시 보냄(R1), 채널 선점 0건·`post_key` 중복 게시 방지·채널 만료 알림 문구(R2), `write_access_allowed` 처리·안내 답장 한정, `PUT /me/write-access` 삭제(R3), 캘린더 언어·040 연동 계약(`?notice=`·`start_param`·`dm_allowed`·200/409·`calendar_url`)(R4), `word.none`, CLI 환경변수·.ics 필수 속성·429 경계, `snapshot_at` 확인(S1~S3) | REQ-030-3·4·7~9·11·20·21, DT-030-4~7·11·15·16·23·33·46, AC-030-3~5 |
 | 2026-12-13 | Draft | r2 리뷰 반영 (coder(Claude)): 채널 403을 `blocked`가 아닌 `failed_permanent`로 나눠 무한 재시도를 막음(R1), 채널 글 상태별 사용자 행 마감(`sent`·`unknown`·DT-030-14·`pending`·실패)을 정함(R2), 기존 글 재사용 리포트 `reused_channel_post`(S1) | REQ-030-9, DT-030-15·21·26, AC-030-5 |
+| 2026-12-13 | Approved | 사용자 결정 반영(000·010·040 역반영 완료, P0 다국어 범위 확정, 용어집 반영) 및 승인 (agy) | §7 |
