@@ -57,3 +57,6 @@
 | 2026-12-14 03:55 | T-14 | 리뷰 1회차 요청 | reviewer /clear 후 ops/reviews/T-14-r1.md 요청 (coder-t-14 8fe06b2, pytest 546 passed, ruff ok) |
 | 2026-12-14 04:05 | T-14 | 리뷰 1회차 PASS · 병합·회귀 통과 | ops/reviews/T-14-r1.md, 메인 회귀 725 pytest+ruff 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 32% / 5시간 84%) |
 | 2026-12-14 04:06 | T-15 | 코더 시작 | coder-t-15, 브랜치 task/T-15 (Wave 4, 040 텔레그램 미니앱 UI + vitest) |
+| 2026-12-14 04:25 | T-15 | 리뷰 1회차 요청 | coder-t-15(fe92da8) 완료: vitest 82 passed, web build ok (Gemini 주간 32% / 5시간 82%) |
+| 2026-12-14 04:34 | T-15 | 리뷰 1회차 PASS · 병합·회귀 통과 | ops/reviews/T-15-r1.md, 메인 전체 회귀 725 pytest+ruff+contracts+82 vitest+build 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 29% / 5시간 73%) |
+| 2026-12-14 04:35 | - | 1단계 야간 실행 종료 (§7-3) | agy usage Gemini 주간 29% (< 30% 멈춤 조건 도달); T-10~T-15 완료(리뷰 PASS), T-16·T-17 할 일 유지, ops/morning-report-2026-12-14.md 작성 및 ops/DONE 생성 |

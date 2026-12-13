@@ -111,4 +111,16 @@
 4. **알림 문구 JSON 분리(`notify/messages/{ko,uz,ru,en}.json`) 및 `bot_setup` 비잠금 설계 (`notify/templates.py`, `jobs/bot_setup.py`)**
    - **이유:** CI(`test_bot_messages.py`)가 4개 언어 키 집합·자리표시자·우즈벡 키릴 0건을 정적으로 검증하기 쉽도록 문구를 JSON으로 분리했다. `bot_setup`은 정기 잡이 아닌 1회성 운영 설정 명령이므로 `run_job_cli` 잠금·`demo_mode` 건너뛰기를 두지 않고 필수 설정 4종만 검사하도록 분리했다.
 
-*(T-15 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
+### T-15: 텔레그램 미니앱 UI (`fe92da8`)
+1. **라우터·상태 라이브러리 미도입 + 경로 접두사 테이블(`App.tsx`)**
+   - **이유:** 사용자 화면이 5개(온보딩·내 기회·상세·내 정보·사기 대응)뿐이라 외부 라우터·상태 관리 라이브러리 대신 `MiniApp` 내부 화면 스택과 React Context로 번들 크기를 줄이고 의존성을 0건 추가했다. `App.tsx`에 `/admin` 경로 접두사 분기를 미리 열어 두어 T-16이 한 줄로 관리자 화면을 붙일 수 있게 했다.
+   - **대안:** `react-router-dom`·`zustand` 도입(소규모 미니앱 대비 번들·의존성 과다).
+2. **`MockWebApp` 동적 import 격리 + `demo_mode=false` 추가 게이트 차단 (`telegram/select.ts`, `app/flows.ts`)**
+   - **이유:** `import.meta.env.VITE_ALLOW_MOCK_WEBAPP === "true"` 리터럴 분기 아래 동적 import로 분리해 기본 프로덕션 번들(`dist/assets/index-*.js`)에서 `mock.ts`가 완전히 트리셰이킹되도록 했다. 추가로 `/config`가 `demo_mode=false`를 주면 `mock` 인증 헤더를 보내기 전에 `Gate`에서 차단하는 심층 방어를 두었다. *(트레이드오프: 로컬 개발에서 `CLOCK_TODAY`·`/admin/clock` 없이 `clock_source="system"`일 때도 `MockWebApp`이 막히므로, 로컬 모의 실행 시 `CLOCK_TODAY`나 시연 시계를 설정해야 함 — T-15 r1 S3 참고.)*
+3. **순수 뷰모델(`lib/display.ts`) 분리 및 무의존 `react-dom`+`act` 테스트**
+   - **이유:** `040` 결정표(배지·날짜 줄·조건 줄·캘린더 3단 폴백)를 React 컴포넌트에서 분리해 순수 함수 단위 테스트와 실제 클라이언트·래퍼 통합 테스트(가짜 `fetch`+가짜 `WebApp`)를 `@testing-library` 추가 없이 실행하게 했다.
+4. **Approved 스펙 경계 2건의 무수정 호환 처리 (`lib/display.ts`)**
+   - **카드 요약 조건 줄(`REQ-040-15` vs `AC-040-1`):** 229236에서 `registration_pending`(`already_registered`, `threshold=null`)이 `validity_after`(`validity_too_short`, `threshold="2027-08-05"`)보다 `condition_id` 사전순으로 앞선다. 첫 코드에 기준값이 없을 때 기준값이 있는 다음 코드 줄을 우선 표시해 스펙을 고치지 않고 `AC-040-1` 기대와 `040 §7 Q4` 범위를 동시에 만족시켰다.
+   - **`profile.registered` 키(`040 §2.2` vs `§3.4`):** `§3.4` 43키 표에 없는 `profile.registered` 대신 기존 등록 연·월 키 `profile.registered_ym`을 사용해 미정의 키나 44번째 키 추가를 피했다.
+
+*(T-16 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
