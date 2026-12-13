@@ -15,6 +15,7 @@ export interface ThemeParams {
   button_color?: string;
   button_text_color?: string;
   secondary_bg_color?: string;
+  destructive_text_color?: string;
 }
 
 export interface Theme {
@@ -66,6 +67,7 @@ export const THEME_VARS: Record<keyof ThemeParams, string> = {
   button_color: "--tg-theme-button-color",
   button_text_color: "--tg-theme-button-text-color",
   secondary_bg_color: "--tg-theme-secondary-bg-color",
+  destructive_text_color: "--tg-theme-destructive-text-color",
 };
 
 /** Light default palette (MockWebApp, and fallback for missing themeParams values). */
@@ -77,6 +79,7 @@ export const LIGHT_PALETTE: Required<ThemeParams> = {
   button_color: "#2481cc",
   button_text_color: "#ffffff",
   secondary_bg_color: "#f4f4f5",
+  destructive_text_color: "#e53935",
 };
 
 const HEX_COLOR = /^#[0-9a-fA-F]{3,8}$/;
