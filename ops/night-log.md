@@ -55,3 +55,5 @@
 | 2026-12-14 03:51 | T-13 | 리뷰 2회차 요청 | 한도 초기화 후 재개(Gemini 주간 36% / 5시간 99%); coder-t-13(6c85887) 03:26 수정 완료(pytest 596 passed, ruff ok) |
 | 2026-12-14 03:55 | T-13 | 리뷰 2회차 PASS · 병합·회귀 통과 | ops/reviews/T-13-r2.md, 메인 회귀 596 pytest+ruff 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 35% / 5시간 94%) |
 | 2026-12-14 03:55 | T-14 | 리뷰 1회차 요청 | reviewer /clear 후 ops/reviews/T-14-r1.md 요청 (coder-t-14 8fe06b2, pytest 546 passed, ruff ok) |
+| 2026-12-14 04:05 | T-14 | 리뷰 1회차 PASS · 병합·회귀 통과 | ops/reviews/T-14-r1.md, 메인 회귀 725 pytest+ruff 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 32% / 5시간 84%) |
+| 2026-12-14 04:06 | T-15 | 코더 시작 | coder-t-15, 브랜치 task/T-15 (Wave 4, 040 텔레그램 미니앱 UI + vitest) |

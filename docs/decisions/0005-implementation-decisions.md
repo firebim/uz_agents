@@ -101,4 +101,14 @@
 5. **Non-null `window_quote` 실패 시 `VerificationIssue` 강제 기록 (`verify.py`, T-13 r1 R4)**
    - **이유:** `050`의 `QuoteCheck`가 `010`의 `VerificationIssue`만으로 계산되므로, `window_quote is None`일 때만 이슈 없는 보류(`absent`)로 두고 공백 문자열(`quote_missing`)·하한만 있는 문구(`window_missing`)는 반드시 `error` 이슈를 남겨 `passed` 오표시를 막았다.
 
-*(T-14 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
+### T-14: 봇·알림·캘린더 (`8fe06b2`)
+1. **`TelegramBotApi` 단일 경계 격리 + `httpx`/`httpcore` 로그 레벨 상향 (`notify/notifier.py`)**
+   - **이유:** 텔레그램 Bot API는 URL 경로에 `/bot<token>/...`이 직접 들어가므로 기본 HTTP 요청 로깅만 켜져도 토큰이 유출된다. 텔레그램 HTTP 호출을 `TelegramBotApi` 한 곳에 격리하고 `httpx`/`httpcore` 로거를 `WARNING`으로 고정했으며, 예외 로그에는 메서드·상태코드·예외 타입만 남겨 토큰 노출을 원천 차단했다.
+2. **원자적 선점(`INSERT ... ON CONFLICT DO NOTHING` + 조건부 `UPDATE`) (`notify/claim.py`)**
+   - **이유:** `pipeline`과 `remind`가 동시에 같은 사용자·공지 알림을 처리해도 중복 발송이 없어야 한다. 상태 전이(`pending` 10분 만료→`unknown`, `blocked` 해제 시 재선점, `failed` 3회 상한)를 DB 조건부 UPDATE 영향 행 수로 원자적 처리해 별도 분산 락 없이 멱등을 보장했다.
+3. **HTML 이스케이프 전 제목만 이진 탐색 절단 (`notify/render.py`)**
+   - **이유:** 텔레그램 4096 UTF-16 코드 단위 한도를 넘길 때 렌더링된 HTML 전체를 자르면 태그·엔티티(`&amp;`, `<a ...>`)나 원문 링크·비알선 고지가 깨진다. 고정 블록을 보존하고 이스케이프 전 제목 길이만 이진 탐색으로 줄여 항상 유효한 HTML과 필수 고지·링크를 유지했다.
+4. **알림 문구 JSON 분리(`notify/messages/{ko,uz,ru,en}.json`) 및 `bot_setup` 비잠금 설계 (`notify/templates.py`, `jobs/bot_setup.py`)**
+   - **이유:** CI(`test_bot_messages.py`)가 4개 언어 키 집합·자리표시자·우즈벡 키릴 0건을 정적으로 검증하기 쉽도록 문구를 JSON으로 분리했다. `bot_setup`은 정기 잡이 아닌 1회성 운영 설정 명령이므로 `run_job_cli` 잠금·`demo_mode` 건너뛰기를 두지 않고 필수 설정 4종만 검사하도록 분리했다.
+
+*(T-15 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
