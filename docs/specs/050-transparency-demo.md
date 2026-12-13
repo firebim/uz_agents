@@ -118,3 +118,96 @@
 | DT-050-20 | `false` | - | 409, 아무것도 지우지 않음 | `demo_mode_required` |
 | DT-050-21 | `true` | 하나라도 못 잡음 | 409, 아무것도 지우지 않음 | `job_running` |
 | DT-050-22 | `true` | 둘 다 잡음 | 200 `DemoResetResult`, REQ-050-18의 행 삭제 | - |
+
+## 3. 인터페이스와 데이터 계약
+Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin.py`가 원본이 되고 `docs/contracts/`를 다시 생성한다([constitution](../constitution.md) 7). 다른 spec 모델은 이름으로만 쓴다.
+
+### 3.1 API (모두 관리자 인증, REQ-000-10: `X-Admin-Token` 또는 `ADMIN_TELEGRAM_IDS`의 initData)
+| 메서드·경로 | 요청 | 응답 |
+|---|---|---|
+| `GET /admin/dashboard` | - | 200 `DashboardResponse` / 403 `admin_forbidden` |
+| `GET /admin/notices/{id}/trace` | `{id}` = 010 공지 id(url 인코딩) | 200 `NoticeTrace` / 404 `notice_not_found` / 403 |
+| `POST /admin/demo/reset` | 본문 없음 | 200 `DemoResetResult` / 409 `demo_mode_required`·`job_running` / 403 |
+| `PUT /admin/clock` (000) | `ClockSetRequest` | 000 §3.4 그대로 |
+| `POST /admin/jobs/{pipeline\|remind}` (000·010) | `pipeline`만 선택 본문 `PipelineRunRequest{mode, path, llm}`(010 §3.1) | 202 `JobAccepted{job, run_id}` / 409 `job_running` / 422 / 403 |
+
+`trace`·`demo/reset` 경로는 000 §3.3 표에 아직 없다([Q1](#7-열린-질문)). 프리셋의 `path`는 010 §3.1대로 `fixtures/notices/real/`·`fixtures/notices/demo/` 아래 공지 디렉터리 하나의 상대 경로로 본다([Q2](#7-열린-질문)).
+
+### 3.2 판단 과정 `NoticeTrace`
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `NoticeTrace` | `notice` | `id`, `source_kind`, `source_url`, `snapshot_at`, `current_version`(`int \| null`), `latest_version`(`int`) |
+| | `versions`, `eligibility` | `list[VersionTrace]`(최신 판부터), `EligibilitySummary \| null`(REQ-050-4) |
+| `VersionTrace` | `version`, `is_current`, `kind`, `verification`, `reason_codes` | `int`, `bool`, `opportunity`\|`info`\|`null`, 010 값, `list[str]`(DT-050-5~9 아래 규칙과 같음) |
+| | `snapshot` | `fetched_at`, `content_hash`, `html_title`, `published_on`, `body_text`(010 `notice_snapshots`) |
+| | `run` | `run_id`, `model`, `prompt_version`, `duration_ms`, `extraction_source`(`llm`\|`cache`\|`recorded`), `created_at` 또는 `null`(010 `extraction_runs`의 그 판 최신 행) |
+| | `extraction`, `checks` | `LlmExtraction \| null`(010 §3.2 그대로), `list[QuoteCheck]` |
+| | `rules_input`, `events` | `NoticeForRules \| null`(`passed` 판만, 010 §3.3), `list[NoticeEvent]`(그 판) |
+| `QuoteCheck` | `target`, `quote`, `result`, `code` | 010 `VerificationIssue.target` 형식, `str \| null`, `passed`\|`failed`\|`dropped`\|`absent`, `str \| null` |
+| `EligibilitySummary` | `version`, `counts` | `int`(유효 판), `EligibilityCounts` |
+| | `conditions` | `list[ConditionStat]`(`rules_input.conditions` 순서) |
+| `EligibilityCounts` | `eligible`, `needs_check`, `not_eligible` | `int` (그 공지 판정 행 수, 020) |
+| `ConditionStat` | `condition_id`, `type`, `group`, `evidence_quote`, `inferred` | 020 `Condition`·`ConditionResult` 값 |
+| | `pass`, `fail`, `unknown`, `codes` | `int`, `int`, `int`, `dict[str, int]`(이유 코드별 인원) |
+
+### 3.3 대시보드 `DashboardResponse`
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `DashboardResponse` | `config`, `notifier_mode` | `ConfigResponse`(000), `NotifierMode`(030) |
+| | `users` | `profiles`, `dm_allowed`, `selected` (`int`) |
+| | `notices`, `runs` | `list[NoticeStat]`, `list[JobRunView]` |
+| `NoticeStat` | `id`, `title`, `source_kind`, `source_url`, `snapshot_at` | `str`, `str`(최신 판 `html_title`), 010 `notices` 현재 값 |
+| | `state`, `current_version`, `latest_version`, `latest_reason_codes` | DT-050-5~9, `int \| null`, `int`, `list[str] \| null` |
+| | `published_on`, `open_on`, `deadline`, `phase`, `days_left` | 유효 판 값과 020 계산(DT-050-5~9가 정한 행만) |
+| | `counts`, `reach`, `first_sent_on`, `lag_days` | `EligibilityCounts \| null`, `ReachStat \| null`, `date \| null`, `int \| null` |
+| `ReachStat` | `targets`, `reached`, `unknown`, `in_progress`, `blocked`, `failed`, `not_sent`, `not_sent_no_dm` | `int` (DT-050-10~15) |
+| `JobRun` (DB `job_runs`) | `run_id`(PK), `job`, `trigger` | `str`(000 `JobAccepted.run_id`와 같음), `pipeline`\|`remind`, `cli`\|`api` |
+| | `request`, `business_date`, `clock_source` | `PipelineRunRequest \| null`, `date`, `ClockSource` |
+| | `started_at`, `finished_at`, `status`, `error_code` | `datetime`, `datetime \| null`, `running`\|`succeeded`\|`failed`, `str \| null` |
+| | `notices` | `list[{notice_id, version, verification, new_version: bool}]`(`pipeline`이 이번에 본 공지) |
+| | `issues`, `notify_report` | `list[str]`(`fetch_failed`·`list_fetch_failed`·`fixture_kind_mismatch` 등 010 실행 코드), `NotifyReport \| null`(030) |
+| `JobRunView` | `JobRun`의 모든 필드 + `display_status` | DT-050-16~19 |
+| `DemoResetResult` | `notices_deleted`, `users_reset`, `rows_deleted` | `int`, `int`, `dict[str, int]`(테이블 이름별 지운 행 수) |
+
+불변식:
+- 관리자 응답에는 사용자 한 사람을 가리키는 값(telegram user id, 프로필, `threshold`·`user_value`, `recipient`, 메시지 본문)이 없다(REQ-050-4·11).
+- `reached + unknown + in_progress + blocked + failed` = 그 공지 `SentAlert`가 있는 사용자 수. `not_sent_no_dm ≤ not_sent ≤ targets`.
+- `QuoteCheck.result=passed`는 그 인용에 `VerificationIssue`가 없다는 뜻이다. 050은 검증 결과를 새로 만들지 않는다(REQ-050-2·3).
+- `job_runs`의 `status=running` 행은 같은 `job`에 많아야 하나다(잠금, REQ-000-19). `abandoned`는 표시 값일 뿐 저장하지 않는다.
+
+### 3.4 시연 프리셋 (REQ-050-16)
+픽스처 이름은 [시연 시나리오 §3](../demo/scenario-2027-07-04.md)이 정한다. 모든 `pipeline` 프리셋은 `llm=recorded`다(010 REQ-010-11, [constitution](../constitution.md) 10).
+
+| 프리셋 | ① `PUT /admin/clock` | ② 작업(차례로) | 시나리오 장면 |
+|---|---|---|---|
+| `replay_2026` | `2026-10-08` | `pipeline{snapshot, "229236", recorded}` → `pipeline{snapshot, "231352", recorded}` | 1 |
+| `demo_open` | `2027-07-04` | `pipeline{demo_fixture, "welding-2027-v1", recorded}` | 2 |
+| `demo_d7` (선택) | `2027-07-07` | `remind` | 4 |
+| `demo_change` (선택) | `2027-07-10` | `pipeline{demo_fixture, "welding-2027-v2", recorded}` | 4 |
+| `demo_fabricated` (선택) | `2027-07-10` | `pipeline{demo_fixture, "welding-2027-v3-fabricated", recorded}` | 4 |
+| `clock_system` | `null` | 없음 | 끝 |
+
+초기화(`POST /admin/demo/reset`)는 프리셋이 아니라 따로 확인 창을 거치는 버튼이다(`admin.confirm_reset`).
+
+### 3.5 환경변수와 UI 키
+- `DEMO_TELEGRAM_IDS`(API ○, 비밀 예): 쉼표로 구분한 양의 정수. 없으면 초기화는 `demo:` 공지 데이터만 지운다. 형식이 틀리면 REQ-000-27처럼 시작하지 않는다. 000 §3.5에 더할 것([Q1](#7-열린-질문)).
+- UI 키(6개): `admin.dashboard`, `admin.trace`, `admin.run`, `admin.reset`, `admin.confirm_reset`, `admin.forbidden`.
+
+## 4. 예외·폴백·보안 경계
+| 상황 | 처리 | 관련 |
+|---|---|---|
+| 프리셋 중간 작업이 `failed`·`abandoned`·5분 초과 | 남은 호출을 멈추고 코드를 보임. 다시 누르면 처음부터(작업이 멱등, REQ-000-18) | REQ-050-16 |
+| 프리셋을 누를 때 cron 작업이 도는 중 | 409 `job_running`을 보이고 멈춤. 시연 시간에는 `pipeline`·`remind` cron을 꺼 둔다(시나리오 §1) | REQ-000-19 |
+| 리허설로 `[DEMO]` 판·발송 기록이 이미 있음 | 같은 해시라 새 판·알림이 없다(REQ-010-8, DT-020-50). 본편 전에 초기화한다 | DT-050-22 |
+| 리플레이 때 시연 계정 프로필이 있음 | 2026 공지의 `new_notice`가 시연 폰에 간다. 초기화 → 리플레이 → 프로필 입력 순서를 지킨다(시나리오 §1) | REQ-020-5 |
+| 시연장에서 텔레그램 발송 불가 | 대시보드 `reach`·`notify_report`와 녹화 영상으로 이어 감(030 §4) | DT-050-10~15 |
+| 관리자 미니앱이 안 열림 | 노트북에서 `X-Admin-Token`으로 같은 API를 부름(시나리오 §5) | REQ-000-10 |
+| Qwen 장애 | 프리셋은 처음부터 `recorded`라 영향 없음. 화면에 `recorded`가 보인다 | REQ-050-5 |
+
+보안·원칙 경계:
+- 관리자 API는 000의 두 인증만 받는다. `X-Admin-Token`은 CORS 허용 헤더가 아니므로(REQ-000-16) 브라우저 화면은 initData 경로만 쓴다.
+- 관리자 화면은 집계만 보이고, 본문은 공개 공지 글뿐이다. 명단 파일은 수집하지 않으므로 보일 것도 없다([constitution](../constitution.md) 3).
+- 초기화는 시연 모드에서만, `demo:` 공지와 `DEMO_TELEGRAM_IDS` 사용자만 지운다. 실제 공지(`govuz:`·`tme:`)와 다른 사용자는 건드리지 않는다(REQ-050-19).
+- 기준일은 전역 값이라(000 DT-000-8) 시연 중에는 모든 사용자에게 같은 기준일이 걸린다. 시연 배포에는 시연 계정만 프로필을 두는 것으로 한다([Q5](#7-열린-질문)).
+- `[DEMO]` 공지는 늘 `[DEMO]` 표시와 이주청 뉴스 목록 링크로 보이고(DT-000-15), 실제 공지의 날짜를 바꾼 픽스처를 만들지 않는다([constitution](../constitution.md) 5, [ADR-0003](../decisions/0003-demo-clock.md)).
+- 관리자 화면·대시보드 문구에 선발·접수를 대신한다는 표현을 쓰지 않는다([constitution](../constitution.md) 4) `[manual]`.
