@@ -34,3 +34,5 @@
 | 2026-12-13 17:25 | T-06 | 리뷰 2회차 요청 | coder-t-06(5dec22f) 완료, ops/reviews/T-06-r2.md 요청 |
 | 2026-12-13 17:26 | T-06 | 리뷰 2회차 PASS · 병합 완료 | ops/reviews/T-06-r2.md, 워크트리·브랜치 정리 완료 (Gemini 주간 69% / 5시간 29%) |
 | 2026-12-13 17:27 | - | 야간 실행 종료 (§6-1) | T-01~T-07 전원 리뷰 PASS (승인 대기), ops/morning-report.md 작성 및 ops/DONE 생성 |
+| 2026-12-14 00:01 | - | 1단계 야간 실행 시작 | 브랜치 night/2026-12-14, 시작 agy usage: Gemini 주간 58% / 5시간 90%, watchdog 재가동 |
+| 2026-12-14 00:01 | T-10 | 코더 시작 | coder-t-10, 브랜치 task/T-10 (뼈대 + schemas SSOT + docs/contracts + .env.example) |
