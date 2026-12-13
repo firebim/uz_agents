@@ -89,9 +89,7 @@ def condition_params(
     quote = cond.evidence_quote
     try:
         if cond.type == "validity_after":
-            anchor = parse_anchor(
-                quote, published_on, required=True, validity_months=cond.months
-            )
+            anchor = parse_anchor(quote, published_on, required=True, validity_months=cond.months)
             return {"anchor_date": _iso(anchor), "months": cond.months}, None
         if cond.type == "expiring_within_months":
             anchor = parse_anchor(quote, published_on, required=False)

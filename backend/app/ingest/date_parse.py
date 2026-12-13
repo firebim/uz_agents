@@ -57,11 +57,7 @@ for _i, _name in enumerate(
     _MONTHS[_name] = _i
     _MONTHS[_name[:3]] = _i
 
-_MONTH = (
-    r"(?<![a-z])("
-    + "|".join(sorted(_MONTHS, key=len, reverse=True))
-    + r")(?![a-z])\.?"
-)
+_MONTH = r"(?<![a-z])(" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")(?![a-z])\.?"
 _DAY = r"(?<![0-9])([0-9]{1,2})(?:st|nd|rd|th)?(?![0-9a-z])"
 _DAY2 = r"([0-9]{1,2})(?:st|nd|rd|th)?(?![0-9a-z])"
 _YEAR = r"([0-9]{4})(?![0-9])"
@@ -70,10 +66,16 @@ _YEAR = r"([0-9]{4})(?![0-9])"
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("iso", re.compile(r"(?<![0-9])([0-9]{4})-([0-9]{2})-([0-9]{2})(?![0-9])")),
     ("dmy", re.compile(r"(?<![0-9.])([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})(?![0-9])")),
-    ("month_day", re.compile(_MONTH + r"\s*" + _DAY + r"(?:\s*-\s*" + _DAY2 + r")?"
-                             + r"(?:,?\s*" + _YEAR + r")?")),
-    ("day_month", re.compile(_DAY + r"(?:\s*-\s*" + _DAY2 + r")?\s*" + _MONTH
-                             + r"(?:,?\s*" + _YEAR + r")?")),
+    (
+        "month_day",
+        re.compile(
+            _MONTH + r"\s*" + _DAY + r"(?:\s*-\s*" + _DAY2 + r")?" + r"(?:,?\s*" + _YEAR + r")?"
+        ),
+    ),
+    (
+        "day_month",
+        re.compile(_DAY + r"(?:\s*-\s*" + _DAY2 + r")?\s*" + _MONTH + r"(?:,?\s*" + _YEAR + r")?"),
+    ),
     ("month_year", re.compile(_MONTH + r",?\s*" + _YEAR)),
 )
 
@@ -332,9 +334,7 @@ def _bounded(quote: str, published_on: dt.date | None) -> tuple[Bound, dt.date]:
     return bound, parsed.start
 
 
-def parse_window(
-    quote: str, published_on: dt.date | None
-) -> tuple[dt.date | None, dt.date | None]:
+def parse_window(quote: str, published_on: dt.date | None) -> tuple[dt.date | None, dt.date | None]:
     """``(open_on, deadline)`` from the window quote (DT-010-10, DT-010-15~19)."""
     parsed = parse_quote_date(quote, published_on, allow_range=True)
     assert parsed is not None
