@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from sqlalchemy import JSON, Column, Engine, Text, UniqueConstraint
+from sqlalchemy import JSON, Column, DateTime, Engine, Text, UniqueConstraint
 from sqlmodel import Field, Session, SQLModel, col, select
 
 from app.schemas.common import Lang
@@ -35,6 +35,10 @@ __all__ = [
 ]
 
 
+_TS = DateTime(timezone=True)
+"""UTC timestamps (``timestamptz`` on Postgres)."""
+
+
 def utc(value: dt.datetime | None) -> dt.datetime | None:
     """Aware UTC datetime (naive values from SQLite are UTC)."""
     if value is None:
@@ -50,10 +54,10 @@ class NoticeRow(SQLModel, table=True):
     id: str = Field(primary_key=True)
     source_url: str
     source_kind: str
-    snapshot_at: dt.datetime | None = Field(default=None, nullable=True)
+    snapshot_at: dt.datetime | None = Field(default=None, nullable=True, sa_type=_TS)
     current_version: int | None = Field(default=None, nullable=True)
     latest_version: int = 0
-    last_seen_at: dt.datetime | None = Field(default=None, nullable=True)
+    last_seen_at: dt.datetime | None = Field(default=None, nullable=True, sa_type=_TS)
 
 
 class NoticeSnapshotRow(SQLModel, table=True):
@@ -68,7 +72,7 @@ class NoticeSnapshotRow(SQLModel, table=True):
     published_on: dt.date | None = Field(default=None, nullable=True)
     source_kind: str
     source_url: str
-    fetched_at: dt.datetime
+    fetched_at: dt.datetime = Field(sa_type=_TS)
 
 
 class NoticeVersionRow(SQLModel, table=True):
@@ -86,7 +90,7 @@ class NoticeVersionRow(SQLModel, table=True):
     issues: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
     documents: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     submit_where: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
-    created_at: dt.datetime
+    created_at: dt.datetime = Field(sa_type=_TS)
 
 
 class ExtractionCacheRow(SQLModel, table=True):
@@ -114,7 +118,7 @@ class NoticeEventRow(SQLModel, table=True):
     kind: str = Field(primary_key=True)
     old_deadline: dt.date | None = Field(default=None, nullable=True)
     new_deadline: dt.date | None = Field(default=None, nullable=True)
-    created_at: dt.datetime
+    created_at: dt.datetime = Field(sa_type=_TS)
 
 
 class ExtractionRunRow(SQLModel, table=True):
@@ -132,7 +136,7 @@ class ExtractionRunRow(SQLModel, table=True):
     issues: list[dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON))
     kind: str | None = Field(default=None, nullable=True)
     verification: str
-    created_at: dt.datetime
+    created_at: dt.datetime = Field(sa_type=_TS)
 
 
 NOTICE_TABLES = (

@@ -156,6 +156,7 @@ DATE_CASES = [
 ]
 
 
+@pytest.mark.spec("REQ-010-14")
 @pytest.mark.parametrize(("quote", "published", "allow_range", "months", "expected"), DATE_CASES)
 def test_parse_quote_date(quote, published, allow_range, months, expected):
     if isinstance(expected, str):
