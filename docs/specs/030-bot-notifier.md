@@ -207,10 +207,62 @@ class Notifier(Protocol):
 | `calendar.caption` | - | 마감 캘린더 파일입니다. 열어서 캘린더에 추가하세요. |
 
 ## 4. 예외·폴백·보안 경계
+| 상황 | 처리 | 관련 |
+|---|---|---|
+| 텔레그램 5xx·연결 실패 | `failed`, 다음 실행에서 3번까지 다시 | DT-030-23·15 |
+| 응답 시간 초과 | `unknown`, 다시 보내지 않음(중복보다 누락을 택함) | DT-030-24 |
+| 발송 중 작업 프로세스가 죽음 | 남은 `pending`은 10분 뒤 `unknown` | DT-030-14 |
+| `pipeline`·`remind`가 같은 의도를 동시에 처리 | `dedupe_key` 유일 제약으로 한 실행만 보냄 | REQ-030-9 |
+| Render가 잠든 사이 웹훅 | 텔레그램이 다시 보냄, `update_id`로 한 번만 처리 | REQ-030-1 |
+| `downloadFile` 없음(8.0 미만)·실패 | `POST /me/notices/{id}/calendar/send` → `sendDocument` | REQ-030-21, 040 |
+| 시연장에서 텔레그램 발송 불가 | 녹화 영상과 대시보드의 `SentAlert`로 이어 감(050). 운영에서 `log` 모드로 바꾸지 않음 | REQ-030-22 |
+
+보안·원칙 경계:
+- 웹훅은 비밀 헤더를 통과한 요청만 처리한다. 업데이트의 사용자 id는 `bot_contacts`에만 쓰고 프로필·판정을 바꾸지 않는다. 업데이트 본문(사용자가 쓴 글)은 저장하지 않는다.
+- 봇 토큰으로 보내는 코드는 `backend/app/notify/`에만 둔다(REQ-000-29). 토큰이 든 요청 URL(`/bot<token>/…`)을 로그·예외 메시지에 남기지 않는다(REQ-000-26). HTTP 클라이언트의 요청 로그를 끄고 오류는 메서드 이름만 적는다.
+- 봇은 LLM을 부르지 않는다(REQ-000-28). 문구에 선발·접수 대행, 합격 보장, 돈을 받는 안내를 쓰지 않는다. 템플릿 검토로 확인한다 `[manual]`([constitution](../constitution.md) 4).
+- .ics는 인증 없는 공지 공통 파일이라 사용자 id·판정·만료 월을 넣지 않는다. `calendar/send`는 검증된 initData의 `user.id`에게만 보낸다(000 §4).
+- 공지 제목은 바깥 글이라 HTML 이스케이프한 뒤에만 넣는다(REQ-030-17). 링크는 `source_url`·`MINIAPP_URL`만 쓴다.
+- `[DEMO]`·`snapshot` 공지도 같은 경로로 보내고 날짜를 바꾸지 않는다([constitution](../constitution.md) 5).
 
 ## 5. 수락 기준
+텔레그램은 가짜 HTTP 서버, `RealClock`은 고정 시각으로 시험한다.
+- **AC-030-1** 시연 새 공지 알림이 해당자에게 출처와 함께 간다
+  - Given 기준일 2027-07-04(`clock_source=admin`), `NOTIFIER_MODE=dm`, 사용자 D(`lang=ko`, `dm_status=allowed`), `[DEMO]` 공지(`deadline` 2027-07-14, `source_kind=demo_fixture`)에 대한 D의 `new_notice` 의도(`status=eligible`)
+  - When `pipeline` notify가 의도를 처리한다
+  - Then `sendMessage`가 1번 간다: `chat_id`=D, `parse_mode=HTML`, 본문은 `[DEMO]`, `alert.new_notice`, 공지 제목, `status.eligible`, "마감: 2027-07-14 (D-10)", 이주청 뉴스 목록 URL, `footer.no_brokerage`, "시연 기준일: 2027-07-04" 순서이고, 버튼은 `web_app` `{MINIAPP_URL}?notice={id}`다. `SentAlert` 1행이 `status=sent`, `business_date=2027-07-04`, `sent_at`=고정 시각이다. 같은 공지가 `snapshot`(`snapshot_at` 2026-10-08T03:05Z)이면 첫 줄은 `[CACHED] 2026-10-08 08:05`다
+- **AC-030-2** 동시에 돌거나 중간에 죽어도 두 번 보내지 않는다
+  - Given AC-030-1의 사용자·의도, 보낸 기록 없음
+  - When ① 같은 기준일에 `pipeline` notify와 `remind`가 같은 의도를 동시에 처리한다. ② 다른 경우로, 선점 뒤 보내기 전에 프로세스가 죽고 11분 뒤 `remind`가 같은 의도를 처리한다
+  - Then ①은 `sendMessage` 1번, 다른 실행의 리포트는 `skipped_duplicate=1`이다. ②는 그 행이 `unknown`(`sent_at`=`claimed_at`)이 되고 `sendMessage`는 0번이며, 020이 그 행을 보낸 기록으로 읽어 다음 실행에서 `new_notice`를 내지 않는다
+- **AC-030-3** 차단하면 멈추고, 다시 시작하면 따라잡는다
+  - Given D가 `allowed`이고 새 공지 P의 `new_notice` 의도가 있다
+  - When 텔레그램이 403을 준다. 다음 날 `remind`가 돈다. 그 뒤 D가 `/start`를 보내고, 다음 `remind`가 돈다
+  - Then 첫 행은 `blocked`, D는 `dm_status=blocked`다. 다음 날은 텔레그램 호출 0번, `skipped_no_dm=1`이다. `/start` 뒤 D는 `allowed`이고 `start.welcome`을 1번 받으며, 다음 `remind`에서 P의 알림 1번을 받는다(보낸 기록이 없어 020이 다시 냄)
+- **AC-030-4** 캘린더 파일과 `sendDocument` 대체
+  - Given AC-030-1의 공지(유효 판 1), D `allowed`, 사용자 E `not_allowed`
+  - When `GET /notices/{id}/calendar.ics?lang=ko`를 부르고, D가 `POST /me/notices/{id}/calendar/send`를 두 번 연달아, E가 한 번 부른다
+  - Then .ics는 200 `text/calendar`이고 `DTSTART;VALUE=DATE:20270714`, `DTEND;VALUE=DATE:20270715`, `UID:{id}@uz-agents`, `SEQUENCE:1`, `TRIGGER:-P6DT15H`·`-P1DT15H`, `[DEMO]`로 시작하는 `SUMMARY`를 담고 줄 끝이 모두 CRLF이며 사용자 id가 없다. D의 첫 요청은 204와 같은 파일의 `sendDocument` 1번, 두 번째는 429 `calendar_send_too_often`이다. E는 409 `write_access_required`이다
+- **AC-030-5** 설정만 바꿔 묶음 채널로 보낸다
+  - Given 같은 코드, `NOTIFIER_MODE=channel`, `TELEGRAM_CHANNEL_MAP={"2027-02": -1001}`, 같은 공지에 대한 `new_notice` 의도 3개(만료 월 2027-02인 사용자 2명 `eligible`·`needs_check`, 2027-03인 사용자 1명)
+  - When notify가 돈다
+  - Then `sendMessage`는 chat -1001에 1번이고, 본문에 `channel.intro`(2027-02)와 원문 링크가 있고 판정 줄·사용자 정보가 없으며 버튼은 `url` 버튼이다. `SentAlert` 2행이 같은 `telegram_message_id`를 갖고, 2027-03 사용자는 `skipped_channel_unmapped=1`이다
 
 ## 6. 테스트 매핑
+| ID | 테스트 |
+|---|---|
+| DT-030-1~8 | `backend/tests/notify/test_dm_status.py::test_dm_status_transitions` (parametrize) |
+| DT-030-10~16 | `backend/tests/notify/test_claim.py::test_claim` (parametrize) |
+| DT-030-20~25 | `backend/tests/notify/test_delivery.py::test_telegram_response` (parametrize) |
+| DT-030-30~34 | `backend/tests/notify/test_render.py::test_blocks_by_kind` (parametrize) |
+| DT-030-40~46 | `backend/tests/api/test_calendar.py::test_calendar_ics`, `::test_calendar_send` (parametrize) |
+| AC-030-1 | `backend/tests/notify/test_dispatch.py::test_demo_new_notice_message` |
+| AC-030-2 | `backend/tests/notify/test_dispatch.py::test_concurrent_and_crash_idempotent` |
+| AC-030-3 | `backend/tests/api/test_webhook.py::test_block_then_restart_catch_up` |
+| AC-030-4 | `backend/tests/api/test_calendar.py::test_ics_and_send_document_fallback` |
+| AC-030-5 | `backend/tests/notify/test_channel.py::test_channel_mode_by_config` |
+| REQ-030-1·5·17·18·22 | `test_webhook.py::test_update_dedupe_and_ignore`, `test_render.py::test_html_escape_and_length`, `backend/tests/ci/test_bot_messages.py::test_uz_ko_complete_latin`, `backend/tests/core/test_settings.py::test_notifier_config` |
+| REQ-030-6 | `[manual]` 배포 뒤 `getWebhookInfo`·메뉴 버튼 확인 |
 
 ## 7. 열린 질문
 
