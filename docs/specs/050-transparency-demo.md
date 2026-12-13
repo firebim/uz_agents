@@ -50,18 +50,18 @@
 - **REQ-050-11** THE SYSTEM SHALL 관리자 응답(`NoticeTrace`·`DashboardResponse`)에 telegram user id, 프로필 값, 메시지 본문, 비밀값(§3.5 포함)을 넣지 않는다.
 
 **작업 실행 기록**
-- **REQ-050-12** WHEN `pipeline`·`remind`가 잠금(REQ-000-19)을 잡으면 THE SYSTEM SHALL `job_runs`에 `status=running` 행을 넣고(`business_date`는 그 실행의 기준일, `started_at`은 `RealClock`), 끝나면 `succeeded`와 요약(공지별 결과, `NotifyReport`)을, 예외로 끝나면 `failed`와 `error_code`(예외 클래스 이름만, 메시지 없음, REQ-000-26)를 같은 행에 적는다. 잠금을 못 잡아 건너뛴 실행은 행을 남기지 않는다.
+- **REQ-050-12** WHEN `pipeline`·`remind`가 잠금(REQ-000-19)을 잡으면 THE SYSTEM SHALL 먼저 같은 `job`의 남은 `status=running` 행(잠금이 풀린 채 남은 죽은 실행)을 `failed`·`error_code="abandoned"`·`finished_at`=지금(`RealClock`)으로 마감한 뒤, `job_runs`에 `status=running` 행을 넣고(`business_date`는 그 실행의 기준일, `started_at`은 `RealClock`), 끝나면 `succeeded`와 요약(공지별 결과, `NotifyReport`)을, 예외로 끝나면 `failed`와 `error_code`(예외 클래스 이름만, 메시지 없음, REQ-000-26)를 같은 행에 적는다. 잠금을 못 잡아 건너뛴 실행은 행을 남기지 않는다.
 - **REQ-050-13** THE SYSTEM SHALL `extraction_runs` 행에 그 판을 만든 `run_id`를 적어 판단 과정이 판과 작업 실행을 잇게 한다(010 REQ-010-22에 더함, [Q2](#7-열린-질문)).
 - **REQ-050-14** THE SYSTEM SHALL `job_runs`의 표시 상태를 DT-050-16~19로 정한다.
 
 **화면·프리셋**
 - **REQ-050-15** THE SYSTEM SHALL 대시보드와 판단 과정을 미니앱 안 관리자 화면(`web/src/pages/admin/`)으로 두고, API가 403(`admin_forbidden`)을 주면 UI 키 `admin.forbidden`만 보인다. 관리자 화면의 UI 키는 `admin.*` 6개 이하로 하고(REQ-000-23 한도 안), 이유 코드·상태 값·필드 이름은 번역하지 않고 계약 값 그대로 보인다.
-- **REQ-050-16** WHEN 관리자가 프리셋 버튼을 누르면 THE SYSTEM SHALL §3.4의 호출을 차례로 보내고, 작업 호출 뒤에는 `GET /admin/dashboard`를 3초마다 읽어 그 `run_id`의 표시 상태가 `running`이 아니게 되면 다음 호출로 간다. 응답이 2xx가 아니거나, 표시 상태가 `failed`·`abandoned`이거나, 5분이 지나면 남은 호출을 멈추고 그 코드를 보인다.
+- **REQ-050-16** WHEN 관리자가 프리셋 버튼을 누르면 THE SYSTEM SHALL §3.4의 호출을 차례로 보내고, 작업 호출 뒤에는 `GET /admin/dashboard`를 3초마다 읽어 그 `run_id`의 표시 상태가 `running`이 아니게 되면 다음 호출로 간다. 응답이 2xx가 아니거나, 표시 상태가 `failed`·`abandoned`이거나, 5분이 지나면 남은 호출을 멈추고 그 코드를 보인다. 작업이 없는 프리셋(`clock_demo`·`clock_system`)은 `PUT /admin/clock`만 보내고 끝난다.
 - **REQ-050-17** THE SYSTEM SHALL 공지를 보이는 모든 관리자 화면 행에 DT-000-12~15의 출처 표시와 원문 링크를 붙인다. 시연 기준일 표시는 REQ-000-5를 따른다.
 
 **시연 초기화**
-- **REQ-050-18** WHEN 관리자가 `POST /admin/demo/reset`을 부르면 THE SYSTEM SHALL DT-050-20~22를 적용하고, 허용되면 한 트랜잭션에서 ① id가 `demo:`로 시작하는 공지의 `notices`·`notice_snapshots`·`notice_versions`·`notice_events`·`extraction_runs`·판정·자기 신고·`sent_alerts`·`channel_posts` 행과 ② `DEMO_TELEGRAM_IDS` 사용자의 프로필·판정·자기 신고·`sent_alerts` 행을 지우고 `DemoResetResult`를 돌려준다.
-- **REQ-050-19** THE SYSTEM SHALL 초기화에서 `demo:`가 아닌 공지의 데이터, `bot_contacts`(DM 허용 상태), `job_runs`, `extraction_cache`, `notice_summaries`, `DEMO_TELEGRAM_IDS`에 없는 사용자의 데이터를 지우지 않는다. 지운 행 수는 로그에 테이블별 숫자로만 남긴다.
+- **REQ-050-18** WHEN 관리자가 `POST /admin/demo/reset`을 부르면 THE SYSTEM SHALL DT-050-20~22를 적용하고, 허용되면 한 트랜잭션에서 ① id가 `demo:`로 시작하는 공지의 `notices`·`notice_snapshots`·`notice_versions`·`notice_events`·`extraction_runs`·판정·자기 신고·`sent_alerts` 행, `post_key`가 `c:{chat_id}:demo:`로 시작하는 `channel_posts` 행(030 §3.3, `channel_posts`에는 `notice_id` 열이 없음)과 ② `DEMO_TELEGRAM_IDS` 사용자의 프로필·판정·자기 신고·`sent_alerts` 행을 지우고 `DemoResetResult`를 돌려준다.
+- **REQ-050-19** THE SYSTEM SHALL 초기화에서 `demo:`가 아닌 공지 자체의 데이터(`notices`·판·스냅샷·이벤트·추출 기록), 그 공지의 `DEMO_TELEGRAM_IDS`가 아닌 사용자 판정·발송 기록, `bot_contacts`(DM 허용 상태), `job_runs`, `extraction_cache`, `notice_summaries`, `DEMO_TELEGRAM_IDS`에 없는 사용자의 데이터를 지우지 않는다. 지운 행 수는 로그에 테이블별 숫자로만 남긴다.
 
 **`[DEMO]` 픽스처**
 - **REQ-050-20** THE SYSTEM SHALL `[DEMO]` 공지를 `fixtures/notices/demo/<이름>/`(010 §3.1 형식: `page.html`·`meta.json`·`llm.json`)로만 넣고, `meta.json`은 `id`가 `demo:`로 시작하고 `source_kind=demo_fixture`이며, `page.html`은 실제 gov.uz 쪽과 같은 본문·제목·게시 시각 요소([fixtures/README §1.3](../../fixtures/README.md))를 써서 같은 수집 코드로 읽히게 한다.
@@ -107,7 +107,7 @@
 | ID | `status` | 나이 | `display_status` |
 |---|---|---|---|
 | DT-050-16 | `running` | 30분 이하 | `running` |
-| DT-050-17 | `running` | 30분 초과(프로세스가 죽어 행이 남음, 000 §4) | `abandoned` |
+| DT-050-17 | `running` | 30분 초과(프로세스가 죽어 행이 남음, 000 §4. 다음 실행이 REQ-050-12로 마감하기 전까지) | `abandoned` |
 | DT-050-18 | `succeeded` | - | `succeeded` |
 | DT-050-19 | `failed` | - | `failed` |
 
@@ -148,7 +148,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 | | `conditions` | `list[ConditionStat]`(`rules_input.conditions` 순서) |
 | `EligibilityCounts` | `eligible`, `needs_check`, `not_eligible` | `int` (그 공지 판정 행 수, 020) |
 | `ConditionStat` | `condition_id`, `type`, `group`, `evidence_quote`, `inferred` | 020 `Condition`·`ConditionResult` 값 |
-| | `pass`, `fail`, `unknown`, `codes` | `int`, `int`, `int`, `dict[str, int]`(이유 코드별 인원) |
+| | `pass_count`, `fail_count`, `unknown_count`, `codes` | `int`, `int`, `int`, `dict[str, int]`(이유 코드별 인원). `pass`는 Python 예약어라 쓰지 않는다 |
 
 ### 3.3 대시보드 `DashboardResponse`
 | 모델 | 필드 | 타입·값 |
@@ -173,7 +173,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 - 관리자 응답에는 사용자 한 사람을 가리키는 값(telegram user id, 프로필, `threshold`·`user_value`, `recipient`, 메시지 본문)이 없다(REQ-050-4·11).
 - `reached + unknown + in_progress + blocked + failed` = 그 공지 `SentAlert`가 있는 사용자 수. `not_sent_no_dm ≤ not_sent ≤ targets`.
 - `QuoteCheck.result=passed`는 그 인용에 `VerificationIssue`가 없다는 뜻이다. 050은 검증 결과를 새로 만들지 않는다(REQ-050-2·3).
-- `job_runs`의 `status=running` 행은 같은 `job`에 많아야 하나다(잠금, REQ-000-19). `abandoned`는 표시 값일 뿐 저장하지 않는다.
+- `job_runs`의 `status=running` 행은 같은 `job`에 많아야 하나다. 새 실행은 잠금(REQ-000-19)을 잡은 뒤 남은 `running` 행을 `failed`(`abandoned`)로 마감하고 나서 행을 넣으므로 크래시 뒤에도 성립한다(REQ-050-12). 다음 실행 전까지 남은 행은 DT-050-17로 `abandoned`라고 표시만 한다.
 
 ### 3.4 시연 프리셋 (REQ-050-16)
 픽스처 이름은 [시연 시나리오 §3](../demo/scenario-2027-07-04.md)이 정한다. 모든 `pipeline` 프리셋은 `llm=recorded`다(010 REQ-010-11, [constitution](../constitution.md) 10).
@@ -185,6 +185,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 | `demo_d7` (선택) | `2027-07-07` | `remind` | 4 |
 | `demo_change` (선택) | `2027-07-10` | `pipeline{demo_fixture, "welding-2027-v2", recorded}` | 4 |
 | `demo_fabricated` (선택) | `2027-07-10` | `pipeline{demo_fixture, "welding-2027-v3-fabricated", recorded}` | 4 |
+| `clock_demo` | `2027-07-04` | 없음(공지를 넣지 않고 기준일만 둠) | 0, 2 |
 | `clock_system` | `null` | 없음 | 끝 |
 
 초기화(`POST /admin/demo/reset`)는 프리셋이 아니라 따로 확인 창을 거치는 버튼이다(`admin.confirm_reset`).
@@ -229,11 +230,11 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 - **AC-050-4** 미니앱의 개인 이유와 판단 과정의 집계가 같은 판정을 보인다 (장면 3)
   - Given AC-050-3 뒤
   - When D·E·H가 `GET /opportunities`를 부르고, H가 `PUT /me/profile`로 `expiry_date_exact=2028-07-20`을 넣고, 관리자가 `demo:welding-2027` 판단 과정과 대시보드를 열고, D가 `GET /admin/dashboard`를 부른다
-  - Then D는 `eligible`, E는 `not_eligible`(`validity_too_short`), H는 처음 `needs_check`(`validity_boundary_month`, 기준값 2028-07-15)이고 정확한 만료일 뒤 `eligible`이다. 판단 과정은 인용 `window`·`conditions[0..3]`·`documents[0..2]`·`deadline_may_change`·`submit_where`가 모두 `passed`이고, `eligibility.counts`={eligible 2, needs_check 0, not_eligible 1}, `validity_after` 조건은 `pass` 2·`fail` 1(`codes={"validity_too_short":1}`)이다. 두 관리자 응답 JSON에 D·E·H의 telegram user id와 등록 연·월이 없다. D는 403 `admin_forbidden`을 받는다
+  - Then D는 `eligible`, E는 `not_eligible`(`validity_too_short`), H는 처음 `needs_check`(`validity_boundary_month`, 기준값 2028-07-15)이고 정확한 만료일 뒤 `eligible`이다. 판단 과정은 인용 `window`·`conditions[0..3]`·`documents[0..2]`·`deadline_may_change`·`submit_where`가 모두 `passed`이고, `eligibility.counts`={eligible 2, needs_check 0, not_eligible 1}, `validity_after` 조건은 `pass_count` 2·`fail_count` 1(`codes={"validity_too_short":1}`)이다. 두 관리자 응답 JSON에 D·E·H의 telegram user id와 등록 연·월이 없다. D는 403 `admin_forbidden`을 받는다
 - **AC-050-5** 마감 변경은 알리고, 지어낸 날짜는 보류한다 (장면 4)
   - Given AC-050-4 뒤
-  - When 관리자가 `demo_change`를, 이어 `demo_fabricated`를 누른다
-  - Then 2판은 `passed`·유효 판, `NoticeEvent` `deadline_changed`(2027-07-14 → 2027-07-20)가 1건이고 D·H는 `deadline_changed`를 1번씩, E는 0번 받는다. 3판은 `held`(`window`, `quote_not_found`)이고 `current_version=2`, `latest_version=3`, 대시보드 행은 `active_with_held`·`latest_reason_codes=["quote_not_found"]`이며 새 `sendMessage`·`NoticeEvent`는 0이다. 판단 과정은 3·2·1판 순서로 보인다
+  - When 관리자가 `demo_d7`, `demo_change`, `demo_fabricated`를 차례로 누른다
+  - Then `demo_d7`의 `remind` `job_runs` 행은 `succeeded`·`business_date=2027-07-07`이고 D·H는 `deadline_d7`을 1번씩, E는 0번 받는다. 2판은 `passed`·유효 판, `NoticeEvent` `deadline_changed`(2027-07-14 → 2027-07-20)가 1건이고 D·H는 `deadline_changed`를 1번씩, E는 0번 받는다. 3판은 `held`(`window`, `quote_not_found`)이고 `current_version=2`, `latest_version=3`, 대시보드 행은 `active_with_held`·`latest_reason_codes=["quote_not_found"]`이며 새 `sendMessage`·`NoticeEvent`는 0이다. 판단 과정은 3·2·1판 순서로 보인다
 
 ## 6. 테스트 매핑
 | ID | 테스트 |
@@ -247,9 +248,9 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 | AC-050-2 | `backend/tests/demo/test_scenario.py::test_scene1_replay` |
 | AC-050-3 | `backend/tests/demo/test_scenario.py::test_scene2_demo_open` |
 | AC-050-4 | `backend/tests/demo/test_scenario.py::test_scene3_reasons_match_trace`, vitest `AC-050-4 admin forbidden` |
-| AC-050-5 | `backend/tests/demo/test_scenario.py::test_scene4_change_and_fabricated` |
+| AC-050-5 | `backend/tests/demo/test_scenario.py::test_scene4_d7_change_and_fabricated` |
 | REQ-050-11·19 | `test_dashboard.py::test_no_personal_values`, `test_demo_reset.py::test_keeps_real_notices` |
-| REQ-050-12·16 | `backend/tests/jobs/test_job_runs.py::test_run_row_lifecycle`, vitest `REQ-050-16 preset stops on failure` |
+| REQ-050-12·16 | `backend/tests/jobs/test_job_runs.py::test_run_row_lifecycle`(크래시로 남은 행을 `abandoned`로 마감 포함), vitest `REQ-050-16 preset stops on failure` |
 | REQ-050-20·21 | `backend/tests/demo/test_fixtures.py::test_demo_fixtures_parse_and_quotes` (`-fabricated` 예외 포함) |
 
 ## 7. 열린 질문
@@ -273,3 +274,4 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 |---|---|---|---|
 | 2026-12-12 | Draft | 뼈대 생성 | |
 | 2026-12-13 | Draft | 본문 작성 (coder(Claude)): 판단 과정 `NoticeTrace`·인용 확인, 대시보드 `NoticeStat`·도달 집계·게시→알림 지연, `job_runs`, 시연 프리셋, 시연 초기화, `[DEMO]` 픽스처 요건, 시나리오 장면과 1:1인 수락 기준 | REQ-050-1~21, DT-050-1~22, AC-050-1~5 |
+| 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): 공지 없이 기준일만 두는 `clock_demo` 프리셋(R1), 새 실행이 남은 `running` 행을 `failed`(`abandoned`)로 마감해 `running` 1행 불변식 성립(R2), `ConditionStat` 필드를 `pass_count` 등으로(S1), `channel_posts` 삭제 기준·초기화 보존 범위(S2), AC-050-5에 `demo_d7` 추가(S3) | REQ-050-12·16·18·19, DT-050-17, AC-050-4·5 |
