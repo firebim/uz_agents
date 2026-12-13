@@ -265,8 +265,21 @@ class Notifier(Protocol):
 | REQ-030-6 | `[manual]` 배포 뒤 `getWebhookInfo`·메뉴 버튼 확인 |
 
 ## 7. 열린 질문
+- [Q1] initData `user.allows_write_to_pm`(DT-030-4·5)과 `requestWriteAccess` 콜백 값의 뜻은 기억에 기댄 것이다. 세팅할 때 Bot API 문서로 확인하고, 필드가 없으면 DT-030-4·5를 지운다. 403의 `description`("bot was blocked by the user", "bot can't initiate conversation" 등)을 모두 `blocked`로 보는데, 한 번도 허용하지 않은 경우를 `not_allowed`로 남길지도 정한다.
+- [Q2] `WebApp.downloadFile`(Bot API 8.0+)이 서버 응답에 요구하는 조건(HTTPS 외에 헤더·CORS 등)을 공식 문서로 확인한다. 버전 검사와 대체 호출 시점은 040이 정한다.
+- [Q3] 발송 속도 한도(전체 초당 약 30건, 같은 chat 초당 1건)는 알려진 값이라 25·1로 잡았다(REQ-030-13). 공식 문서로 확인한다.
+- [Q4] uz·ru·en 템플릿 문장은 이 spec에 쓰지 않았다(지어내지 않음). 현지 팀원이 쓰고 검수해야 한다. 날짜를 모든 언어에서 `YYYY-MM-DD`로 쓸지, 메뉴 버튼 글자(전역 1개)를 무엇으로 할지도 정한다.
+- [Q5] 000 담당자가 고칠 것: §3.3 API 표에 `GET /me/notify`·`PUT /me/write-access`·`POST /me/notices/{id}/calendar/send`, 오류 코드 `calendar_unavailable`·`write_access_required`·`calendar_send_too_often`·`telegram_send_failed`, §3.5에 `NOTIFIER_MODE`·`TELEGRAM_CHANNEL_MAP`·`TELEGRAM_MINIAPP_LINK`와 CLI의 `API_BASE_URL`.
+- [Q6] 020 [Q9]에 대한 답: 030은 (사용자, 공지, kind, 그때의 `deadline`, `business_date`, `sent_at`)을 저장하고, 보낸 기록은 `sent`·`unknown`뿐이다. 그래서 차단·실패한 알림은 020이 다음 실행에 다시 낸다(AC-030-3). 차단을 며칠 뒤 풀면 그동안의 공지 알림이 그때 가는 이 정책을 사용자가 확인한다. 020이 `SentAlert`와 이 정의를 참조하도록 020 담당자가 맞춘다.
+- [Q7] 040과 맞출 것: 미니앱 공지 열기 인자(`?notice={id}`), 쓰기 허용 순서(`GET /me/notify` → `requestWriteAccess` → `PUT /me/write-access`), `downloadFile` 실패 → `calendar/send`, 409 `write_access_required` 처리.
+- [Q8] `TelegramChannel`은 발송 경로만 바꾼다. 묶음은 여전히 서버 프로필의 만료 월로 정하므로 ADR-0002가 말하는 개인정보 전환(v4 방식, 프로필 없음)과 같지 않다. 채널 언어 `uz` 하나, `TELEGRAM_MINIAPP_LINK`(t.me 미니앱 직접 링크) 형식, 채널에서 `web_app` 버튼을 못 쓰는지도 확인한다.
+- [Q9] 제안값: `pending` 10분, 재시도 3번, 요청 한도 10초, 429 대기 30초, 안내·캘린더 재요청 60초, 캘린더 알림 D-7·D-2 09:00(기기 시간대). 사용자가 정한다.
+- [Q10] `dedupe_key`에 `business_date`가 있어 같은 기준일에 마감이 A→B→A→B로 두 번 바뀌면 두 번째 A→B 알림이 막힌다. 드문 경우라 받아들이는지 정한다.
+- [Q11] `expiry_90d`는 공지 안내가 아니라 원문 링크를 붙이지 않았고, 다음 EPS-TOPIK 일정 같은 다음 단계는 근거가 없어 넣지 않았다. 이주청 뉴스 목록 링크를 붙일지 정한다.
+- [Q12] 용어집에 넣을 말(우즈벡어·러시아어는 모름): DM 허용 상태 `dm_status`(`allowed`·`not_allowed`·`blocked`), 발송 기록 `sent_alert`, 멱등 키 `dedupe_key`, 선점 `claim`, 받는 곳 `recipient`, 발송 묶음 `delivery`, 묶음 채널 `bucket_channel`, 비알선 문구 `no_brokerage_notice`, 캘린더 파일 `ics`.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-12 | Draft | 뼈대 생성 | |
+| 2026-12-13 | Draft | 본문 작성: 웹훅·봇 설정, DM 허용 상태, `Notifier`(DM·채널·log), 선점·멱등·응답 처리, 문구 템플릿, .ics와 `sendDocument` 대체 (coder(Claude)) | REQ-030-1~22, DT-030-1~8·10~16·20~25·30~34·40~46, AC-030-1~5 |
