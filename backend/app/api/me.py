@@ -64,5 +64,6 @@ def put_profile(
     profile = body.model_copy(update={"lang": lang})
     store.save_profile(user.user_id, profile)
     for notice in target_notices(store):
-        ensure_eligibility(store, user.user_id, profile, notice, today)
+        on_list = store.get_self_report(user.user_id, notice.id)
+        ensure_eligibility(store, user.user_id, profile, notice, today, on_list)
     return _me(profile, today)

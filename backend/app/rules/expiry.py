@@ -72,14 +72,20 @@ def month_bounds(year: int, month: int) -> tuple[dt.date, dt.date]:
 def validate_profile(profile: ProfileInput, today: dt.date) -> None:
     """Raise ``ProfileError`` with the first failing check.
 
-    ``birth_year <= today's year`` is a field range check (``invalid_request``, 020 §3.2);
-    then DT-020-4 before DT-020-5 (DT-020-62).
+    ``birth_year <= today's year`` and a ``registered_ym`` year the date type can hold
+    (``0000-01`` passes the schema pattern) are field range checks (``invalid_request``,
+    020 §3.2); then DT-020-4 before DT-020-5 (DT-020-62). A profile that passes can always
+    be turned into an expiry window without a date overflow.
     """
     if profile.birth_year is not None and profile.birth_year > today.year:
         raise ProfileError("invalid_request")
     reg_year, reg_month = parse_ym(profile.registered_ym)
+    if reg_year < dt.MINYEAR:
+        raise ProfileError("invalid_request")
     if (reg_year, reg_month) > (today.year, today.month):
         raise ProfileError("registration_in_future")
+    if reg_year + VALIDITY_MONTHS // 12 > dt.MAXYEAR:
+        raise ProfileError("invalid_request")
     if profile.expiry_date_exact is not None:
         if profile.expiry_date_exact < dt.date(reg_year, reg_month, 1):
             raise ProfileError("expiry_before_registration")

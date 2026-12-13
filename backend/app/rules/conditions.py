@@ -31,7 +31,6 @@ __all__ = [
     "NEAR_EXPIRY_DEFAULT_MONTHS",
     "evaluate_condition",
     "parse_params",
-    "is_inferred",
 ]
 
 NEAR_EXPIRY_DEFAULT_MONTHS = 6
@@ -47,16 +46,6 @@ def parse_params(condition: Condition) -> Any | None:
         return model.model_validate(condition.params)
     except (ValidationError, TypeError, ValueError):
         return None
-
-
-def is_inferred(condition: Condition) -> bool:
-    """True when 020 filled in the anchor date or months (020 §1.1 ``inferred``)."""
-    params = parse_params(condition)
-    if isinstance(params, ValidityAfterParams):
-        return params.anchor_date is None
-    if isinstance(params, ExpiringWithinMonthsParams):
-        return params.anchor_date is None or params.months is None
-    return False
 
 
 def _range(lo: dt.date, hi: dt.date) -> str:
@@ -204,10 +193,14 @@ def evaluate_condition(
         return _unsupported(condition)
     window = window or expiry_window(profile)
     match condition.type:
-        case "validity_after":
-            return _validity_after(condition, params, window, published_on)
-        case "expiring_within_months":
-            return _expiring_within(condition, params, window, published_on)
+        case "validity_after" | "expiring_within_months":
+            # A huge ``months`` overflows the date type: unsupported, not a crash (REQ-020-9).
+            try:
+                if condition.type == "validity_after":
+                    return _validity_after(condition, params, window, published_on)
+                return _expiring_within(condition, params, window, published_on)
+            except (ValueError, OverflowError):
+                return _unsupported(condition)
         case "birth_year_range":
             return _birth_year_range(condition, params, profile.birth_year)
         case "min_score":

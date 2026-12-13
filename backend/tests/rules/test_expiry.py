@@ -93,3 +93,30 @@ def test_window_does_not_depend_on_today() -> None:
     assert expiry_window(p) == expiry_window(p)
     a, b = expiry_info(p, D("2026-01-01")), expiry_info(p, D("2027-01-01"))
     assert (a.expiry_earliest, a.expiry_latest) == (b.expiry_earliest, b.expiry_latest)
+
+
+@pytest.mark.spec("REQ-020-4")
+@pytest.mark.parametrize(
+    ("registered_ym", "exact", "today"),
+    [
+        ("0000-01", None, TODAY),  # passes the schema pattern, but year 0 is not a date
+        ("0000-12", "2026-12-01", TODAY),
+        ("9998-01", None, D("9999-12-31")),  # expiry month would overflow year 9999
+    ],
+)
+def test_out_of_range_registration_year_is_invalid_request(
+    registered_ym: str, exact: str | None, today
+) -> None:
+    """r1 R1: such profiles are rejected before saving, never a 500 later."""
+    p = profile(registered_ym=registered_ym, expiry_date_exact=exact)
+    with pytest.raises(ProfileError) as err:
+        validate_profile(p, today)
+    assert err.value.code == "invalid_request"
+
+
+@pytest.mark.spec("REQ-020-4")
+def test_extreme_but_valid_registration_years() -> None:
+    for reg, today in (("0001-01", TODAY), ("9997-12", D("9999-12-31"))):
+        p = profile(registered_ym=reg)
+        validate_profile(p, today)
+        expiry_info(p, today)

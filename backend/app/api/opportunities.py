@@ -22,7 +22,7 @@ from app.api.profile_store import (
     get_today,
     target_notices,
 )
-from app.rules.evaluate import is_target
+from app.rules.evaluate import has_on_list_condition, is_target
 from app.schemas.common import ErrorResponse
 from app.schemas.eligibility import Opportunity, SelfReportInput
 
@@ -76,7 +76,11 @@ def list_opportunities(
 @router.put(
     "/me/notices/{notice_id}/self-report",
     response_model=Opportunity,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
 )
 def put_self_report(
     notice_id: str,
@@ -92,7 +96,7 @@ def put_self_report(
     notice = store.get_notice(notice_id)
     if notice is None or not is_target(notice):
         return error_response(404, "notice_not_found")
-    if not any(c.type == "on_list" for c in notice.conditions):
+    if not has_on_list_condition(notice):
         return error_response(422, "on_list_not_applicable")
     store.set_self_report(user.user_id, notice_id, body.on_list)
     return build_opportunity(store, user.user_id, profile, notice, today)

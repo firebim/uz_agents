@@ -39,3 +39,25 @@ def test_days_left() -> None:
     assert days_left(D("2026-10-08"), TODAY) == 0
     assert days_left(D("2026-10-07"), TODAY) == -1
     assert days_left(None, TODAY) is None
+
+
+@pytest.mark.spec("DT-020-45")
+@pytest.mark.spec("DT-020-47")
+def test_deadline_before_open_on_is_logged_and_still_computed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """020 §4: a 010 error ``deadline < open_on`` follows the table and logs a warning."""
+    with caplog.at_level("WARNING", logger="app.rules.phase"):
+        assert notice_phase(D("2026-10-20"), D("2026-10-07"), TODAY) == "closed"
+        assert notice_phase(D("2026-10-20"), D("2026-10-10"), TODAY) == "upcoming"
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 2
+    assert "open_on=2026-10-20 deadline=2026-10-07" in warnings[0].getMessage()
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="app.rules.phase"):
+        notice_phase(D("2026-10-06"), D("2026-10-23"), TODAY)
+        notice_phase(D("2026-10-06"), D("2026-10-06"), TODAY)
+        notice_phase(None, D("2026-10-23"), TODAY)
+        notice_phase(D("2026-10-06"), None, TODAY)
+    assert caplog.records == []

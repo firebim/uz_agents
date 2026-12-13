@@ -357,3 +357,94 @@ def test_today_used_for_days_left(ctx: Ctx) -> None:
     ctx.today = TODAY + dt.timedelta(days=5)
     got = {o["notice"]["id"]: o["notice"]["days_left"] for o in ctx.opportunities()}
     assert got == {"govuz:229236": 10, "govuz:231352": 5}
+
+
+@pytest.mark.spec("REQ-020-4")
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"registered_ym": "0000-01"},
+        {"registered_ym": "0000-01", "expiry_date_exact": "2026-12-01"},
+    ],
+)
+def test_year_zero_registration_is_422_not_500(ctx: Ctx, fields: dict[str, Any]) -> None:
+    """r1 R1: rejected before saving, so later reads keep working."""
+    res = ctx.put_profile(**fields)
+    assert res.status_code == 422
+    assert res.json() == {"code": "invalid_request", "message_key": "error.invalid_input"}
+    assert ctx.store.get_profile(1) is None
+    assert ctx.client.get("/me").json() == {"profile": None, "expiry": None}
+    assert ctx.client.get("/opportunities").status_code == 409
+
+
+@pytest.mark.spec("REQ-020-6")
+@pytest.mark.spec("REQ-020-9")
+def test_self_report_needs_a_usable_on_list_condition(ctx: Ctx) -> None:
+    """An on_list condition with broken params is ``other``: no self report on it."""
+    broken = notice([cond("on_list", {"extra": 1}, notice_id="x:broken")], id_="x:broken")
+    ctx.store.add_notice(broken, "broken")
+    ctx.put_profile()
+    res = ctx.report("x:broken", "yes")
+    assert res.status_code == 422
+    assert res.json()["code"] == "on_list_not_applicable"
+    assert ctx.store.self_reports == {}
+
+
+def test_self_report_openapi_documents_error_responses() -> None:
+    app = FastAPI()
+    app.include_router(opportunities.router)
+    op = app.openapi()["paths"]["/me/notices/{notice_id}/self-report"]["put"]
+    assert {"200", "404", "409", "422"} <= set(op["responses"])
+
+
+class CountingStore(InMemoryProfileStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.report_reads = 0
+
+    def get_self_report(self, user_id: int, notice_id: str):
+        self.report_reads += 1
+        return super().get_self_report(user_id, notice_id)
+
+
+def test_self_report_is_read_once_per_notice() -> None:
+    store = CountingStore()
+    for n in replay_notices().values():
+        store.add_notice(n, n.id)
+    c = Ctx(store)
+    c.put_profile()
+    assert store.report_reads == 2
+    store.report_reads = 0
+    c.opportunities()
+    assert store.report_reads == 2
+
+
+def test_opportunities_full_sort_order() -> None:
+    """020 §3.1: status, phase, deadline ascending (null last), then notice id."""
+    store = InMemoryProfileStore()
+    for id_, open_on, deadline in [
+        ("o:b-same", None, "2026-10-20"),
+        ("o:a-same", None, "2026-10-20"),
+        ("o:late", None, "2026-10-25"),
+        ("o:null-b", None, None),
+        ("o:null-a", None, None),
+        ("o:early", None, "2026-10-12"),
+        ("u:late", "2026-10-15", "2026-10-30"),
+        ("u:early", "2026-10-15", "2026-10-20"),
+    ]:
+        store.add_notice(
+            notice([], id_=id_, open_on=open_on and D(open_on), deadline=deadline and D(deadline)),
+            id_,
+        )
+    c = Ctx(store)
+    c.put_profile()
+    assert [o["notice"]["id"] for o in c.opportunities()] == [
+        "o:early",
+        "o:a-same",
+        "o:b-same",
+        "o:late",
+        "o:null-a",
+        "o:null-b",
+        "u:early",
+        "u:late",
+    ]

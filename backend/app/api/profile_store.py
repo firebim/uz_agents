@@ -166,9 +166,12 @@ def ensure_eligibility(
     profile: ProfileInput,
     notice: NoticeForRules,
     today: dt.date,
+    on_list: OnList | None,
 ) -> Eligibility:
-    """Stored evaluation if ``input_hash`` is unchanged, else evaluate and save (REQ-020-7)."""
-    on_list = store.get_self_report(user_id, notice.id)
+    """Stored evaluation if ``input_hash`` is unchanged, else evaluate and save (REQ-020-7).
+
+    ``on_list`` is the user's stored self report for this notice (read once by the caller).
+    """
     stored = store.get_eligibility(user_id, notice.id)
     if stored is not None and stored.input_hash == compute_input_hash(profile, notice, on_list):
         return stored
@@ -188,7 +191,8 @@ def build_opportunity(
     notice: NoticeForRules,
     today: dt.date,
 ) -> Opportunity:
-    eligibility = ensure_eligibility(store, user_id, profile, notice, today)
+    on_list = store.get_self_report(user_id, notice.id)
+    eligibility = ensure_eligibility(store, user_id, profile, notice, today, on_list)
     lang: Lang = profile.lang or "uz"
     brief = NoticeBrief(
         id=notice.id,
@@ -205,5 +209,5 @@ def build_opportunity(
     return Opportunity(
         notice=brief,
         eligibility=eligibility,
-        on_list=store.get_self_report(user_id, notice.id),
+        on_list=on_list,
     )
