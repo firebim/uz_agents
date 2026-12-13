@@ -225,7 +225,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 - **AC-050-3** `[DEMO]` 공지가 대상자에게만 같은 날 간다 (장면 2)
   - Given 기준일 2027-07-04, D·E·H가 프로필을 넣었다
   - When 관리자가 `demo_open` 프리셋을 누른다
-  - Then 1판은 `passed`, `open_on=2027-07-04`, `deadline=2027-07-14`이고, `sendMessage`는 D와 H에게 1번씩(`new_notice`, 첫 줄 `[DEMO]`, 끝 "시연 기준일: 2027-07-04" 문구), E에게 0번이다. 그 `job_runs` 행의 `notify_report.sent=2`이고, 대시보드 행은 `active`, `counts`={eligible 1, needs_check 1, not_eligible 1}, `reach`={targets 2, reached 2, not_sent 0}, `first_sent_on=2027-07-04`, `lag_days=0`, `days_left=10`이다
+  - Then 1판은 `passed`, `open_on=2027-07-04`, `deadline=2027-07-14`이고, `sendMessage`는 D와 H에게 1번씩(`new_notice`, 첫 줄 `[DEMO]`, 끝 `footer.demo_clock`(2027-07-04), 030 AC-030-1과 같은 블록 순서), E에게 0번이다. 그 `job_runs` 행의 `notify_report.sent=2`이고, 대시보드 행은 `active`, `counts`={eligible 1, needs_check 1, not_eligible 1}, `reach`={targets 2, reached 2, not_sent 0}, `first_sent_on=2027-07-04`, `lag_days=0`, `days_left=10`이다
 - **AC-050-4** 미니앱의 개인 이유와 판단 과정의 집계가 같은 판정을 보인다 (장면 3)
   - Given AC-050-3 뒤
   - When D·E·H가 `GET /opportunities`를 부르고, H가 `PUT /me/profile`로 `expiry_date_exact=2028-07-20`을 넣고, 관리자가 `demo:welding-2027` 판단 과정과 대시보드를 열고, D가 `GET /admin/dashboard`를 부른다
