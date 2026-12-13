@@ -136,6 +136,89 @@
 | DT-040-37 | `MockWebApp` | 캘린더 | `openLink(calendar_url)` | 없음 |
 
 ## 3. 인터페이스와 데이터 계약
+### 3.1 미니앱이 부르는 API
+| 메서드·경로 | 담당 | 040이 쓰는 것 |
+|---|---|---|
+| `GET /config` | 000 | `today`, `demo_mode` (인증 없음) |
+| `GET /me`, `PUT /me/profile` | 020 | `MeResponse`(`profile`, `expiry`), 422 이유 코드 |
+| `GET /opportunities` | 020 | `list[Opportunity]`, 서버 정렬 그대로 |
+| `PUT /me/notices/{id}/self-report` | 020 | `SelfReportInput` → `Opportunity` |
+| `GET /notices/{id}` | 010·040 | `NoticeDetail`(§3.2) / 404 `notice_not_found` |
+| `GET /notices/{id}/calendar.ics` | 030 | `downloadFile`의 `url`(인증 없음, HTTPS) |
+| `POST /me/notices/{id}/calendar/send` | 030 (가정) | 봇이 그 사용자에게 .ics를 `sendDocument`. 200 / 403 `bot_cannot_write` / 404 |
+| `GET /me/notify` | 030 (가정) | `NotifyStatus`(§3.2) |
+
+오류 표시: 401은 REQ-040-4, 409 `profile_required`는 온보딩, 422는 REQ-040-11을 따른다. 그 밖에는 `ErrorResponse.message_key`가 §3.4 키이면 그 키를, 아니면 `error.generic`을 보인다.
+
+### 3.2 데이터 계약 (Draft 동안 이 표가 계약)
+| 모델 | 필드 | 타입·값 |
+|---|---|---|
+| `NoticeDetail` | `notice` | `NoticeBrief`(020) |
+| | `summary` | `str` (사용자 언어 요약, 010) |
+| | `documents` | `list[DocumentItem]` (없으면 빈 목록, 010) |
+| | `opportunity` | `Opportunity \| null` (020. 프로필이 없거나 판정 대상이 아니면 `null`) |
+| | `calendar_url` | `str \| null` (030. `GET /notices/{id}/calendar.ics`의 절대 HTTPS URL. `closed`이거나 `deadline=null`이면 `null`) |
+| `DocumentItem` | `text`, `evidence_quote` | `str`(사용자 언어, 010), `str`(원문 그대로) |
+| `NotifyStatus` | `dm_allowed` | `bool \| null` (030. 봇이 보낼 수 있으면 `true`, 403을 받았으면 `false`, 모르면 `null`) |
+
+불변식:
+- `NoticeDetail.notice.source_url`은 비어 있지 않고, `source_kind=snapshot`이면 `snapshot_at`이 있다(REQ-020-15).
+- `opportunity`가 있으면 `opportunity.notice.id == notice.id`다.
+- `documents`의 항목은 010의 인용 검증을 통과한 것만 온다. 빈 목록이면 서류 칸에 `notice.documents` 제목과 원문 링크만 보인다([Q7](#7-열린-질문)).
+- 미니앱은 이 응답들을 화면에 보이기만 하고 판정·날짜를 다시 계산하지 않는다.
+
+### 3.3 `TelegramPort` (`web/src/telegram/port.ts`)
+| 멤버 | `RealWebApp` | `MockWebApp` |
+|---|---|---|
+| `kind` | `"real"` | `"mock"` |
+| `authHeader()` | `tma ${WebApp.initData}` | `mock ${id}` (DT-040-2) |
+| `languageCode()`, `startParam()` | `initDataUnsafe.user.language_code`, `initDataUnsafe.start_param` | `navigator.language`, URL `?start=` |
+| `ready()`, `expand()` | 그대로 부름 | 아무것도 안 함 |
+| `theme()`, `onThemeChanged(cb)` | `themeParams`, `colorScheme`, `themeChanged` 이벤트 | 기본 밝은 팔레트, 바뀌지 않음 |
+| `backButton.show/hide/onClick/offClick` | `BackButton` | 화면 위 '←' 버튼 |
+| `openLink(url)`, `openTelegramLink(url)` | 그대로 부름 | `window.open(url, "_blank", "noopener")` |
+| `isVersionAtLeast(v)` | 그대로 부름 | `false` |
+| `downloadFile(p, cb)` | `WebApp.downloadFile(p, cb)` (8.0+) | 없음(DT-040-37) |
+| `requestWriteAccess(cb)` | `WebApp.requestWriteAccess(cb)` (6.9+) | `cb(true)` |
+
+- `web/index.html`은 공식 `https://telegram.org/js/telegram-web-app.js`를 `<head>`에서 불러온다. 텔레그램 SDK 패키지(`@telegram-apps/*`)는 쓰지 않는다([ADR-0001](../decisions/0001-tech-stack.md)).
+- `MockWebApp`은 `import.meta.env.VITE_ALLOW_MOCK_WEBAPP === "true"`일 때만 번들에 들어가는 동적 import로 둔다.
+
+### 3.4 UI 키 (42개, 000의 50개 한도 중 040 몫)
+뜻은 한국어로만 적는다. 네 언어 문장은 구현 때 쓰고 우즈벡어·러시아어는 현지 팀원이 검수한다([Q5](#7-열린-질문)). `{…}`는 끼워 넣는 값이다.
+
+| 키 | 뜻 |
+|---|---|
+| `common.waking`, `common.retry` | 000이 정함(REQ-000-15) |
+| `common.save`, `common.source_link` | 저장 / 이주청 원문 보기 |
+| `demo.clock_banner` | 000이 정함. "시연 기준일 {date}" |
+| `gate.open_in_telegram` | 텔레그램 봇의 메뉴 버튼으로 다시 열어 주세요 |
+| `error.generic`, `error.invalid_input` | 잠시 뒤 다시 해 주세요 / 입력값을 확인해 주세요 |
+| `nav.profile` | 내 정보 |
+| `profile.registered_ym`, `profile.expiry_exact` | 명부 등록 연·월 / 정확한 만료일(알면) |
+| `profile.industry`, `profile.score`, `profile.birth_year` | 업종 / EPS-TOPIK 점수(알면) / 출생 연도(알면) |
+| `profile.selected`, `profile.lang` | 근로계약을 받았음(선발됨). 알림을 멈춥니다 / 언어 |
+| `industry.manufacturing`, `.construction`, `.agriculture`, `.fishery`, `.service` | 제조업 / 건설업 / 농축산업 / 어업 / 서비스업 (020 `Industry`) |
+| `label.expiry` | 명부 효력 만료 |
+| `home.empty` | 지금 열린 공지가 없습니다. 새 공지가 뜨면 봇이 알려 드립니다 |
+| `status.eligible`, `status.not_eligible`, `status.needs_check` | 공지 조건에 맞음 / 공지 조건에 맞지 않음 / 확인이 필요함 |
+| `notice.deadline`, `notice.upcoming`, `notice.closed` | 마감 {date} / {date}부터 접수 / 마감됨 |
+| `notice.documents` | 필요 서류(접수는 본인이 공지에 적힌 곳에 직접 냅니다) |
+| `notice.calendar`, `notice.calendar_sent` | 마감을 캘린더에 넣기 / 봇 대화로 캘린더 파일을 보냈습니다 |
+| `cond.row` | 기준 {threshold} · 내 값 {user_value} |
+| `hint.add_field`, `hint.inferred` | 내 정보에 '{field}'를 넣으면 확정됩니다 / 공지에 기준이 없어 추정한 조건입니다 |
+| `selfreport.question`, `.yes`, `.no`, `.unknown` | 이 공지의 명단에 내 이름이 있나요? / 있음 / 없음 / 모름 |
+| `notify.enable` | 봇 알림 받기 |
+| `fraud.entry`, `fraud.body` | 선발을 돕겠다며 돈을 요구받았나요? / 이주청은 선발에 제3자가 끼지 않으며 돈을 요구하는 사람은 사기라고 밝혔습니다. 아래 경로로 신고하세요 |
+
+### 3.5 사기 대응 상수 (`web/src/content/fraud.ts`, v4 [13]·[16]·[23]에서 2026-12-04 확인)
+| 항목 | 값 |
+|---|---|
+| 공식 입장 인용(영어 원문 그대로) | "No third parties are involved in this process." / "Individuals who demand money and promise to assist with selection are fraudsters." |
+| 출처 | `https://gov.uz/en/migration/news/view/121707` |
+| 반부패 신고 | 텔레그램 `@anticor_migrationbot`(`https://t.me/anticor_migrationbot`), 메일 `anticorruption@migration.uz` |
+| 콜센터 | 1282 (월~금 9:00~13:00, 14:00~18:00), `https://gov.uz/en/migration/contacts` |
+| 허가 사설 고용기관 명부 | `https://gov.uz/en/migration/activity_page/xususiy-bandlik-agentliklari_` |
 
 ## 4. 예외·폴백·보안 경계
 
