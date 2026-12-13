@@ -211,3 +211,65 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 - 기준일은 전역 값이라(000 DT-000-8) 시연 중에는 모든 사용자에게 같은 기준일이 걸린다. 시연 배포에는 시연 계정만 프로필을 두는 것으로 한다([Q5](#7-열린-질문)).
 - `[DEMO]` 공지는 늘 `[DEMO]` 표시와 이주청 뉴스 목록 링크로 보이고(DT-000-15), 실제 공지의 날짜를 바꾼 픽스처를 만들지 않는다([constitution](../constitution.md) 5, [ADR-0003](../decisions/0003-demo-clock.md)).
 - 관리자 화면·대시보드 문구에 선발·접수를 대신한다는 표현을 쓰지 않는다([constitution](../constitution.md) 4) `[manual]`.
+
+## 5. 수락 기준
+[시연 시나리오](../demo/scenario-2027-07-04.md)의 장면 0~4와 순서대로 1:1이다. 시연 계정은 D·E·H(시나리오 §2, 모두 `manufacturing`, `dm_status=allowed`)다: D 등록 2026-09·85점·1998년생(`uz`), E 등록 2026-02·85점·1995년생(`ko`, 관리자 겸함), H 등록 2026-07·82점·1997년생(`ru`). 텔레그램은 가짜 HTTP 서버, `RealClock`은 고정 시각으로 시험한다.
+- **AC-050-1** 초기화는 시연 모드에서만, 시연 데이터만 지운다 (장면 0)
+  - Given `govuz:229236`의 판과 `[DEMO]` 공지 `demo:welding-2027`의 판·발송 기록, D·E·H의 프로필이 있고, `DEMO_TELEGRAM_IDS`=D·E·H다
+  - When `clock_source=system`일 때 `POST /admin/demo/reset`을 부르고, `PUT /admin/clock {"date":"2027-07-04"}` 뒤 다시 부르고, `pipeline`이 도는 중에 한 번 더 부른다
+  - Then 첫 호출은 409 `demo_mode_required`, 셋째는 409 `job_running`이고 둘 다 아무것도 지우지 않는다. 둘째는 200이고 `demo:welding-2027`의 모든 행과 D·E·H의 프로필·판정·`sent_alerts`가 없으며, `govuz:229236`의 판, D·E·H의 `bot_contacts`, `job_runs`는 그대로다. 이어 `demo_open`을 다시 돌리면 `demo:welding-2027` 1판이 새로 생긴다
+- **AC-050-2** 실제 2026 공지 리플레이가 저장된 기록 그대로 보인다 (장면 1)
+  - Given AC-050-1 뒤라 프로필이 있는 시연 계정이 없다
+  - When 관리자가 `replay_2026` 프리셋을 누르고 끝난 뒤 두 공지의 판단 과정과 대시보드를 연다
+  - Then `job_runs` 2행이 `succeeded`, `business_date=2026-10-08`, `request.mode=snapshot`·`llm=recorded`이고 네트워크·LLM 호출은 0번이다. `govuz:229236` 판단 과정은 유효 판 `passed`, `run.extraction_source=recorded`, `failed`·`dropped`인 `QuoteCheck`가 없고, `rules_input`이 [fixtures/expected/229236.extraction.json](../../fixtures/expected/229236.extraction.json)의 `rules_input`과 같다(`open_on=2026-10-06`, `deadline=2026-10-23`). 231352도 같은 방식으로 맞다. 대시보드 두 행은 `active`, 출처 표시 `[CACHED] 2026-12-13 12:44`, `phase=open`, `days_left` 15·10이고 `notify_report.sent=0`이다
+- **AC-050-3** `[DEMO]` 공지가 대상자에게만 같은 날 간다 (장면 2)
+  - Given 기준일 2027-07-04, D·E·H가 프로필을 넣었다
+  - When 관리자가 `demo_open` 프리셋을 누른다
+  - Then 1판은 `passed`, `open_on=2027-07-04`, `deadline=2027-07-14`이고, `sendMessage`는 D와 H에게 1번씩(`new_notice`, 첫 줄 `[DEMO]`, 끝 "시연 기준일: 2027-07-04" 문구), E에게 0번이다. 그 `job_runs` 행의 `notify_report.sent=2`이고, 대시보드 행은 `active`, `counts`={eligible 1, needs_check 1, not_eligible 1}, `reach`={targets 2, reached 2, not_sent 0}, `first_sent_on=2027-07-04`, `lag_days=0`, `days_left=10`이다
+- **AC-050-4** 미니앱의 개인 이유와 판단 과정의 집계가 같은 판정을 보인다 (장면 3)
+  - Given AC-050-3 뒤
+  - When D·E·H가 `GET /opportunities`를 부르고, H가 `PUT /me/profile`로 `expiry_date_exact=2028-07-20`을 넣고, 관리자가 `demo:welding-2027` 판단 과정과 대시보드를 열고, D가 `GET /admin/dashboard`를 부른다
+  - Then D는 `eligible`, E는 `not_eligible`(`validity_too_short`), H는 처음 `needs_check`(`validity_boundary_month`, 기준값 2028-07-15)이고 정확한 만료일 뒤 `eligible`이다. 판단 과정은 인용 `window`·`conditions[0..3]`·`documents[0..2]`·`deadline_may_change`·`submit_where`가 모두 `passed`이고, `eligibility.counts`={eligible 2, needs_check 0, not_eligible 1}, `validity_after` 조건은 `pass` 2·`fail` 1(`codes={"validity_too_short":1}`)이다. 두 관리자 응답 JSON에 D·E·H의 telegram user id와 등록 연·월이 없다. D는 403 `admin_forbidden`을 받는다
+- **AC-050-5** 마감 변경은 알리고, 지어낸 날짜는 보류한다 (장면 4)
+  - Given AC-050-4 뒤
+  - When 관리자가 `demo_change`를, 이어 `demo_fabricated`를 누른다
+  - Then 2판은 `passed`·유효 판, `NoticeEvent` `deadline_changed`(2027-07-14 → 2027-07-20)가 1건이고 D·H는 `deadline_changed`를 1번씩, E는 0번 받는다. 3판은 `held`(`window`, `quote_not_found`)이고 `current_version=2`, `latest_version=3`, 대시보드 행은 `active_with_held`·`latest_reason_codes=["quote_not_found"]`이며 새 `sendMessage`·`NoticeEvent`는 0이다. 판단 과정은 3·2·1판 순서로 보인다
+
+## 6. 테스트 매핑
+| ID | 테스트 |
+|---|---|
+| DT-050-1~4 | `backend/tests/admin/test_trace.py::test_quote_check_result` (parametrize) |
+| DT-050-5~9 | `backend/tests/admin/test_dashboard.py::test_notice_state` (parametrize) |
+| DT-050-10~15 | `backend/tests/admin/test_dashboard.py::test_reach_counts` (parametrize) |
+| DT-050-16~19 | `backend/tests/admin/test_dashboard.py::test_run_display_status` (parametrize) |
+| DT-050-20~22 | `backend/tests/admin/test_demo_reset.py::test_reset_guard` (parametrize) |
+| AC-050-1 | `backend/tests/admin/test_demo_reset.py::test_reset_scope_and_repeat` |
+| AC-050-2 | `backend/tests/demo/test_scenario.py::test_scene1_replay` |
+| AC-050-3 | `backend/tests/demo/test_scenario.py::test_scene2_demo_open` |
+| AC-050-4 | `backend/tests/demo/test_scenario.py::test_scene3_reasons_match_trace`, vitest `AC-050-4 admin forbidden` |
+| AC-050-5 | `backend/tests/demo/test_scenario.py::test_scene4_change_and_fabricated` |
+| REQ-050-11·19 | `test_dashboard.py::test_no_personal_values`, `test_demo_reset.py::test_keeps_real_notices` |
+| REQ-050-12·16 | `backend/tests/jobs/test_job_runs.py::test_run_row_lifecycle`, vitest `REQ-050-16 preset stops on failure` |
+| REQ-050-20·21 | `backend/tests/demo/test_fixtures.py::test_demo_fixtures_parse_and_quotes` (`-fabricated` 예외 포함) |
+
+## 7. 열린 질문
+- [Q1] 000 담당자가 고칠 것: §3.3 표에 `GET /admin/notices/{id}/trace`·`POST /admin/demo/reset`과 오류 코드 `demo_mode_required`, §3.5에 `DEMO_TELEGRAM_IDS`. 또 000 REQ-000-17·030 REQ-030-9가 말하는 '작업 기록'을 이 spec의 `job_runs`(REQ-050-12)로 보고 000으로 옮길지 정한다.
+- [Q2] 010 담당자에게: `extraction_runs`에 `run_id`·`version` 열이 있어야 한다(REQ-050-13). `PipelineRunRequest.path`가 공지 디렉터리 하나인지 그 위 디렉터리(여러 공지)인지 010 §3.1이 분명하지 않다. 하나로 가정해 `replay_2026`이 작업을 두 번 부른다. 이슈 없는 보류 이유 코드(`too_long`·`no_conditions` 등)를 `notice_versions`에 저장하는 칸도 필요하다.
+- [Q3] `[DEMO]` 공지의 `source_url`인 이주청 영어 뉴스 목록 URL을 아직 확인하지 않았다(000 Q5, 010 Q1). 시나리오의 `meta.json`은 자리표시로 두고, 확인되면 채운다.
+- [Q4] 리플레이의 `[CACHED]` 시각은 스냅샷을 받은 2026-12-13이라 기준일 2026-10-08보다 늦다(T07-Q9). 원문을 바꾸지 않는 원칙(constitution 5)대로 그대로 보이고 발표에서 말로 설명하기로 제안한다. `[REPLAY]` 표시를 따로 둘지는 000 Q4와 같이 사용자가 정한다.
+- [Q5] 기준일이 전역이라 시연 중 실제 사용자가 있으면 그들에게도 시연 기준일로 판정·알림이 간다. 해커톤 동안은 시연 계정만 프로필을 두는 것으로 하고, 실제 운영과 시연을 함께 할 때 시연용 배포를 따로 둘지 사용자가 정한다.
+- [Q6] 시연 시간에 `pipeline`·`remind` cron을 꺼 두는 방법(GitHub Actions 워크플로 끄기)과, 끄는 것을 잊었을 때 막는 장치가 필요한지 정한다. `health` cron은 켜 둔다.
+- [Q7] 000 Q3의 답으로, 이주청 역할은 팀원 1명이 노트북의 텔레그램 데스크톱에서 관리자 화면을 여는 것으로 제안한다(그 계정을 `ADMIN_TELEGRAM_IDS`에 넣고 페르소나 E를 겸함). 텔레그램 데스크톱에서 미니앱 initData가 휴대폰과 같게 오는지 세팅할 때 확인한다.
+- [Q8] 관리자 화면은 UI 키 6개만 쓰고 이유 코드·필드 이름을 영어 계약 값 그대로 보인다(REQ-050-15). 청중(이주청·우즈벡 심사위원)에게 충분한지, 040의 UI 키 한도 계산에 6개를 넣는지 040 담당자와 정한다.
+- [Q9] 리플레이 기대값은 T07-Q1~Q3 결정 전이다. 장면 1에서 "판정이 기대값과 맞다"고 말하는 근거는 CI의 리플레이 테스트이고, 무대에서는 판단 과정의 추출·검증 값만 보인다. 결정이 바뀌면 `fixtures/expected/`와 시나리오의 말을 같이 고친다.
+- [Q10] 녹화 `llm.json`은 실제 Qwen 출력이 아니라 사람이 손으로 쓴 것이다(fixtures/README §1.2). 화면에 `recorded`로 보이지만, 질의응답에서 `llm=live`로 `[DEMO]` 픽스처를 실제 Qwen에 보내는 장면을 넣을지 정한다. 결과가 녹화본과 다르면 `held`가 될 수 있다.
+- [Q11] 초기화는 지우는 동작이라 시연 모드·`DEMO_TELEGRAM_IDS`로만 막았다. 이 정도 막음으로 충분한지 사용자가 정한다.
+- [Q12] 제안값: 작업 `abandoned` 30분, 프리셋 3초 간격·5분 한도, 최근 실행 10개, 관리자 UI 키 6개.
+- [Q13] `[DEMO]` 공지 내용(용접 훈련 선발, 날짜, 조건)은 시연을 위해 지어낸 것이고 실제 2027 계획과 상관없다. 제목에 `FICTIONAL NOTICE`를 넣고 본문 밖에 가상 공지 문장을 둔 것으로 오해를 막는 데 충분한지 사용자가 확인한다.
+- [Q14] 용어집에 넣을 말(우즈벡어·러시아어는 모름): 판단 과정 `trace`, 인용 확인 `quote_check`, 대상자 `target`, 도달 `reached`, 게시→알림 지연 `lag_days`, 작업 실행 기록 `job_run`, 시연 프리셋 `demo_preset`, 시연 초기화 `demo_reset`, 시연 계정 `demo_account`.
+
+## 8. 변경 이력
+| 날짜 | 상태 | 내용 | 영향 ID |
+|---|---|---|---|
+| 2026-12-12 | Draft | 뼈대 생성 | |
+| 2026-12-13 | Draft | 본문 작성 (coder(Claude)): 판단 과정 `NoticeTrace`·인용 확인, 대시보드 `NoticeStat`·도달 집계·게시→알림 지연, `job_runs`, 시연 프리셋, 시연 초기화, `[DEMO]` 픽스처 요건, 시나리오 장면과 1:1인 수락 기준 | REQ-050-1~21, DT-050-1~22, AC-050-1~5 |
