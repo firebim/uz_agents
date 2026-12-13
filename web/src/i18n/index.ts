@@ -46,8 +46,10 @@ export function pickLanguage(languageCode: string | null | undefined): Lang {
   return (UI_LANGUAGES as readonly string[]).includes(base) ? (base as Lang) : "uz";
 }
 
-const options = (lng: Lang) => ({
-  resources: RESOURCES,
+type Resources = Record<Lang, { translation: object }>;
+
+const options = (lng: Lang, resources: Resources = RESOURCES) => ({
+  resources,
   lng,
   fallbackLng: ["uz", "ko"],
   returnEmptyString: false,
@@ -60,9 +62,9 @@ const options = (lng: Lang) => ({
  * Create an i18next instance (tests use one per render). Missing or empty values fall
  * back to uz, then ko, then the key name (000 REQ-000-22). Placeholders use `{name}`.
  */
-export function createI18n(lng: Lang = "uz"): I18n {
+export function createI18n(lng: Lang = "uz", resources?: Resources): I18n {
   const instance = i18n.createInstance();
-  void instance.use(initReactI18next).init(options(lng));
+  void instance.use(initReactI18next).init(options(lng, resources));
   return instance;
 }
 

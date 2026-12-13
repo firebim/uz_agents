@@ -201,6 +201,14 @@ export async function click(el: Element | null): Promise<void> {
   await settle();
 }
 
+/** Run a side effect (e.g. a Telegram BackButton press) inside act, then settle. */
+export async function run(fn: () => void): Promise<void> {
+  await act(async () => {
+    fn();
+  });
+  await settle();
+}
+
 export async function changeValue(el: Element | null, value: string): Promise<void> {
   if (!el) throw new Error("changeValue: element not found");
   const isSelect = el instanceof HTMLSelectElement;
