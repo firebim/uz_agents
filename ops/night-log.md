@@ -68,3 +68,7 @@
 | 2026-12-14 21:13 | T-17 | 리뷰 2회차 요청 | coder-t-17(e843706) R1~R4·S1~S4 수정 완료: pytest 812 passed, ruff ok, vitest 87 passed |
 | 2026-12-14 21:16 | T-17 | 리뷰 2회차 PASS · 병합·회귀 통과 | ops/reviews/T-17-r2.md, 메인 회귀 812 pytest+ruff+87 vitest+web build 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 25% / 5시간 83%) |
 | 2026-12-14 21:16 | T-16 | 리뷰 1회차 요청 | reviewer /clear 후 ops/reviews/T-16-r1.md 요청 (coder-t-16 31c99ac, pytest 773 passed, ruff ok, vitest 97 passed, web build ok) |
+| 2026-12-14 21:25 | T-16 | 리뷰 1회차 FIX | R1(app.jobs.pipeline·remind 모듈 진입점 배선)·S1~S5 수정 요청 (ops/reviews/T-16-r1.md, Gemini 주간 23% / 5시간 73%) |
+| 2026-12-14 21:33 | T-16 | 리뷰 2회차 요청 | coder-t-16(c5d018e) R1·S1~S5 수정 완료: pytest 776 passed, ruff ok, vitest 99 passed, web build ok |
+| 2026-12-14 21:35 | T-16 | 리뷰 2회차 PASS · 병합·최종 회귀 통과 | ops/reviews/T-16-r2.md, 메인 전체 회귀 863 pytest+ruff+contracts+104 vitest+web build(가드 포함) 통과, 워크트리·브랜치 정리 완료 (Gemini 주간 22% / 5시간 69%) |
+| 2026-12-14 21:36 | - | 1단계 전체 완료 종료 (§7-1) | T-10~T-17 8/8 전원 리뷰 PASS 및 병합 완료, ops/morning-report-2026-12-14.md 최종 갱신 및 ops/DONE 생성 |

@@ -135,4 +135,15 @@
 5. **`vite.config.ts`의 `command === "build"` 전용 `VITE_API_BASE_URL` 가드 (`REQ-000-27`)**
    - **이유:** `vitest`와 `vite dev`는 `command === "serve"`로 설정을 읽으므로 로컬 테스트를 깨뜨리지 않으면서 실제 프로덕션 빌드에서만 `VITE_API_BASE_URL` 누락·공백을 변수 이름만 로그하고 실패시킨다.
 
-*(T-16 구현 중 나오는 기술 트레이드오프는 병합 시 아래에 자동 누적된다.)*
+### T-16: 판단 과정·대시보드·프리셋·시연 초기화 & 앱 전체 통합 배선 (`31c99ac`, `c5d018e`)
+1. **`tracked()` 데코레이터/래퍼 기반 `job_runs` 수명주기 + 모듈 진입점 단일 위임 (`jobs/__init__.py`, `jobs/__main__.py`, `jobs/pipeline.py`, `jobs/remind.py`, T-16 r1 R1)**
+   - **이유:** `core/locks.py:run_job_cli`를 건드리지 않고 작업 함수를 `tracked()`로 감싸면, 잠금 획득에 성공한 실행만 `job_runs` 행을 남기므로 잠금 경합(409)·`demo_mode` 스킵 시 행이 남지 않는 규칙(`REQ-050-12`)이 API·CLI 공통 경로에서 자동으로 보장된다. 또한 `python -m app.jobs.pipeline`·`python -m app.jobs.remind`(T-17 워크플로 호출 대상)가 의존성 미주입 시 `app.jobs.__main__.run_job`으로 지연 위임하도록 통합해 테이블 생성·알림 설정 사전 검증(`REQ-030-22`)·판정/알림 훅·`abandoned` 마감 경로를 중복 없이 일원화했다.
+   - **대안:** 각 모듈에 테이블 생성·추적 로직을 중복 배선(유지보수 분기 위험) 또는 `run_job_cli`에 050 스키마 의존성 추가(코어 인프라 계층 역전).
+2. **`NotifyReport`를 010 `PipelineReport` 변경 없이 실행별 클로저 훅으로 수집 (`jobs/__init__.py`)**
+   - **이유:** 010 소유의 `PipelineReport` 시그니처를 바꾸지 않고 030 알림 집계를 `job_runs`에 남기며, 일부 공지 실패(`PipelineNoticeError`) 시에도 예외 객체에 `report`를 실어 커밋된 공지 목록과 이슈 전체가 `job_runs`에 보존되게 했다(T-16 r1 S3).
+3. **시연 초기화에 전용 락 대신 `pipeline`+`remind` 이중 advisory lock 사용 (`api/admin_store.py`)**
+   - **이유:** 초기화 전용 락만 두면 실행 중인 cron 작업과 초기화가 동시에 겹칠 수 있다. 기존 두 작업 잠금을 모두 잡고 한 트랜잭션(`engine.begin()`)에서 삭제하며, 삭제 전 `demo_users` 대상 집합을 먼저 수집해 `users_reset` 정확도를 보장했다(T-16 r1 S2).
+4. **관리자 미니앱 분리(`adminApi.ts` + `AdminApp` lazy chunk 16.5 kB) 및 순수 집계 함수 분리 (`web/src/pages/admin/`, `api/admin_store.py`)**
+   - **이유:** 사용자 미니앱 번들·43키(`UI_KEYS`) 계약을 건드리지 않고 `/admin` 코드를 별도 지연 청크로 분리했다. 프리셋 폴링(3초/5분 타임아웃)은 브라우저 시계 대신 주입 가능한 타이머로 구현해 가상 시간 단위 테스트가 가능하게 했고, `QuoteCheck`·`NoticeStat`·`ReachStat` 규칙도 DB 조회와 분리된 순수 함수로 결정표 행마다 검증했다.
+
+*(1단계 `T-10`~`T-17` 전체 구현 결정 누적 완료 — 2026-12-14)*
