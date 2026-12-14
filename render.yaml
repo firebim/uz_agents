@@ -1,0 +1,52 @@
+# Render Blueprint for the API + bot webhook (000 §3.1: one free service in Frankfurt).
+# Values are set in the Render dashboard only (sync: false). This file holds names only
+# (000 §3.5 API column, REQ-000-25). RENDER_GIT_COMMIT is provided by Render and becomes
+# HealthResponse.version.
+services:
+  - type: web
+    name: uz-agents-api
+    runtime: python
+    region: frankfurt
+    plan: free
+    rootDir: backend
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --frozen --no-dev uvicorn app.main:create_app --factory --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false
+      - key: DEMO_TELEGRAM_IDS
+        sync: false
+      - key: APP_ENV
+        sync: false
+      - key: CLOCK_TODAY
+        sync: false
+      - key: ALLOW_MOCK_AUTH
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: MINIAPP_URL
+        sync: false
+      - key: API_BASE_URL
+        sync: false
+      - key: NOTIFIER_MODE
+        sync: false
+      - key: TELEGRAM_CHANNEL_MAP
+        sync: false
+      - key: TELEGRAM_MINIAPP_LINK
+        sync: false

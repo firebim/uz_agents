@@ -1,0 +1,33 @@
+# 000 REQ-000-12·14: keep Render (15 min idle sleep) and Supabase (7 day idle pause) awake.
+# /health runs a real DB query. Times are UTC.
+name: health
+
+on:
+  schedule:
+    - cron: "*/14 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: health
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: GET /health
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+        run: |
+          if [ -z "${API_BASE_URL// /}" ]; then
+            echo "::error::API_BASE_URL is not set"
+            exit 1
+          fi
+          # A cold Render instance takes about a minute to wake: retry before failing.
+          curl --fail-with-body --silent --show-error \
+            --max-time 100 --retry 3 --retry-delay 15 --retry-all-errors \
+            "${API_BASE_URL%/}/health"

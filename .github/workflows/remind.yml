@@ -1,0 +1,58 @@
+# 000 REQ-000-17: the `remind` job runs here as a CLI on the runner (not over HTTP), so it
+# runs whether or not Render is asleep. Schedule: 04 UTC = Tashkent 09.
+# Scheduled runs never pass --allow-demo: while demo_mode is on the CLI skips and exits 0
+# (050). A manual run may opt in with the allow_demo input.
+name: remind
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      allow_demo:
+        description: "Run even while demo_mode is on (--allow-demo)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-remind
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 000 §3.5 CLI column. Values live in GitHub Secrets only (REQ-000-25).
+      APP_ENV: ${{ secrets.APP_ENV }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_MODEL: ${{ secrets.LLM_MODEL }}
+      MINIAPP_URL: ${{ secrets.MINIAPP_URL }}
+      API_BASE_URL: ${{ secrets.API_BASE_URL }}
+      CLOCK_TODAY: ${{ secrets.CLOCK_TODAY }}
+      NOTIFIER_MODE: ${{ secrets.NOTIFIER_MODE }}
+      TELEGRAM_CHANNEL_MAP: ${{ secrets.TELEGRAM_CHANNEL_MAP }}
+      TELEGRAM_MINIAPP_LINK: ${{ secrets.TELEGRAM_MINIAPP_LINK }}
+      GIT_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install
+        run: uv sync --directory backend --frozen --no-dev
+      - name: Run remind
+        env:
+          ALLOW_DEMO: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_demo }}
+        run: |
+          args=(remind)
+          if [ "$ALLOW_DEMO" = "true" ]; then args+=(--allow-demo); fi
+          uv run --directory backend --frozen --no-dev python -m app.jobs "${args[@]}"
