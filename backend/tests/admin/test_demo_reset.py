@@ -19,7 +19,7 @@ from app.ingest.store import (
 )
 from app.jobs.job_runs import JobRunRow
 from app.notify.store import BotContactRow, ChannelPostRow, SentAlertRow
-from tests.admin.world import D, E, H, OTHER, REAL_NOW, World
+from tests.admin.world import OTHER, REAL_NOW, D, E, H, World
 
 DEMO_ID = "demo:welding-2027"
 REAL_ID = "govuz:229236"
