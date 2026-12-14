@@ -1,0 +1,45 @@
+{
+  "start": {
+    "welcome": ""
+  },
+  "help": {
+    "only_alerts": ""
+  },
+  "alert": {
+    "new_notice": "",
+    "deadline_d7": "",
+    "deadline_d2": "",
+    "deadline_changed": "",
+    "expiry_90d": ""
+  },
+  "status": {
+    "eligible": "",
+    "needs_check": ""
+  },
+  "line": {
+    "opens_on": "",
+    "deadline": "",
+    "deadline_unknown": "",
+    "deadline_changed": "",
+    "expiry": "",
+    "source": ""
+  },
+  "word": {
+    "none": ""
+  },
+  "footer": {
+    "no_brokerage": "",
+    "demo_clock": ""
+  },
+  "channel": {
+    "intro": "",
+    "expiry_intro": ""
+  },
+  "button": {
+    "open_notice": "",
+    "open_app": ""
+  },
+  "calendar": {
+    "caption": ""
+  }
+}

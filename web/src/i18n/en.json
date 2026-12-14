@@ -1,0 +1,85 @@
+{
+  "common": {
+    "waking": "",
+    "retry": "",
+    "save": "",
+    "source_link": ""
+  },
+  "demo": {
+    "clock_banner": ""
+  },
+  "gate": {
+    "open_in_telegram": ""
+  },
+  "error": {
+    "generic": "",
+    "invalid_input": ""
+  },
+  "nav": {
+    "profile": ""
+  },
+  "profile": {
+    "registered_ym": "",
+    "expiry_exact": "",
+    "industry": "",
+    "score": "",
+    "birth_year": "",
+    "selected": "",
+    "lang": ""
+  },
+  "industry": {
+    "manufacturing": "",
+    "construction": "",
+    "agriculture": "",
+    "fishery": "",
+    "service": ""
+  },
+  "label": {
+    "expiry": ""
+  },
+  "home": {
+    "empty": ""
+  },
+  "status": {
+    "eligible": "",
+    "not_eligible": "",
+    "needs_check": ""
+  },
+  "notice": {
+    "deadline": "",
+    "upcoming": "",
+    "closed": "",
+    "may_change": "",
+    "documents": "",
+    "calendar": "",
+    "calendar_sent": ""
+  },
+  "cond": {
+    "row": ""
+  },
+  "hint": {
+    "add_field": "",
+    "inferred": ""
+  },
+  "selfreport": {
+    "question": "",
+    "yes": "",
+    "no": "",
+    "unknown": ""
+  },
+  "notify": {
+    "enable": ""
+  },
+  "fraud": {
+    "entry": "",
+    "body": ""
+  },
+  "admin": {
+    "dashboard": "Dashboard",
+    "trace": "Decision trace",
+    "run": "Run",
+    "reset": "Reset demo data",
+    "confirm_reset": "This deletes the demo notice and the demo accounts' data. Real notices and other users stay. Continue?",
+    "forbidden": "Only administrators can see this page"
+  }
+}

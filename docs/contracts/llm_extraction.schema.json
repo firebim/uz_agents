@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "LlmCondition": {
+      "additionalProperties": false,
+      "description": "One condition as the LLM sees it (010 §3.2). Params not used by ``type`` must be null.",
+      "properties": {
+        "type": {
+          "enum": [
+            "validity_after",
+            "expiring_within_months",
+            "on_list",
+            "birth_year_range",
+            "min_score",
+            "industry",
+            "registration_pending",
+            "other"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "evidence_quote": {
+          "description": "Exact, contiguous quote from the notice body that states this condition.",
+          "title": "Evidence Quote",
+          "type": "string"
+        },
+        "alt_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Conditions sharing the same alt_group string are alternatives (OR).",
+          "title": "Alt Group"
+        },
+        "months": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "validity_after: required, >= 0. expiring_within_months: >= 1 or null if the notice gives no number. Otherwise null.",
+          "title": "Months"
+        },
+        "min_score": {
+          "anyOf": [
+            {
+              "maximum": 200,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "min_score: required EPS-TOPIK score. Otherwise null.",
+          "title": "Min Score"
+        },
+        "industries": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "manufacturing",
+                  "construction",
+                  "agriculture",
+                  "fishery",
+                  "service"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "industry: required, at least one. Otherwise null.",
+          "title": "Industries"
+        }
+      },
+      "required": [
+        "type",
+        "evidence_quote",
+        "alt_group",
+        "months",
+        "min_score",
+        "industries"
+      ],
+      "title": "LlmCondition",
+      "type": "object"
+    },
+    "LlmDocument": {
+      "additionalProperties": false,
+      "description": "A required document, as an exact quote.",
+      "properties": {
+        "quote": {
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "title": "LlmDocument",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Structured output requested from the LLM (010 §3.2). No date fields by design.",
+  "properties": {
+    "is_opportunity": {
+      "description": "True if the notice opens an application or document-submission window for SPAS candidates.",
+      "title": "Is Opportunity",
+      "type": "boolean"
+    },
+    "window_quote": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Exact quote stating the application window or deadline.",
+      "title": "Window Quote"
+    },
+    "deadline_may_change_quote": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Exact quote saying the schedule may change, or null.",
+      "title": "Deadline May Change Quote"
+    },
+    "submit_where_quote": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Exact quote saying where to submit documents, or null.",
+      "title": "Submit Where Quote"
+    },
+    "conditions": {
+      "items": {
+        "$ref": "#/$defs/LlmCondition"
+      },
+      "maxItems": 10,
+      "title": "Conditions",
+      "type": "array"
+    },
+    "documents": {
+      "items": {
+        "$ref": "#/$defs/LlmDocument"
+      },
+      "maxItems": 15,
+      "title": "Documents",
+      "type": "array"
+    }
+  },
+  "required": [
+    "is_opportunity",
+    "window_quote",
+    "deadline_may_change_quote",
+    "submit_where_quote",
+    "conditions",
+    "documents"
+  ],
+  "title": "LlmExtraction",
+  "type": "object"
+}

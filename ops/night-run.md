@@ -17,7 +17,7 @@
 
 ## 3. 자정 시작 절차 (2026-12-14 00:00 KST)
 1. `ops/DONE` 삭제(`ops/STOP` 있으면 즉시 중단).
-2. `agy usage` 확인(Gemini 주간 30% 미만이면 중단) 후 `ops/night-log.md`에 1단계 시작 기록.
+2. `agy usage` 확인(Gemini 주간 10% 미만이면 중단) 후 `ops/night-log.md`에 1단계 시작 기록.
 3. `main`에서 `git checkout -b night/2026-12-14 main` 생성.
 4. `reviewer`(`w7:p2`) 컨텍스트를 `/clear`로 비움.
 5. `w7:p3`에서 `& 'C:\Program Files\Git\bin\bash.exe' ops/watchdog.sh`로 watchdog 재가동(`bash`는 WSL로 연결되므로 반드시 Git Bash 경로 사용).
@@ -59,7 +59,7 @@
      git worktree remove .worktrees/T-1x
      git branch -d task/T-1x
      ```
-   - `docs/tasks.md` 상태를 `완료 (리뷰 PASS)`(또는 `사용자 확인 필요`)로 바꾸고 `ops/night-log.md`에 한 줄 적고 커밋한다.
+   - `docs/tasks.md` 상태를 `완료 (리뷰 PASS)`(또는 `사용자 확인 필요`)로 바꾸고 `ops/night-log.md`에 한 줄 적으며, 코더가 보고한 주요 설계·기술 트레이드오프(선택·이유·대안)를 `docs/decisions/0005-implementation-decisions.md`에 누적한 뒤 커밋한다.
 6. 1로 돌아간다. 할 일이 없고 진행 중 작업만 있으면 백그라운드 `--wait` 알림을 기다린다.
 
 - 이번 밤의 배치: 워크스페이스 `w7`, `orch` = `w7:p1`, `reviewer` = `w7:p2`, `watchdog` = `w7:p3`. 코더 pane은 `w7:p2` 아래로 나눈다.
@@ -73,7 +73,7 @@
 - 모든 날짜 계산은 주입된 Clock(BusinessClock / RealClock)만 쓰고 date.today()·datetime.now()·Date.now()·new Date()를 직접 부르지 않는다.
 - backend/app/rules/는 backend/app/llm/·DB·Clock을 import하지 않는다. 비밀값은 코드·테스트·커밋에 넣지 않는다.
 - 테스트를 반드시 작성하고 spec ID를 단다(pytest: @pytest.mark.spec("DT-..."), vitest: 테스트 이름에 ID 포함). 외부 API(gov.uz, Qwen, Telegram)는 mock·로컬 픽스처만 쓴다.
-- 큰 단계마다 "T-1x: wip ..." 커밋을 남긴다. 최종 커밋 전 반드시 워크트리 안에서 pytest / ruff / vitest(PowerShell에서는 npm.cmd 사용)를 실행해 모두 통과함을 확인하고 영문 커밋("T-1x: ...")으로 마무리한다(push 금지).
+- 큰 단계마다 "T-1x: wip ..." 커밋을 남긴다. 최종 커밋 전 반드시 워크트리 안에서 pytest / ruff / vitest(PowerShell에서는 npm.cmd 사용)를 실행해 모두 통과함을 확인하고 영문 커밋("T-1x: ...")으로 마무리한다(push 금지). 최종 커밋 본문과 완료 요약에는 구현 중 내린 주요 기술 선택과 이유(트레이드오프·대안)를 짧게 남긴다.
 - 리뷰 파일(C:/Users/guszh/uz_agents/ops/reviews/T-1x-rN.md)을 받으면 지적마다 고치고 테스트를 다시 통과시킨 뒤 커밋한다.
 ```
 
@@ -87,7 +87,7 @@
 ## 7. 멈춤 조건 (하나라도 해당하면 멈춤)
 1. `T-10`~`T-17`이 모두 `완료 (리뷰 PASS)` 또는 `사용자 확인 필요`.
 2. 남은 `할 일`이 모두 `사용자 확인 필요`인 작업에 의존해 시작할 수 없음.
-3. `agy usage`에서 Gemini 주간 잔량이 **30% 미만**.
+3. `agy usage`에서 Gemini 주간 잔량이 **10% 미만**.
 4. `ops/STOP` 파일이 있음(사용자가 수동으로 멈출 때).
 
 멈출 때는 진행 중인 코더가 끝나기를 기다렸다가 정리하고, 남은 워크트리가 없게 한다(충돌로 남긴 것은 예외, 보고서에 적음).
@@ -104,5 +104,5 @@
 - Gemini 5시간 잔량 ≤ 3% → 초기화 시각 + 2분까지 대기 후 `orch` 재개.
 - Claude 코더 한도 감지 → 30분마다 재개 프롬프트(워크트리·pane 유지).
 - `orch` idle/done → 10분마다 재개 프롬프트.
-- Gemini 주간 잔량 < 30% → §7-3 멈춤 조건으로 정리·종료.
+- Gemini 주간 잔량 < 10% → §7-3 멈춤 조건으로 정리·종료.
 - `blocked` → 답하지 않고 로그 기록.

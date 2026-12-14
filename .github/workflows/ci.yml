@@ -1,0 +1,58 @@
+# 000 §3.6: every push and PR runs ruff, pytest (incl. spec ID traceability, forbidden
+# calls, i18n keys), the docs/contracts/ snapshot check, vitest and the mini app build.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install
+        run: uv sync --directory backend --frozen
+      - name: Ruff
+        run: uv run --directory backend --frozen ruff check .
+      - name: Pytest
+        run: uv run --directory backend --frozen pytest
+      - name: Contract snapshots (docs/contracts/, web/src/types/contracts.ts)
+        run: uv run --directory backend --frozen python scripts/contracts.py --check
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Vitest
+        run: npm test
+      - name: Build
+        env:
+          # Public, non-secret placeholder: CI only checks that the bundle builds. The real
+          # value is set in the Cloudflare Pages build settings (000 §3.5).
+          VITE_API_BASE_URL: https://api.example.invalid
+        run: npm run build
