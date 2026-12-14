@@ -17,7 +17,7 @@
 
 ## 3. 자정 시작 절차 (2026-12-14 00:00 KST)
 1. `ops/DONE` 삭제(`ops/STOP` 있으면 즉시 중단).
-2. `agy usage` 확인(Gemini 주간 30% 미만이면 중단) 후 `ops/night-log.md`에 1단계 시작 기록.
+2. `agy usage` 확인(Gemini 주간 10% 미만이면 중단) 후 `ops/night-log.md`에 1단계 시작 기록.
 3. `main`에서 `git checkout -b night/2026-12-14 main` 생성.
 4. `reviewer`(`w7:p2`) 컨텍스트를 `/clear`로 비움.
 5. `w7:p3`에서 `& 'C:\Program Files\Git\bin\bash.exe' ops/watchdog.sh`로 watchdog 재가동(`bash`는 WSL로 연결되므로 반드시 Git Bash 경로 사용).
@@ -87,7 +87,7 @@
 ## 7. 멈춤 조건 (하나라도 해당하면 멈춤)
 1. `T-10`~`T-17`이 모두 `완료 (리뷰 PASS)` 또는 `사용자 확인 필요`.
 2. 남은 `할 일`이 모두 `사용자 확인 필요`인 작업에 의존해 시작할 수 없음.
-3. `agy usage`에서 Gemini 주간 잔량이 **30% 미만**.
+3. `agy usage`에서 Gemini 주간 잔량이 **10% 미만**.
 4. `ops/STOP` 파일이 있음(사용자가 수동으로 멈출 때).
 
 멈출 때는 진행 중인 코더가 끝나기를 기다렸다가 정리하고, 남은 워크트리가 없게 한다(충돌로 남긴 것은 예외, 보고서에 적음).
@@ -104,5 +104,5 @@
 - Gemini 5시간 잔량 ≤ 3% → 초기화 시각 + 2분까지 대기 후 `orch` 재개.
 - Claude 코더 한도 감지 → 30분마다 재개 프롬프트(워크트리·pane 유지).
 - `orch` idle/done → 10분마다 재개 프롬프트.
-- Gemini 주간 잔량 < 30% → §7-3 멈춤 조건으로 정리·종료.
+- Gemini 주간 잔량 < 10% → §7-3 멈춤 조건으로 정리·종료.
 - `blocked` → 답하지 않고 로그 기록.
