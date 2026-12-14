@@ -131,17 +131,21 @@ def _dotted(node: ast.AST) -> str | None:
     return None
 
 
-def _aliases(tree: ast.AST) -> dict[str, str]:
-    """Local name → fully qualified name, for ``datetime`` and ``time`` imports."""
-    out: dict[str, str] = {}
+def _aliases(tree: ast.AST) -> dict[str, set[str]]:
+    """Local name → every fully qualified name it is bound to by an import.
+
+    A name can be bound more than once (``import datetime`` at module level and
+    ``from datetime import datetime`` in a function), so all bindings are kept.
+    """
+    out: dict[str, set[str]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 local = alias.asname or alias.name.split(".")[0]
-                out[local] = alias.name if alias.asname else local
+                out.setdefault(local, set()).add(alias.name if alias.asname else local)
         elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
             for alias in node.names:
-                out[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+                out.setdefault(alias.asname or alias.name, set()).add(f"{node.module}.{alias.name}")
     return out
 
 
@@ -164,10 +168,11 @@ def check_python_source(rel_path: str, source: str) -> list[Violation]:
             head, _, rest = dotted.partition(".")
             if head not in aliases:
                 continue
-            qualified = aliases[head] + (f".{rest}" if rest else "")
-            if qualified in FORBIDDEN_NOW and (node.lineno, qualified) not in seen:
-                seen.add((node.lineno, qualified))
-                found.append(Violation(rel_path, node.lineno, f"{qualified} outside Clock"))
+            for base in sorted(aliases[head]):
+                qualified = base + (f".{rest}" if rest else "")
+                if qualified in FORBIDDEN_NOW and (node.lineno, qualified) not in seen:
+                    seen.add((node.lineno, qualified))
+                    found.append(Violation(rel_path, node.lineno, f"{qualified} outside Clock"))
 
     imports = list(_imported_names(rel_path, tree))
 
@@ -231,14 +236,67 @@ WEB_TELEGRAM = (
 WEB_STORAGE = re.compile(r"\b(localStorage|sessionStorage|CloudStorage)\b")
 
 
+# A ``/`` after one of these (or at the start) opens a regex literal, not a division.
+REGEX_AFTER_CHARS = set("(,=:[!&|?{};+-*%~^")
+REGEX_AFTER_WORDS = frozenset(
+    {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw"}
+    | {"yield", "await"}
+)
+
+
+def _regex_allowed(code_so_far: str) -> bool:
+    """Whether a ``/`` here starts a regex literal (by the previous token)."""
+    before = code_so_far.rstrip()
+    if not before:
+        return True
+    if before[-1] in REGEX_AFTER_CHARS:
+        return True
+    word = re.search(r"[A-Za-z_$][\w$]*$", before)
+    return bool(word) and word.group(0) in REGEX_AFTER_WORDS
+
+
+def _regex_end(source: str, i: int) -> int | None:
+    """End of the regex literal starting at ``source[i] == "/"``, or ``None`` if none on
+    this line (then the ``/`` is treated as a plain character)."""
+    j, in_class = i + 1, False
+    while j < len(source) and source[j] != "\n":
+        c = source[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            m = re.compile(r"[a-z]*").match(source, j + 1)
+            return m.end() if m else j + 1
+        j += 1
+    return None
+
+
 def strip_ts_comments(source: str) -> str:
-    """Blank out ``//`` and ``/* */`` comments, keeping strings and line numbers."""
+    """Blank out ``//`` and ``/* */`` comments, keeping strings and line numbers.
+
+    Heuristic tokenizer, not a parser:
+    - ``'`` and ``"`` strings cannot span lines in JS/TS, so an unmatched quote (an
+      apostrophe in JSX text such as ``Don't``) only affects the rest of its own line.
+    - Regex literals (``/["']/``, ``/\\/\\//``) are recognised from the previous token
+      and copied as they are.
+    - Only an unterminated template literal makes the file unscannable (``ValueError``).
+    """
     out: list[str] = []
     i, n = 0, len(source)
     quote: str | None = None
+    template_start = 0
     while i < n:
         c = source[i]
         if quote:
+            if c == "\n" and quote != "`":
+                quote = None  # unmatched ' or ": ends with the line
+                out.append(c)
+                i += 1
+                continue
             out.append(c)
             if c == "\\" and i + 1 < n:
                 out.append(source[i + 1])
@@ -249,6 +307,7 @@ def strip_ts_comments(source: str) -> str:
             i += 1
         elif c in "\"'`":
             quote = c
+            template_start = i
             out.append(c)
             i += 1
         elif source.startswith("//", i):
@@ -260,13 +319,20 @@ def strip_ts_comments(source: str) -> str:
             end = n if end == -1 else end + 2
             out.append("".join(ch if ch == "\n" else " " for ch in source[i:end]))
             i = end
+        elif c == "/" and _regex_allowed("".join(out[-200:])):
+            end = _regex_end(source, i)
+            if end is None:
+                out.append(c)
+                i += 1
+            else:
+                out.append(source[i:end])
+                i = end
         else:
             out.append(c)
             i += 1
-    if quote:
-        # A quote inside a regex literal can derail this scanner; fail loudly rather than
-        # skip the rest of the file.
-        raise ValueError(f"unterminated {quote} string: cannot scan this file reliably")
+    if quote == "`":
+        line = source.count("\n", 0, template_start) + 1
+        raise ValueError(f"unterminated template literal from line {line}: cannot scan reliably")
     return "".join(out)
 
 
@@ -343,7 +409,8 @@ def test_llm_sdk_only_in_llm_package() -> None:
 
 
 @pytest.mark.spec("REQ-020-1")
-def test_rules_are_pure() -> None:
+def test_rules_pure() -> None:
+    """020 §6 mapping name (REQ-020-1)."""
     hits = _of(backend_violations(), "rules/ imports")
     assert hits == [], _report(hits)
 
@@ -520,5 +587,46 @@ def test_web_comment_stripping_keeps_line_numbers() -> None:
     assert is_web_test_file("lib/clock.test.ts")
     assert is_web_test_file("test/harness.tsx")
     assert not is_web_test_file("lib/clock.ts")
-    with pytest.raises(ValueError):
-        strip_ts_comments("const r = /['x]/; const t = Date.now();")
+
+
+@pytest.mark.spec("REQ-000-7")
+@pytest.mark.parametrize(
+    ("source", "expected_lines"),
+    [
+        # Quotes and slashes inside regex literals do not open strings or comments.
+        ("const r = /['x]/; const t = Date.now();", [1]),
+        ('const r = s.replace(/["\\/]/g, ""); // Date.now() in a comment\nDate.now();', [2]),
+        ("if (/\\/\\//.test(u)) { Date.now(); }", [1]),
+        ("const q = x / 2 / y; Date.now();", [1]),  # division, not a regex
+        ("return /a'b/.test(s) && Date.now();", [1]),
+        # An apostrophe in JSX text spoils at most its own line.
+        ("<p>Don't</p>\nconst t = Date.now();", [2]),
+        ('<p>say "hi</p>\n// Date.now()\nnew Date();', [3]),
+    ],
+)
+def test_web_tokenizer_regex_and_jsx(source: str, expected_lines: list[int]) -> None:
+    hits = check_web_source("pages/X.tsx", source)
+    assert [v.line for v in hits] == expected_lines, hits
+
+
+@pytest.mark.spec("REQ-000-7")
+def test_web_tokenizer_unterminated_template_fails_loudly() -> None:
+    with pytest.raises(ValueError, match="line 2"):
+        strip_ts_comments("const a = 1;\nconst s = `open\nDate.now();")
+
+
+@pytest.mark.spec("REQ-000-7")
+def test_python_name_bound_twice_is_resolved_both_ways() -> None:
+    """``import datetime`` and a later ``from datetime import datetime`` (r1 S1)."""
+    source = (
+        "import datetime\n"
+        "def f():\n"
+        "    from datetime import datetime\n"
+        "    return datetime.now()\n"
+        "x = datetime.date.today()\n"
+    )
+    hits = [(v.line, v.what) for v in check_python_source("app/api/x.py", source)]
+    assert hits == [
+        (4, "datetime.datetime.now outside Clock"),
+        (5, "datetime.date.today outside Clock"),
+    ]

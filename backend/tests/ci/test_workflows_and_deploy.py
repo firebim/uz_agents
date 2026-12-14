@@ -8,11 +8,15 @@ change shows up here instead of in a second hand-kept list.
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+BACKEND = REPO_ROOT / "backend"
+WEB_VITE_CONFIG = REPO_ROOT / "web" / "vite.config.ts"
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 RENDER_YAML = REPO_ROOT / "render.yaml"
 SPEC_000 = REPO_ROOT / "docs" / "specs" / "000-overview.md"
@@ -78,6 +82,11 @@ def workflow(name: str) -> str:
 def code_lines(text: str) -> list[str]:
     """Lines without YAML comments (a ``#`` after whitespace or at line start)."""
     return [re.sub(r"(^|\s)#.*$", "", line).rstrip() for line in text.splitlines()]
+
+
+def cli_modules(text: str) -> list[str]:
+    """The module of every ``python -m <module>`` in a workflow."""
+    return [m.group(1) for ln in code_lines(text) if (m := re.search(r"\bpython -m ([\w.]+)", ln))]
 
 
 def crons(text: str) -> list[str]:
@@ -189,19 +198,58 @@ def test_job_workflows_run_the_cli(job: str) -> None:
     text = workflow(job)
     assert crons(text) == CRONS[job]
     assert re.search(r"^  workflow_dispatch:", text, re.MULTILINE)
-    # The CLI on the runner, not an HTTP call to the API.
-    assert re.search(r"uv run --directory backend [^\n]*python -m app\.jobs ", text)
-    assert re.search(rf"^\s*args=\({job}\)$", text, re.MULTILINE)
+    # The CLI on the runner (the job's own module), not an HTTP call to the API.
+    assert cli_modules(text) == [f"app.jobs.{job}", f"app.jobs.{job}"]
     assert "curl" not in text and "/admin/jobs" not in text
     # --allow-demo only on a manual run that opts in; a scheduled run never passes it.
     allow = env_block(text, 8).get("ALLOW_DEMO", "")
     assert "github.event_name == 'workflow_dispatch'" in allow and "inputs.allow_demo" in allow
-    demo_lines = [ln for ln in code_lines(text) if "--allow-demo" in ln and "description" not in ln]
-    assert demo_lines == ['          if [ "$ALLOW_DEMO" = "true" ]; then args+=(--allow-demo); fi']
+    run = f"uv run --directory backend --frozen --no-dev python -m app.jobs.{job}"
+    block = [ln.strip() for ln in code_lines(text)]
+    start = block.index('if [ "$ALLOW_DEMO" = "true" ]; then')
+    assert block[start : start + 5] == [
+        'if [ "$ALLOW_DEMO" = "true" ]; then',
+        f"{run} --allow-demo",
+        "else",
+        run,
+        "fi",
+    ]
+    demo = [ln for ln in block if "--allow-demo" in ln and "description" not in ln]
+    assert demo == [f"{run} --allow-demo"]
     assert re.search(r"allow_demo:\n(?:\s+.+\n)*?\s+default: false", text)
     assert re.search(
         rf"^concurrency:\n  group: job-{job}\n  cancel-in-progress: false$", text, re.MULTILINE
     )
+
+
+@pytest.mark.spec("REQ-000-17")
+@pytest.mark.parametrize("job", ["pipeline", "remind"])
+def test_job_modules_are_runnable(job: str) -> None:
+    """The module each workflow runs exists and accepts ``--allow-demo`` (r1 R1)."""
+    modules = set(cli_modules(workflow(job)))
+    assert modules == {f"app.jobs.{job}"}
+    proc = subprocess.run(
+        [sys.executable, "-m", f"app.jobs.{job}", "--help"],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "--allow-demo" in proc.stdout
+
+
+@pytest.mark.spec("REQ-000-27")
+def test_vite_build_guard_is_the_web_column() -> None:
+    """``REQUIRED_BUILD_ENV`` in web/vite.config.ts == the ● names of the §3.5 web column."""
+    m = re.search(
+        r"export const REQUIRED_BUILD_ENV = \[([^\]]*)\] as const;", read(WEB_VITE_CONFIG)
+    )
+    assert m, "REQUIRED_BUILD_ENV not found in web/vite.config.ts"
+    guarded = re.findall(r"[\"']([A-Z][A-Z0-9_]*)[\"']", m.group(1))
+    assert len(guarded) == len(set(guarded))
+    assert set(guarded) == names_where("web", ("●",))
 
 
 @pytest.mark.spec("REQ-000-25")

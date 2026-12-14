@@ -53,6 +53,8 @@ jobs:
         env:
           ALLOW_DEMO: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_demo }}
         run: |
-          args=(remind)
-          if [ "$ALLOW_DEMO" = "true" ]; then args+=(--allow-demo); fi
-          uv run --directory backend --frozen --no-dev python -m app.jobs "${args[@]}"
+          if [ "$ALLOW_DEMO" = "true" ]; then
+            uv run --directory backend --frozen --no-dev python -m app.jobs.remind --allow-demo
+          else
+            uv run --directory backend --frozen --no-dev python -m app.jobs.remind
+          fi

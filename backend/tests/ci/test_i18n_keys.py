@@ -3,9 +3,8 @@
 - User keys (leaf keys outside ``admin.*``), union over the four files: at most 50.
 - Admin keys (``admin.*``, 050): at most 6, outside the 50-key limit.
 - ``uz`` and ``ko`` have every key of the union with a non-blank value.
-- ``ru`` and ``en`` have the same user key set as the union; their values may be empty
-  (tasks.md cut order 3: "ru·en keys only"), and those are reported, not failed. A
-  missing ``admin.*`` key in ``ru``/``en`` is reported only (REQ-000-23).
+- ``ru`` and ``en``: a missing or empty key (``admin.*`` or not) is reported, not failed
+  (REQ-000-23, tasks.md cut order 3: "ru·en keys only"). A non-string value fails.
 - ``uz`` is Latin only: no Cyrillic (U+0400–U+04FF) in the mini app or bot messages.
 """
 
@@ -26,7 +25,7 @@ BOT_MESSAGES = REPO_ROOT / "backend" / "app" / "notify" / "messages"
 
 LANGS = ("uz", "ru", "ko", "en")
 COMPLETE_LANGS = ("uz", "ko")  # missing or blank fails
-KEYS_ONLY_LANGS = ("ru", "en")  # same key set, empty value reported
+KEYS_ONLY_LANGS = ("ru", "en")  # missing or empty: reported only
 USER_KEY_LIMIT = 50
 ADMIN_PREFIX = "admin."
 ADMIN_KEY_LIMIT = 6
@@ -88,9 +87,8 @@ def check_i18n(files: Mapping[str, Mapping[str, Any]]) -> I18nCheck:
 
     for lang in KEYS_ONLY_LANGS:
         for key in sorted(union):
-            if key not in leaves[lang]:
-                target = result.report if is_admin(key) else result.errors
-                target.append(f"{lang}: missing {key}")
+            if key not in leaves[lang]:  # REQ-000-23: report only, admin.* or not
+                result.report.append(f"{lang}: missing {key}")
             elif not isinstance(leaves[lang][key], str):
                 result.errors.append(f"{lang}: not a string {key}")
             elif not leaves[lang][key].strip():
@@ -209,16 +207,25 @@ def test_uz_ko_complete_ru_en_keys_only() -> None:
     del node(broken["ko"])[leaf]
     node(broken["ru"])[leaf] = ""  # allowed: reported only
     node(broken["en"])["extra_only_in_en"] = "x"
+    del node(broken["en"])[leaf]
     result = check_i18n(broken)
     extra = f"{group}.extra_only_in_en" if group else "extra_only_in_en"
     assert f"uz: empty {key}" in result.errors
     assert f"ko: missing {key}" in result.errors
-    assert f"ru: missing {extra}" in result.errors  # ru·en must keep the key set
+    assert f"uz: missing {extra}" in result.errors and f"ko: missing {extra}" in result.errors
+    # ru·en gaps, missing or empty, are reported only (REQ-000-23).
+    assert f"ru: missing {extra}" in result.report
     assert f"ru: empty {key}" in result.report
-    assert not any(e.startswith("ru: empty") for e in result.errors)
+    assert f"en: missing {key}" in result.report
+    assert not any(e.startswith(("ru:", "en:")) for e in result.errors)
+    node(broken["ru"])[leaf] = 3
+    assert f"ru: not a string {key}" in check_i18n(broken).errors
 
-    # ru/en missing admin.* is reported only (REQ-000-23); uz/ko missing it fails.
+    # ru/en missing admin.* is reported only; uz/ko missing it fails. ru/en are cleared
+    # first so this holds before and after 050 adds admin.* to all four files (T-16).
     admin = json.loads(json.dumps(files))
+    for lang in LANGS:
+        admin[lang].pop("admin", None)
     admin["uz"]["admin"] = {"run": "Ishga tushirish"}
     admin["ko"]["admin"] = {"run": "실행"}
     result = check_i18n(admin)
