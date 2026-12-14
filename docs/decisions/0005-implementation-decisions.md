@@ -123,4 +123,16 @@
    - **카드 요약 조건 줄(`REQ-040-15` vs `AC-040-1`):** 229236에서 `registration_pending`(`already_registered`, `threshold=null`)이 `validity_after`(`validity_too_short`, `threshold="2027-08-05"`)보다 `condition_id` 사전순으로 앞선다. 첫 코드에 기준값이 없을 때 기준값이 있는 다음 코드 줄을 우선 표시해 스펙을 고치지 않고 `AC-040-1` 기대와 `040 §7 Q4` 범위를 동시에 만족시켰다.
    - **`profile.registered` 키(`040 §2.2` vs `§3.4`):** `§3.4` 43키 표에 없는 `profile.registered` 대신 기존 등록 연·월 키 `profile.registered_ym`을 사용해 미정의 키나 44번째 키 추가를 피했다.
 
-*(T-16 ~ T-17 구현 중 나오는 기술 트레이드오프는 각 작업 병합 시 아래에 자동 누적된다.)*
+### T-17: CI 검사·GitHub Actions·배포 설정 (`82a6e96`, `e843706`)
+1. **금지 호출 검사: 백엔드 AST 다중 별칭 추적 + 프론트 주석 제거 토큰화 (`backend/tests/ci/test_forbidden_calls.py`)**
+   - **이유:** 단순 텍스트 grep은 주석 오탐과 `import datetime as dt`·`default_factory=datetime.now`·함수 내 재바인딩을 놓친다. 백엔드는 Python AST에서 이름당 복수 바인딩(`dict[str, set[str]]`)과 상대 import를 해석하고, 프론트(`web/src/`)는 정규식 리터럴·JSX 아포스트로피를 구분하는 주석 제거 후 패턴을 검사하되 닫히지 않은 템플릿 리터럴은 조용히 건너뛰지 않고 실패시켜 누락을 막았다.
+2. **spec ID 추적: `pytest --collect-only` 서브프로세스 + AST 정적 스캔 병행 (`backend/tests/ci/test_spec_traceability.py`)**
+   - **이유:** 상당수 결정표 테스트가 `pytest.param(..., marks=pytest.mark.spec(id_))`처럼 동적으로 마커를 생성해 정적 파싱만으로는 커버리지를 잴 수 없다. 약 5초의 비용을 감수하고 임시 플러그인을 단 `pytest --collect-only`로 실제 수집된 마커를 읽고, import 단계에서 건너뛴 테스트의 리터럴 오타까지 잡도록 `ast.parse` 정적 스캔을 보조로 두었다.
+3. **워크플로·`render.yaml` 환경변수를 `000 §3.5` 표에서 직접 파싱 (`test_workflows_and_deploy.py`)**
+   - **이유:** 테스트 파일에 변수 목록을 중복 하드코딩하면 스펙과 어긋나기 쉽고, `PyYAML` 추가 없이도 `000 §3.5` 마크다운 표에서 변수 이름·비밀 여부·컴포넌트 열을 직접 읽어 `render.yaml`·`vite.config.ts`·워크플로를 교차 검증할 수 있게 했다.
+4. **GitHub Actions `schedule`에서 `--allow-demo` 원천 배제 + Node 24 고정 (`.github/workflows/{ci,pipeline,remind}.yml`)**
+   - **이유:** `REQ-000-17`에 따라 정기 cron은 절대 `--allow-demo`를 넘기지 않고, 대시보드 장애 시 수동 실행(`workflow_dispatch`)에만 `allow_demo` 입력(기본 `false`)을 열었다. `vitest` 5·`jsdom` 31 요구사항(`^22.12 || ^24`)에 맞춰 CI Node 버전을 24로 고정했다.
+5. **`vite.config.ts`의 `command === "build"` 전용 `VITE_API_BASE_URL` 가드 (`REQ-000-27`)**
+   - **이유:** `vitest`와 `vite dev`는 `command === "serve"`로 설정을 읽으므로 로컬 테스트를 깨뜨리지 않으면서 실제 프로덕션 빌드에서만 `VITE_API_BASE_URL` 누락·공백을 변수 이름만 로그하고 실패시킨다.
+
+*(T-16 구현 중 나오는 기술 트레이드오프는 병합 시 아래에 자동 누적된다.)*
