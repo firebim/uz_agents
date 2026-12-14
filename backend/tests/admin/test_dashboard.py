@@ -157,17 +157,30 @@ STARTED = dt.datetime(2027, 7, 4, 3, 0, tzinfo=dt.UTC)
 @pytest.mark.parametrize(
     ("status", "age", "expected"),
     [
-        pytest.param("running", ABANDONED_AFTER, "running", marks=pytest.mark.spec("DT-050-16")),
+        pytest.param(
+            "running",
+            ABANDONED_AFTER,
+            "running",
+            id="DT-050-16",
+            marks=pytest.mark.spec("DT-050-16"),
+        ),
         pytest.param(
             "running",
             ABANDONED_AFTER + dt.timedelta(seconds=1),
             "abandoned",
+            id="DT-050-17",
             marks=pytest.mark.spec("DT-050-17"),
         ),
         pytest.param(
-            "succeeded", dt.timedelta(days=3), "succeeded", marks=pytest.mark.spec("DT-050-18")
+            "succeeded",
+            dt.timedelta(days=3),
+            "succeeded",
+            id="DT-050-18",
+            marks=pytest.mark.spec("DT-050-18"),
         ),
-        pytest.param("failed", dt.timedelta(0), "failed", marks=pytest.mark.spec("DT-050-19")),
+        pytest.param(
+            "failed", dt.timedelta(0), "failed", id="DT-050-19", marks=pytest.mark.spec("DT-050-19")
+        ),
     ],
 )
 def test_run_display_status(status: str, age: dt.timedelta, expected: str) -> None:
@@ -188,6 +201,7 @@ def test_no_personal_values(tmp_path: Path) -> None:
         world.set_clock("2027-07-04")
         for user in (D, E, H):
             world.put_profile(user, selected=user == E)
+        world.clock.set(world.clock.now() + dt.timedelta(minutes=1))  # the later run
         world.run_job("pipeline", {"mode": "demo_fixture", "path": "v1", "llm": "recorded"})
         assert len(world.fake.sent()) == 2
 

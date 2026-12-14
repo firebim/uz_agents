@@ -104,14 +104,33 @@ def _reset(world: World):
 @pytest.mark.parametrize(
     ("clock", "held", "status", "code"),
     [
-        pytest.param(None, None, 409, "demo_mode_required", marks=pytest.mark.spec("DT-050-20")),
         pytest.param(
-            "2027-07-04", "pipeline", 409, "job_running", marks=pytest.mark.spec("DT-050-21")
+            None,
+            None,
+            409,
+            "demo_mode_required",
+            id="DT-050-20",
+            marks=pytest.mark.spec("DT-050-20"),
         ),
         pytest.param(
-            "2027-07-04", "remind", 409, "job_running", marks=pytest.mark.spec("DT-050-21")
+            "2027-07-04",
+            "pipeline",
+            409,
+            "job_running",
+            id="DT-050-21-pipeline",
+            marks=pytest.mark.spec("DT-050-21"),
         ),
-        pytest.param("2027-07-04", None, 200, None, marks=pytest.mark.spec("DT-050-22")),
+        pytest.param(
+            "2027-07-04",
+            "remind",
+            409,
+            "job_running",
+            id="DT-050-21-remind",
+            marks=pytest.mark.spec("DT-050-21"),
+        ),
+        pytest.param(
+            "2027-07-04", None, 200, None, id="DT-050-22", marks=pytest.mark.spec("DT-050-22")
+        ),
     ],
 )
 def test_reset_guard(world: World, clock, held, status, code) -> None:
