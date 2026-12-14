@@ -238,3 +238,137 @@ def test_pipeline_path_checked_before_accept(world: World, tmp_path: Path) -> No
         resp = world.client.post("/admin/jobs/pipeline", json=body, headers=world.admin())
         assert (resp.status_code, resp.json()["code"]) == (422, "invalid_request"), body
     assert _rows(world.engine) == []
+
+
+# --- r1 [R1]: the cron entry points of the T-17 workflows ------------------------------------
+
+WELDING_V1 = ["--mode", "demo_fixture", "--path", "welding-2027-v1", "--llm", "recorded"]
+
+
+@pytest.fixture
+def cron(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """``python -m app.jobs.pipeline|remind`` as cron runs them: no injected deps, the
+    repository fixtures, the system clock (fixed here) and Telegram (faked at the client)."""
+    from app.notify import notifier
+
+    w = World(tmp_path)
+    env = {
+        **ENV,
+        "DATABASE_URL": f"sqlite:///{(tmp_path / 'app.db').as_posix()}",
+        "DEMO_TELEGRAM_IDS": f"{D}",
+        "NOTIFIER_MODE": "dm",
+    }
+    real_api = notifier.TelegramBotApi
+    monkeypatch.setattr(jobs_cli, "SystemClock", lambda: w.clock)
+    monkeypatch.setattr(notifier, "TelegramBotApi", lambda *_a, **_k: bot_api_with(real_api, w))
+    w.put_profile(D)
+    w.allow_dm(D)
+    yield w, env
+    w.close()
+
+
+def bot_api_with(api_class, w: World):
+    import httpx
+
+    from tests.notify.fakes import BOT_TOKEN
+
+    return api_class(BOT_TOKEN, real_clock=w.clock, transport=httpx.MockTransport(w.fake.handler))
+
+
+@pytest.mark.spec("REQ-050-12")
+@pytest.mark.spec("REQ-000-17")
+def test_module_entry_points_run_the_wired_jobs(cron) -> None:
+    from app.jobs import pipeline, remind
+
+    w, env = cron
+    # pipeline: 010 + 020 evaluate + 030 notify, one ``cli`` row (system clock, 2027-07-04).
+    assert pipeline.main(WELDING_V1, environ=env, engine=w.engine) == 0
+    [row] = _rows(w.engine)
+    assert (row.job, row.trigger, row.status, row.clock_source) == (
+        "pipeline",
+        "cli",
+        "succeeded",
+        "system",
+    )
+    assert row.request == {"mode": "demo_fixture", "path": "welding-2027-v1", "llm": "recorded"}
+    assert row.notices[0]["notice_id"] == "demo:welding-2027"
+    assert row.notify_report["sent"] == 1
+    [opportunity] = w.opportunities(D)
+    assert opportunity["eligibility"]["status"] == "eligible"
+    assert len(w.messages_to(D)) == 1
+
+    # remind over the database (SqlRemindSource), with a stale run closed first.
+    with Session(w.engine) as session:
+        session.add(
+            JobRunRow(
+                run_id="dead-remind",
+                job="remind",
+                trigger="cli",
+                business_date=dt.date(2027, 7, 4),
+                clock_source="system",
+                started_at=REAL_NOW - dt.timedelta(hours=1),
+                status="running",
+            )
+        )
+        session.commit()
+    assert remind.main([], environ=env, engine=w.engine) == 0
+    dead, done = _rows(w.engine, "remind")
+    assert (dead.status, dead.error_code) == ("failed", ABANDONED_CODE)
+    assert (done.trigger, done.status) == ("cli", "succeeded")
+    assert done.notify_report["sent"] == 0  # new_notice already sent today
+    count = len(_rows(w.engine))
+
+    # demo_mode on: both skip without --allow-demo and leave no row (REQ-000-17).
+    with Session(w.engine) as session:
+        write_clock_date(session, dt.date(2027, 7, 7))
+        session.commit()
+    assert pipeline.main(WELDING_V1, environ=env, engine=w.engine) == 0
+    assert remind.main([], environ=env, engine=w.engine) == 0
+    assert len(_rows(w.engine)) == count
+    before = {r.run_id for r in _rows(w.engine)}
+    assert remind.main(["--allow-demo"], environ=env, engine=w.engine) == 0
+    [last] = [r for r in _rows(w.engine) if r.run_id not in before]
+    assert (last.clock_source, last.business_date) == ("admin", dt.date(2027, 7, 7))
+
+
+@pytest.mark.spec("REQ-030-22")
+def test_module_entry_points_check_notifier_settings_first(cron) -> None:
+    """r1 [S1]: a bad NOTIFIER_MODE fails both jobs before the lock: exit 1, no row."""
+    from app.jobs import pipeline, remind
+
+    w, env = cron
+    bad = {**env, "NOTIFIER_MODE": "fax"}
+    assert pipeline.main(WELDING_V1, environ=bad, engine=w.engine) == 1
+    assert remind.main([], environ=bad, engine=w.engine) == 1
+    assert _rows(w.engine) == []
+    assert pipeline.main(["--mode", "snapshot"], environ=env, engine=w.engine) == 2
+
+
+@pytest.mark.spec("REQ-050-12")
+def test_failed_notice_keeps_the_rest_of_the_summary(tmp_path: Path, monkeypatch) -> None:
+    """r1 [S3]: one notice failing still records the committed notices and every issue."""
+    from app.jobs import pipeline as pipeline_module
+
+    def run_pipeline(_engine, request, _deps, *, run_id, business):
+        report = pipeline_module.PipelineReport(
+            run_id=run_id,
+            mode=request.mode,
+            llm=request.llm,
+            outcomes=[
+                pipeline_module.NoticeOutcome("demo:a", "new_version", 1, verification="passed"),
+                pipeline_module.NoticeOutcome("demo:b", "failed"),
+            ],
+            list_failures=["list"],
+        )
+        raise pipeline_module.PipelineNoticeError(["demo:b"], report)
+
+    monkeypatch.setattr(pipeline_module, "run_pipeline", run_pipeline)
+    w = World(tmp_path, fixtures_dir=demo_fixtures(tmp_path / "fixtures"))
+    try:
+        w.set_clock("2027-07-04")
+        run = w.run_job("pipeline", DEMO_BODY)
+    finally:
+        w.close()
+    assert (run["display_status"], run["error_code"]) == ("failed", "PipelineNoticeError")
+    assert [n["notice_id"] for n in run["notices"]] == ["demo:a"]
+    assert run["issues"] == ["list_fetch_failed", "notice_failed"]

@@ -525,6 +525,23 @@ def demo_reset(conn: Connection, demo_user_ids: Iterable[int]) -> ResetPlan:
             select(func.count()).select_from(notices).where(notices.c.id.like(demo_like))
         ).scalar_one()
     )
+    # Demo accounts with any row, counted before ① removes their [DEMO] notice rows.
+    touched: set[int] = set()
+    user_tables = (
+        ProfileRow.__table__,
+        EligibilityRow.__table__,
+        SelfReportRow.__table__,
+        SentAlertRow.__table__,
+    )
+    if demo_users:
+        for table in user_tables:
+            touched.update(
+                u
+                for (u,) in conn.execute(
+                    select(table.c.user_id).where(table.c.user_id.in_(demo_users))  # type: ignore[attr-defined]
+                ).all()
+            )
+
     # ① [DEMO] notices and everything hanging off them.
     for table, column in (
         (NoticeEventRow.__table__, "notice_id"),
@@ -549,21 +566,8 @@ def demo_reset(conn: Connection, demo_user_ids: Iterable[int]) -> ResetPlan:
         plan.add(posts.name, 0)  # type: ignore[attr-defined]
 
     # ② the demo accounts' profile, evaluations, self reports and alerts.
-    touched: set[int] = set()
     if demo_users:
-        for table in (
-            ProfileRow.__table__,
-            EligibilityRow.__table__,
-            SelfReportRow.__table__,
-            SentAlertRow.__table__,
-        ):
-            ids = [
-                u
-                for (u,) in conn.execute(
-                    select(table.c.user_id).where(table.c.user_id.in_(demo_users))  # type: ignore[attr-defined]
-                ).all()
-            ]
-            touched.update(ids)
+        for table in user_tables:
             _delete(conn, plan, table, table.c.user_id.in_(demo_users))  # type: ignore[attr-defined]
     plan.users_reset = len(touched)
     return plan

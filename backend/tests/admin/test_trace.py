@@ -49,6 +49,7 @@ def test_quote_check_result(issues, quote, expected) -> None:
 @pytest.mark.spec("DT-050-2")
 @pytest.mark.spec("DT-050-3")
 @pytest.mark.spec("DT-050-4")
+@pytest.mark.spec("REQ-050-2")
 def test_quote_checks_cover_every_slot_from_stored_issues_only() -> None:
     extraction = LlmExtraction.model_validate(
         {
@@ -95,9 +96,13 @@ def world(tmp_path: Path):
 
 @pytest.mark.spec("REQ-050-1")
 @pytest.mark.spec("REQ-050-5")
+@pytest.mark.spec("REQ-050-4")
+@pytest.mark.spec("REQ-050-13")
 def test_trace_lists_every_version_newest_first(world: World) -> None:
-    world.run_job("pipeline", {"mode": "demo_fixture", "path": "v1", "llm": "recorded"})
-    world.run_job("pipeline", {"mode": "demo_fixture", "path": "broken", "llm": "recorded"})
+    v1 = world.run_job("pipeline", {"mode": "demo_fixture", "path": "v1", "llm": "recorded"})
+    broken = world.run_job(
+        "pipeline", {"mode": "demo_fixture", "path": "broken", "llm": "recorded"}
+    )
     trace = world.trace(DEMO_ID)
     assert [v["version"] for v in trace["versions"]] == [2, 1]
     failed, first = trace["versions"]
@@ -106,6 +111,9 @@ def test_trace_lists_every_version_newest_first(world: World) -> None:
     assert failed["reason_codes"] == ["llm_failed"]
     assert failed["rules_input"] is None
     assert first["is_current"] and first["run"]["extraction_source"] == "recorded"
+    # REQ-050-13: each version's extraction run names the job run that made it.
+    assert first["run"]["run_id"] == v1["run_id"]
+    assert failed["run"]["run_id"] == broken["run_id"]
     assert [e["kind"] for e in first["events"]] == ["notice_verified"]
     assert "Document submission — July 4–14" in first["snapshot"]["body_text"]
     assert trace["notice"]["source_kind"] == "demo_fixture"

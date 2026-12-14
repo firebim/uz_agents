@@ -135,9 +135,10 @@ class PipelineNoticeError(Exception):
     """Some notices failed with an unexpected error. The others were committed; the job
     still ends as failed so the run record shows it (050 ``job_runs``)."""
 
-    def __init__(self, notice_ids: list[str]) -> None:
+    def __init__(self, notice_ids: list[str], report: PipelineReport | None = None) -> None:
         super().__init__("notice_failed")
         self.notice_ids = notice_ids
+        self.report = report  # the whole run, for the job_runs summary
 
 
 class PipelineInputError(Exception):
@@ -589,7 +590,7 @@ def run_pipeline(
     )
     failed = [o.notice_id for o in report.outcomes if o.status == "failed"]
     if failed:
-        raise PipelineNoticeError(failed)
+        raise PipelineNoticeError(failed, report)
     return report
 
 
@@ -674,7 +675,19 @@ def main(
     deps: PipelineDeps | None = None,
     business_clock: BusinessClock | None = None,
 ) -> int:
-    """CLI entry. Returns the exit code (0 ran or skipped, 1 job error, 2 bad arguments)."""
+    """CLI entry. Returns the exit code (0 ran or skipped, 1 job error, 2 bad arguments).
+
+    The cron entry (``python -m app.jobs.pipeline``, no ``deps``/``business_clock``) runs the
+    fully wired job of :mod:`app.jobs.__main__`: every table, the notifier settings check
+    (030 REQ-030-22), the 020 evaluate and 030 notify hooks and the ``job_runs`` record
+    (050 REQ-050-12). ``deps`` keeps the bare 010 job for tests of this module.
+    """
+    if deps is None and business_clock is None:
+        from app.jobs.__main__ import run_job
+
+        return run_job(
+            "pipeline", list(sys.argv[1:] if argv is None else argv), environ=environ, engine=engine
+        )
     parser = build_parser()
     try:
         args = parser.parse_args(argv)

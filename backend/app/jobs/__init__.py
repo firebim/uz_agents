@@ -280,8 +280,12 @@ def build_jobs(
             report = run_pipeline(
                 ctx.engine, request_of(ctx), deps, run_id=ctx.run_id, business=ctx.business
             )
-        except PipelineNoticeError:
-            summary.issues = ["notice_failed"]
+        except PipelineNoticeError as exc:
+            # The other notices were committed: record them and every issue of the run.
+            if exc.report is not None:
+                pipeline_summary(ctx.engine, exc.report, summary)
+            if "notice_failed" not in summary.issues:
+                summary.issues = [*summary.issues, "notice_failed"]
             raise
         pipeline_summary(ctx.engine, report, summary)
         return report

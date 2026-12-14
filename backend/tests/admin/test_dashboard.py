@@ -192,6 +192,8 @@ def test_run_display_status(status: str, age: dt.timedelta, expected: str) -> No
 
 @pytest.mark.spec("REQ-050-7")
 @pytest.mark.spec("REQ-050-11")
+@pytest.mark.spec("REQ-050-4")
+@pytest.mark.spec("REQ-050-10")
 def test_no_personal_values(tmp_path: Path) -> None:
     world = World(tmp_path, fixtures_dir=demo_fixtures(tmp_path / "fixtures"))
     try:
@@ -212,6 +214,19 @@ def test_no_personal_values(tmp_path: Path) -> None:
         assert data["notifier_mode"] == "dm" and data["config"]["demo_mode"] is True
         assert [n["id"] for n in data["notices"]] == [DEMO_ID, "govuz:229236"]  # newest first
         assert len(data["runs"]) == 2 and data["runs"][0]["business_date"] == "2027-07-04"
+        # REQ-050-10: first new_notice alert on the day of publication.
+        demo = data["notices"][0]
+        assert (demo["published_on"], demo["first_sent_on"], demo["lag_days"]) == (
+            "2027-07-04",
+            "2027-07-04",
+            0,
+        )
+        # REQ-050-4: counts only, no person or profile value.
+        summary = trace.json()["eligibility"]
+        assert summary["counts"]["eligible"] + summary["counts"]["needs_check"] >= 1
+        assert {"pass_count", "fail_count", "unknown_count", "codes"} <= set(
+            summary["conditions"][0]
+        )
 
         texts = [m["text"] for m in (c.payload for c in world.fake.sent())]
         for body in (dash.text, trace.text):

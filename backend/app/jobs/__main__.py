@@ -105,8 +105,8 @@ def run_job(
     wiring = JobWiring(settings=settings, real_clock=real_clock, **overrides)  # type: ignore[arg-type]
     try:
         func = build_jobs(wiring, default_request=request)[job]
-        if job == "remind":
-            wiring.notify_deps(engine)  # check the notifier settings before the run (REQ-030-22)
+        # Both jobs send alerts: check the notifier settings before the lock (REQ-030-22).
+        wiring.notify_deps(engine)
     except ConfigError:
         return 1
     return run_job_cli(

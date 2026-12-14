@@ -412,6 +412,48 @@ describe("admin screens", () => {
     expect(server.count("POST /admin/jobs/pipeline")).toBe(1);
   });
 
+  it("AC-050-4 admin forbidden from a preset or the reset stops every admin call", async () => {
+    const preset403 = await renderAdmin({
+      "GET /admin/dashboard": ok(dashboard()),
+      "PUT /admin/clock": err(403, "admin_forbidden"),
+    });
+    await click(byTestId(preset403.container, "preset-clock_demo"));
+    expect(preset403.container.textContent).toBe(ADMIN);
+    expect(preset403.server.count("GET /admin/dashboard")).toBe(1); // no reload after 403
+    mounted?.unmount();
+
+    const reset403 = await renderAdmin({
+      "GET /admin/dashboard": ok(dashboard()),
+      "POST /admin/demo/reset": err(403, "admin_forbidden"),
+    });
+    await click(byTestId(reset403.container, "reset"));
+    await click(byTestId(reset403.container, "confirm-reset-yes"));
+    expect(reset403.container.textContent).toBe(ADMIN);
+    expect(reset403.server.count("GET /admin/dashboard")).toBe(1);
+  });
+
+  it("REQ-050-16 trace links are disabled while a preset polls", async () => {
+    const timers = new VirtualTimers();
+    const { container } = await renderAdmin(
+      {
+        "GET /admin/dashboard": [
+          ok(dashboard()),
+          ok(dashboard([run("r1", "running")])),
+          ok(dashboard([run("r1", "succeeded")])),
+        ],
+        "PUT /admin/clock": ok(dashboard().config),
+        "POST /admin/jobs/pipeline": ok({ job: "pipeline", run_id: "r1" }),
+      },
+      timers,
+    );
+    const traceLinks = () => allByTestId(container, "open-trace") as HTMLButtonElement[];
+    await click(byTestId(container, "preset-demo_open"));
+    await timers.runUntil(() => byTestId(container, "preset-running") !== null);
+    expect(traceLinks().every((b) => b.disabled)).toBe(true);
+    await timers.runUntil(() => byTestId(container, "preset-running") === null);
+    expect(traceLinks().every((b) => !b.disabled)).toBe(true);
+  });
+
   it("REQ-050-5 REQ-050-6 trace shows the stored record with case-sensitive highlights", async () => {
     const { container, tg } = await renderAdmin({
       "GET /admin/dashboard": ok(dashboard()),

@@ -59,11 +59,12 @@ export function Dashboard({ api, port, onOpenTrace, onForbidden, onConfig, timer
       timers,
       onStep: (s) => setSteps((prev) => [...prev, s]),
     });
+    setBusy({ kind: "idle" });
     if (!result.ok) {
-      if (result.code === "admin_forbidden") onForbidden();
+      // 403: the whole screen becomes admin.forbidden; no further admin call.
+      if (result.code === "admin_forbidden") return onForbidden();
       setError(result.code);
     }
-    setBusy({ kind: "idle" });
     await load();
   };
 
@@ -74,7 +75,8 @@ export function Dashboard({ api, port, onOpenTrace, onForbidden, onConfig, timer
     try {
       setReset(await api.resetDemo());
     } catch (e) {
-      if (isForbidden(e)) onForbidden();
+      setBusy({ kind: "idle" });
+      if (isForbidden(e)) return onForbidden();
       setError(codeOf(e));
     }
     setBusy({ kind: "idle" });
@@ -165,7 +167,7 @@ export function Dashboard({ api, port, onOpenTrace, onForbidden, onConfig, timer
           </section>
           <section aria-label="notices" className="space-y-2">
             {data.notices.map((n) => (
-              <NoticeRow key={n.id} notice={n} port={port} onOpenTrace={onOpenTrace} />
+              <NoticeRow key={n.id} notice={n} port={port} disabled={disabled} onOpenTrace={onOpenTrace} />
             ))}
           </section>
           <section aria-label="runs">
@@ -193,10 +195,13 @@ const show = (v: unknown) => (v === null || v === undefined ? "-" : String(v));
 function NoticeRow({
   notice,
   port,
+  disabled,
   onOpenTrace,
 }: {
   notice: NoticeStat;
   port: TelegramPort;
+  /** A preset or reset is running: stay on the dashboard so its polling is not orphaned. */
+  disabled: boolean;
   onOpenTrace(id: string): void;
 }) {
   const { t } = useTranslation();
@@ -264,7 +269,8 @@ function NoticeRow({
       <button
         type="button"
         data-testid="open-trace"
-        className="text-tg-link underline"
+        disabled={disabled}
+        className="text-tg-link underline disabled:opacity-50"
         onClick={() => onOpenTrace(notice.id)}
       >
         {t("admin.trace")}
