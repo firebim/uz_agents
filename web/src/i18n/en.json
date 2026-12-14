@@ -73,5 +73,13 @@
   "fraud": {
     "entry": "",
     "body": ""
+  },
+  "admin": {
+    "dashboard": "Dashboard",
+    "trace": "Decision trace",
+    "run": "Run",
+    "reset": "Reset demo data",
+    "confirm_reset": "This deletes the demo notice and the demo accounts' data. Real notices and other users stay. Continue?",
+    "forbidden": "Only administrators can see this page"
   }
 }

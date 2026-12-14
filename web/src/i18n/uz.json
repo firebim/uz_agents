@@ -73,5 +73,13 @@
   "fraud": {
     "entry": "Tanlovga yordam beraman deb sizdan pul so‘rashdimi?",
     "body": "Migratsiya agentligi tanlovda uchinchi shaxslar ishtirok etmasligini va pul so‘raganlar firibgar ekanini ma’lum qildi. Quyidagi manzillarga xabar bering"
+  },
+  "admin": {
+    "dashboard": "Boshqaruv paneli",
+    "trace": "Qaror jarayoni",
+    "run": "Ishga tushirish",
+    "reset": "Namoyish maʼlumotlarini tozalash",
+    "confirm_reset": "Namoyish eʼloni va namoyish hisoblari maʼlumotlari oʻchiriladi. Haqiqiy eʼlonlar va boshqa foydalanuvchilar saqlanadi. Davom etilsinmi?",
+    "forbidden": "Bu sahifani faqat administrator koʻra oladi"
   }
 }

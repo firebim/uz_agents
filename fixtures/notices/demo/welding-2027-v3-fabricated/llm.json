@@ -1,0 +1,51 @@
+{
+  "is_opportunity": true,
+  "window_quote": "Document submission — July 4–31",
+  "deadline_may_change_quote": "The stated deadlines may change depending on the number of applications",
+  "submit_where_quote": "Documents are accepted at the territorial branches of the Migration Agency",
+  "conditions": [
+    {
+      "type": "validity_after",
+      "evidence_quote": "Those whose documents in the SPAS database remain valid for at least 6 months after January 15, 2028, meaning they are valid until July 2028",
+      "alt_group": null,
+      "months": 6,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "min_score",
+      "evidence_quote": "Those who scored 80 points or higher on the EPS-TOPIK examination",
+      "alt_group": null,
+      "months": null,
+      "min_score": 80,
+      "industries": null
+    },
+    {
+      "type": "birth_year_range",
+      "evidence_quote": "Those born on or after January 1, 1993",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": null
+    },
+    {
+      "type": "birth_year_range",
+      "evidence_quote": "Those born by December 31, 2007",
+      "alt_group": null,
+      "months": null,
+      "min_score": null,
+      "industries": null
+    }
+  ],
+  "documents": [
+    {
+      "quote": "Application form"
+    },
+    {
+      "quote": "copy of passport (color)"
+    },
+    {
+      "quote": "2 photos (3.5×4.5)"
+    }
+  ]
+}

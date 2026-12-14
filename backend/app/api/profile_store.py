@@ -7,8 +7,11 @@ The routers depend only on:
 - ``get_today``: ``BusinessClock.today()`` (000, REQ-020-1).
 
 They are placeholders here and are wired to ``app.core`` (DB, auth, Clock) through
-``app.dependency_overrides`` or by replacing the dependency when the app is assembled.
-``InMemoryProfileStore`` is the reference implementation used by the tests.
+``app.dependency_overrides`` when the app is assembled (``app.main``).
+``InMemoryProfileStore`` is the reference implementation used by the unit tests;
+``SqlProfileStore`` keeps the same data in the ``profiles``, ``eligibilities`` and
+``self_reports`` tables (one row per user / per (user, notice), 020 §3.4) and reads notices
+from the 010 tables.
 """
 
 from __future__ import annotations
@@ -19,7 +22,10 @@ from typing import Protocol
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from sqlalchemy import JSON, BigInteger, Column, Engine, String
+from sqlmodel import Field, Session, SQLModel, select
 
+from app.ingest.store import NoticeStore
 from app.rules.evaluate import evaluate, is_target
 from app.rules.input_hash import compute_input_hash
 from app.rules.phase import days_left, notice_phase
@@ -37,6 +43,12 @@ __all__ = [
     "CurrentUser",
     "ProfileStore",
     "InMemoryProfileStore",
+    "ProfileRow",
+    "EligibilityRow",
+    "SelfReportRow",
+    "PROFILE_TABLES",
+    "create_profile_tables",
+    "SqlProfileStore",
     "get_profile_store",
     "get_current_user",
     "get_today",
@@ -125,6 +137,131 @@ class InMemoryProfileStore:
     def save_eligibility(self, user_id: int, notice_id: str, eligibility: Eligibility) -> None:
         self.eligibilities[(user_id, notice_id)] = eligibility
         self.saves += 1
+
+
+# --- SQL storage -----------------------------------------------------------------------------
+
+
+class ProfileRow(SQLModel, table=True):
+    """``profiles``: one ``ProfileInput`` per Telegram user (ADR-0002)."""
+
+    __tablename__ = "profiles"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    data: dict = Field(sa_column=Column(JSON, nullable=False))
+
+
+class EligibilityRow(SQLModel, table=True):
+    """``eligibilities``: one 020 ``Eligibility`` per (user, notice) (020 §3.4)."""
+
+    __tablename__ = "eligibilities"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    notice_id: str = Field(sa_column=Column(String(200), primary_key=True))
+    status: str = Field(sa_column=Column(String(16), nullable=False))
+    input_hash: str = Field(sa_column=Column(String(128), nullable=False))
+    data: dict = Field(sa_column=Column(JSON, nullable=False))
+
+
+class SelfReportRow(SQLModel, table=True):
+    """``self_reports``: one ``on_list`` answer per (user, notice). No row = no answer."""
+
+    __tablename__ = "self_reports"
+
+    user_id: int = Field(sa_column=Column(BigInteger, primary_key=True, autoincrement=False))
+    notice_id: str = Field(sa_column=Column(String(200), primary_key=True))
+    on_list: str = Field(sa_column=Column(String(8), nullable=False))
+
+
+PROFILE_TABLES = (ProfileRow.__table__, EligibilityRow.__table__, SelfReportRow.__table__)
+
+
+def create_profile_tables(engine: Engine) -> None:
+    """Create the 020 tables if they are missing."""
+    SQLModel.metadata.create_all(engine, tables=list(PROFILE_TABLES))  # type: ignore[arg-type]
+
+
+class SqlProfileStore:
+    """``ProfileStore`` over the database. Each call uses its own short session."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def get_profile(self, user_id: int) -> ProfileInput | None:
+        with Session(self._engine) as session:
+            row = session.get(ProfileRow, user_id)
+            return ProfileInput.model_validate(row.data) if row is not None else None
+
+    def save_profile(self, user_id: int, profile: ProfileInput) -> None:
+        with Session(self._engine) as session:
+            row = session.get(ProfileRow, user_id)
+            data = profile.model_dump(mode="json")
+            if row is None:
+                row = ProfileRow(user_id=user_id, data=data)
+            else:
+                row.data = data
+            session.add(row)
+            session.commit()
+
+    def list_profiles(self) -> list[tuple[int, ProfileInput]]:
+        """Every stored profile, by user id."""
+        with Session(self._engine) as session:
+            rows = session.exec(select(ProfileRow).order_by(ProfileRow.user_id)).all()  # type: ignore[arg-type]
+            return [(r.user_id, ProfileInput.model_validate(r.data)) for r in rows]
+
+    def list_notices(self) -> list[NoticeForRules]:
+        with Session(self._engine) as session:
+            return NoticeStore(session).list_rules_inputs()
+
+    def get_notice(self, notice_id: str) -> NoticeForRules | None:
+        with Session(self._engine) as session:
+            return NoticeStore(session).rules_input(notice_id)
+
+    def notice_title(self, notice_id: str, lang: Lang) -> str:
+        with Session(self._engine) as session:
+            return NoticeStore(session).notice_title(notice_id, lang)
+
+    def get_self_report(self, user_id: int, notice_id: str) -> OnList | None:
+        with Session(self._engine) as session:
+            row = session.get(SelfReportRow, (user_id, notice_id))
+            return row.on_list if row is not None else None  # type: ignore[return-value]
+
+    def set_self_report(self, user_id: int, notice_id: str, on_list: OnList | None) -> None:
+        with Session(self._engine) as session:
+            row = session.get(SelfReportRow, (user_id, notice_id))
+            if on_list is None:
+                if row is not None:
+                    session.delete(row)
+            elif row is None:
+                session.add(SelfReportRow(user_id=user_id, notice_id=notice_id, on_list=on_list))
+            else:
+                row.on_list = on_list
+                session.add(row)
+            session.commit()
+
+    def get_eligibility(self, user_id: int, notice_id: str) -> Eligibility | None:
+        with Session(self._engine) as session:
+            row = session.get(EligibilityRow, (user_id, notice_id))
+            return Eligibility.model_validate(row.data) if row is not None else None
+
+    def save_eligibility(self, user_id: int, notice_id: str, eligibility: Eligibility) -> None:
+        with Session(self._engine) as session:
+            row = session.get(EligibilityRow, (user_id, notice_id))
+            data = eligibility.model_dump(mode="json")
+            if row is None:
+                row = EligibilityRow(
+                    user_id=user_id,
+                    notice_id=notice_id,
+                    status=eligibility.status,
+                    input_hash=eligibility.input_hash,
+                    data=data,
+                )
+            else:
+                row.status = eligibility.status
+                row.input_hash = eligibility.input_hash
+                row.data = data
+            session.add(row)
+            session.commit()
 
 
 def _not_wired(name: str) -> HTTPException:

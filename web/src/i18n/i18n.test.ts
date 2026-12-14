@@ -3,7 +3,7 @@ import en from "./en.json";
 import ko from "./ko.json";
 import ru from "./ru.json";
 import uz from "./uz.json";
-import { createI18n, isUiKey, leafKeys, pickLanguage, UI_KEYS } from "./index";
+import { ADMIN_KEYS, createI18n, isUiKey, leafKeys, pickLanguage, UI_KEYS } from "./index";
 
 const FILES = { uz, ru, ko, en } as Record<string, object>;
 const valueAt = (tree: object, key: string): unknown =>
@@ -33,7 +33,8 @@ describe("i18n", () => {
 
   it("AC-000-5 key budget: 040 §3.4 has exactly 43 keys, union <= 50, a 51st fails", () => {
     expect(UI_KEYS).toHaveLength(43);
-    for (const [lang, file] of Object.entries(FILES)) expect(leafKeys(file), lang).toEqual(UI_KEYS);
+    const userKeys = (file: object) => leafKeys(file).filter((k) => !k.startsWith("admin."));
+    for (const [lang, file] of Object.entries(FILES)) expect(userKeys(file), lang).toEqual(UI_KEYS);
     expect(keyLimitOk(Object.values(FILES))).toBe(true);
     const extra = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`k${i}`, "x"]));
     expect(keyLimitOk([...Object.values(FILES), { extra }])).toBe(false);
@@ -71,5 +72,26 @@ describe("i18n", () => {
     expect(isUiKey("error.generic")).toBe(true);
     expect(isUiKey("admin.secret")).toBe(false);
     expect(isUiKey(null)).toBe(false);
+  });
+
+  it("REQ-050-15 six admin.* keys, outside the 50-key budget and never a message_key", () => {
+    expect(ADMIN_KEYS).toEqual([
+      "admin.dashboard",
+      "admin.trace",
+      "admin.run",
+      "admin.reset",
+      "admin.confirm_reset",
+      "admin.forbidden",
+    ]);
+    for (const [lang, file] of Object.entries(FILES)) {
+      expect(leafKeys(file).filter((k) => k.startsWith("admin.")), lang).toEqual(ADMIN_KEYS);
+    }
+    for (const key of ADMIN_KEYS) {
+      expect(valueAt(ko, key), `ko ${key}`).toMatch(/\S/);
+      expect(valueAt(uz, key), `uz ${key}`).toMatch(/\S/);
+      expect(String(valueAt(uz, key))).not.toMatch(/[Ѐ-ӿ]/);
+      expect(isUiKey(key)).toBe(false);
+    }
+    expect(UI_KEYS.some((k) => k.startsWith("admin."))).toBe(false);
   });
 });

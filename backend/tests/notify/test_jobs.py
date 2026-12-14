@@ -123,11 +123,26 @@ def test_remind_cli_sends_once_and_skips_in_demo_mode() -> None:
 
 
 @pytest.mark.spec("REQ-030-22")
-def test_remind_cli_fails_on_bad_config_or_missing_source() -> None:
+def test_remind_cli_fails_on_bad_config_or_broken_source() -> None:
     engine = make_engine("sqlite://")
     clock = FixedRealClock(REAL_NOW)
+    # A bad NOTIFIER_MODE fails before the run, with and without an injected source.
     assert remind.main([], environ={**ENV, "NOTIFIER_MODE": "fax"}, engine=engine) == 1
-    assert remind.main([], environ=ENV, engine=engine, real_clock=clock, api=None) == 1
+    assert (
+        remind.main(
+            [],
+            environ={**ENV, "NOTIFIER_MODE": "fax"},
+            engine=engine,
+            source_factory=lambda _engine: _source(),
+        )
+        == 1
+    )
+
+    # A source that cannot be read makes the job fail (exit 1, REQ-000-17).
+    def broken(_engine: object) -> remind.RemindSource:
+        raise RuntimeError("profile storage unavailable")
+
+    assert remind.main([], environ=ENV, engine=engine, real_clock=clock, source_factory=broken) == 1
 
 
 def _setup_env(**overrides: str) -> dict[str, str]:

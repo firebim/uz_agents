@@ -73,5 +73,13 @@
   "fraud": {
     "entry": "",
     "body": ""
+  },
+  "admin": {
+    "dashboard": "",
+    "trace": "",
+    "run": "",
+    "reset": "",
+    "confirm_reset": "",
+    "forbidden": ""
   }
 }

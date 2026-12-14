@@ -3,6 +3,10 @@
 The dashboard runs the same job function the cron CLI runs. The job lock is taken before
 answering, so a running job (from the API or the CLI) gives 409 ``job_running`` at once.
 On 202 the job runs in the background and releases the lock when it ends.
+
+A ``pipeline`` body with a fixture ``path`` is resolved before answering (symlinks, ``..``,
+existence; 010 §3.1), so a bad path is 422 ``invalid_request`` and never a 202 whose run
+fails later.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from app.core.locks import (
     new_run_id,
     try_acquire_job_lock,
 )
+from app.ingest.collect import FixtureError, resolve_fixture_dir
 from app.schemas.common import ErrorResponse, JobAccepted
 from app.schemas.notice import PipelineRunRequest
 
@@ -98,6 +103,13 @@ async def run_job(
             body = PipelineRunRequest.model_validate_json(raw)
         except ValidationError:
             raise _invalid() from None
+        if body.mode != "live" and body.path is not None:
+            try:
+                await run_in_threadpool(
+                    resolve_fixture_dir, services.fixtures_dir, body.mode, body.path
+                )
+            except FixtureError:
+                raise _invalid() from None
 
     ctx = await run_in_threadpool(_start, services, job, func, body)
     if ctx is None:

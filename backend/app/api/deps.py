@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
@@ -38,6 +39,9 @@ __all__ = [
 HEALTH_TIMEOUT_SECONDS = 5.0
 """REQ-000-13: ``/health`` gives up on the DB after this long."""
 
+FIXTURES_DIR = Path(__file__).resolve().parents[3] / "fixtures"
+"""Repository ``fixtures/`` (same root as ``app.jobs.pipeline.FIXTURES_DIR``)."""
+
 
 class ApiError(Exception):
     """An error answered with ``ErrorResponse`` (000 §3.3)."""
@@ -58,6 +62,7 @@ class AppServices:
     real_clock: RealClock
     jobs: Mapping[str, JobFunction] = field(default_factory=dict)
     health_timeout_seconds: float = HEALTH_TIMEOUT_SECONDS
+    fixtures_dir: Path = FIXTURES_DIR
 
     def business_clock(self) -> BusinessClock:
         """``BusinessClock`` reading ``app_settings.clock_date`` on every resolve (REQ-000-4)."""

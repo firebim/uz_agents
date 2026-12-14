@@ -24,11 +24,18 @@ export const RESOURCES = {
   en: { translation: en },
 } as const;
 
+/** Prefix of the admin screen keys (050 §3.5), kept out of the user key budget. */
+export const ADMIN_PREFIX = "admin.";
+
 /**
  * The 43 user mini-app keys of 040 §3.4 (000 REQ-000-23 caps this set at 50).
  * `ErrorResponse.message_key` is shown only if it is one of these (040 §3.1).
+ * The `admin.*` keys of 050 are not user keys (050 REQ-050-15).
  */
-export const UI_KEYS: readonly string[] = leafKeys(ko);
+export const UI_KEYS: readonly string[] = leafKeys(ko).filter((k) => !k.startsWith(ADMIN_PREFIX));
+
+/** The six admin screen keys of 050 §3.5. */
+export const ADMIN_KEYS: readonly string[] = leafKeys(ko).filter((k) => k.startsWith(ADMIN_PREFIX));
 
 export function leafKeys(tree: object, prefix = ""): string[] {
   return Object.entries(tree).flatMap(([k, v]) =>

@@ -4,8 +4,10 @@
 skips with exit code 0 while ``demo_mode`` is on unless ``--allow-demo``, and when another
 ``remind`` holds the job lock (REQ-000-17·19).
 
-Profiles, eligibilities and notices come from a :class:`RemindSource`. Their storage belongs
-to 010/020; the app wiring passes a source in (``source_factory``) when it is assembled.
+Profiles, eligibilities and notices come from a :class:`RemindSource`. Without a
+``source_factory`` (the cron entry) :func:`main` runs the wired job of :mod:`app.jobs.__main__`
+over the database (``SqlRemindSource``, every table, the ``job_runs`` record of 050
+REQ-050-12). A ``source_factory`` keeps the bare job for tests of this module.
 """
 
 from __future__ import annotations
@@ -128,10 +130,6 @@ def make_remind_job(
     return job
 
 
-def _missing_source(_engine: Engine) -> RemindSource:
-    raise RuntimeError("remind source is not wired (profile and notice storage)")
-
-
 def main(
     argv: list[str] | None = None,
     *,
@@ -142,6 +140,17 @@ def main(
     api: TelegramBotApi | None = None,
 ) -> int:
     """CLI entry point. Returns the exit code (REQ-000-17·19·27, REQ-030-22)."""
+    if source_factory is None:
+        from app.jobs.__main__ import run_job
+
+        return run_job(
+            "remind",
+            list(sys.argv[1:] if argv is None else argv),
+            environ=environ,
+            engine=engine,
+            real_clock=real_clock,
+            wiring_overrides={"bot_api": api} if api is not None else None,
+        )
     parser = argparse.ArgumentParser(prog="python -m app.jobs.remind")
     parser.add_argument("--allow-demo", action="store_true")
     args = parser.parse_args(argv)
@@ -161,7 +170,7 @@ def main(
     business_clock = BusinessClock(
         real_clock, env_today=settings.clock_today, db_clock_date=db_clock_reader(engine)
     )
-    job = make_remind_job(source_factory or _missing_source, config, api)
+    job = make_remind_job(source_factory, config, api)
     return run_job_cli(
         "remind",
         job,
