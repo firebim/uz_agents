@@ -115,6 +115,7 @@ def test_a_verdict_needs_a_verdict_tool(worked) -> None:
         "https://gov.uz/en/migration/news/view/1",  # official site, but on no card
         "http://t.me/anticor_migrationbot", "+998 71 123 45 67", "e​vil.xyz",
         "evil .com", "evil . com", "evil. com", "t . me/x", "t .me/x", "evil·com", "evil • com",
+        "EVIL .COM", "t·me/x", "www .evil .com",
         "evil dot com", "evil nuqta com", "evil точка com", "evil 점 com", "이블닷컴",
         "일삼오공으로", "일 삼 오 공으로", "일-삼-오-공", "공일공", "one three five zero",
         "one, three, five, zero", "один три пять ноль", "bir uch besh nol",
@@ -159,6 +160,8 @@ FIGURES = [
     "하루", "이틀", "사흘", "나흘", "닷새", "엿새", "이레", "여드레", "아흐레", "열흘", "보름",
     "일주일", "삼 주 남음", "두 주", "세 주가", "반년", "반 달", "여든", "아흔 점", "스물네 달",
     "일 년", "이 년", "이 주 남음", "석 달", "한두 달", "유월", "시월",
+    "삼 일 남았", "삼일 남았습니다", "오 일 안에", "칠 일 뒤", "팔일까지", "구 일 이내", "육 일간",
+    "삼 일이 남았", "열하루", "열이틀", "두어 달", "두어 주",
     "삼월", "월말", "며칠 남았", "몇 주 안에", "내년", "팔십",
     "백이십", "이천이십팔 년", "열두 달", "다섯 점",
     # ru
@@ -183,12 +186,15 @@ COMPARISONS = [
     "higher", "sooner", "longer", "a lower score", "more time", "too high", "falls short",
     "tezroq", "kechroq", "balandroq", "uzunroq", "hech boʻlmaganda", "balingiz past",
 ]  # fmt: skip
-# Sentences that reached the user in review T-24-r1 (R1).
+# Sentences that reached the user in review T-24-r1 (R1)
 REVIEW = [
     "마감까지 이틀 남았습니다.", "일주일 남았습니다.", "점수가 낮습니다. 여든 점이 필요합니다.",
     "Нужно хотя бы девяносто баллов.", "Осталась неделя.", "Балл выше, чем нужно.",
     "You need six more months.", "It closes in a couple of weeks.", "A higher score is needed.",
     "Ball sakson bo'lishi kerak.", "Kelasi oy yopiladi.",
+    # and in T-24-r2 (R2)
+    "마감까지 삼 일 남았습니다.", "오 일 안에 내세요.", "삼일 남았습니다", "칠 일 뒤 마감입니다",
+    "팔일까지", "열이틀 남았습니다", "두어 달",
 ]  # fmt: skip
 HARMLESS = [
     "Natijalar quyidagi kartalarda.", "Bitta eʼlon bor, kartani koʻring.",
@@ -201,9 +207,12 @@ HARMLESS = [
     "부족한 정보를 알려 주세요.", "넘어가기 전에 확인하세요.", "원문을 보고 오십시오.",
     "명부에 등록한 연·월, 업종·점수를 알려 주세요.", "몇 점인지 알려 주세요.",
     "네 주소는 묻지 않습니다.",
-    "세 주요 조건을 확인하세요.", "공사 일이 있는 공지입니다.", "한 공지만 맞습니다.",
+    "세 주요 조건을 확인하세요.", "공사 일이 있는 공지입니다.", "이 일은 이주청이 합니다.",
+    "한 공지만 맞습니다.",
     "The notice is no longer open.", "One or two details are missing.", "Send me your birth year.",
-    "Open the card. Me too.", "Which industry, and which year and month?",
+    "Notice A · Notice B are on the cards.", "welding · fishery", "Soha · bal",
+    "See the card . Then ask", "이 일 안내는 카드에 있습니다.", "Open the card. Me too.",
+    "Which industry, and which year and month?",
     "Bir eʼlon mos keladi.", "Necha ball oldingiz?", "Shu nuqta haqida yozing.",
     "Batafsilroq maʼlumot kartada.", "Yana bir savol bor.", "Soʻrovni qayta yuboring.",
 ]  # fmt: skip

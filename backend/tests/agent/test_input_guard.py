@@ -41,6 +41,9 @@ def rows(spec_id: str, *pairs: tuple[str, str], flags: tuple[str, ...]):
             ("АА номер 1234567", "[PASSPORT]"),
             ("паспорт серия АА номер 1234567", "паспорт серия [PASSPORT]"),
             ("AA number: 1234567", "[PASSPORT]"),
+            ("AA nomer 1234567", "[PASSPORT]"),
+            ("AA ser. 1234567", "[PASSPORT]"),
+            ("АА сер. 1234567", "[PASSPORT]"),
             ("AA pasport raqami 1234567", "[PASSPORT]"),
             ("AA seriya, raqam 1234567", "[PASSPORT]"),
             ("AA № 123 45 67", "[PASSPORT]"),
@@ -57,6 +60,7 @@ def rows(spec_id: str, *pairs: tuple[str, str], flags: tuple[str, ...]):
             ("3–1234567–890123", "[PINFL]"),
             ("3—1234567 — 890123", "[PINFL]"),
             ("3.1234567/890123", "[PINFL]"),
+            ("govuz:229236 31234567890123", "govuz:229236 [PINFL]"),
             ("1998-09-01 3-1234567-890123", "1998-09-01 [PINFL]"),  # a date does not hide it
             flags=("pii_pinfl",),
         ),
@@ -74,6 +78,8 @@ def rows(spec_id: str, *pairs: tuple[str, str], flags: tuple[str, ...]):
             ("telefon-901234567", "telefon-[PHONE]"),
             ("Тел.901234567", "Тел.[PHONE]"),
             ("Тел.:901234567", "Тел.:[PHONE]"),
+            ("govuz:229236 tel 901234567", "govuz:229236 tel [PHONE]"),
+            ("govuz:229236 901234567", "govuz:229236 [PHONE]"),
             ("tel.90/123/45/67", "tel.[PHONE]"),
             ("+998—90—123—45—67", "[PHONE]"),
             ("010−1234−5678", "[PHONE]"),  # U+2212, the minus sign
@@ -90,6 +96,8 @@ def rows(spec_id: str, *pairs: tuple[str, str], flags: tuple[str, ...]):
             ("4111—1111—1111—1111", "[CARD]"),
             ("4111/1111/1111/1111", "[CARD]"),
             ("3782.822463.10005", "[CARD]"),
+            ("govuz:229236 8600 1234 5678 9012", "govuz:229236 [CARD]"),
+            ("govuz:229236 378282246310005", "govuz:229236 [CARD]"),
             ("1998-2026 8600 1234 5678 9012", "1998-2026 [CARD]"),  # years do not hide it
             flags=("pii_card",),
         ),
@@ -125,6 +133,12 @@ def rows(spec_id: str, *pairs: tuple[str, str], flags: tuple[str, ...]):
                     "4111 1111 1111 1112",  # fails the Luhn check
                     "01.09.1998",
                     "govuz:901234567",  # an id as long as a phone number
+                    # An id, a month and a score: 14 digits, as a PINFL.
+                    "govuz:229236 2026.09 85점",
+                    "govuz:229236 / 2026-09 / 85",
+                    "govuz:229236 2026/09 85 ball",
+                    "govuz:229236\n2026-09\n85",
+                    "govuz:229236 2026-09 85 ball yetadimi?",
                     "15.09.2026 – 20.03.2027",
                     "2026/09/15 — 2027/03/20",
                     "2026.09.15 / 85 / 120 / 6",  # a date and scores, 14 digits

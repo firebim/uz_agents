@@ -142,9 +142,12 @@ _LABEL = "|".join(
         "рақам",
         "ракам",
         "номер",
+        "nomer",
         "number",
         "seriya",
         "серия",
+        r"ser\.",
+        r"сер\.",
         "pasport",
         "passport",
         "паспорт",
@@ -160,6 +163,9 @@ _SEVEN = (
     rf"|{_NOT_A_YEAR}\d{{4}}{_SPLIT}\d{{3}})"
 )
 _UZ_AREA = r"(?:20|33|50|55|6[1-9]|7\d|88|9\d)"
+# A number does not start with the digits of a notice id: "govuz:229236 2026.09 85" has 14 digits
+# and is an id, a month and a score.
+_NOT_AN_ID = r"(?<!\d)(?<!govuz:)(?<!tme:)(?<!demo:)"
 
 
 @dataclass(frozen=True)
@@ -183,18 +189,18 @@ _KINDS = (
     _Kind("PASSPORT", re.compile(
         rf"[{_LETTER}]{{2}}\d{{7}}(?!\d)"
         rf"|(?<![{_LETTER}\d])[{_LETTER}]\s?[{_LETTER}][{_SEP},:;#]{{0,3}}{_LABEL}{_SEVEN}(?!\d)")),
-    _Kind("PINFL", re.compile(rf"(?<!\d)[1-6](?:{_GAP}\d){{13}}(?!\d)"), _is_pinfl),
+    _Kind("PINFL", re.compile(rf"{_NOT_AN_ID}[1-6](?:{_GAP}\d){{13}}(?!\d)"), _is_pinfl),
     _Kind("ARC", re.compile(rf"(?<!\d)\d{{6}}{_GAP}[5-8]\d{{6}}(?!\d)")),
     # Four groups of four first, so that a number behind the card does not hide it.
-    _Kind("CARD", re.compile(rf"(?<!\d)\d{{4}}(?:{_GAP}\d{{4}}){{3}}(?!\d)"), _is_card),
-    _Kind("CARD", re.compile(rf"(?<!\d)\d(?:{_GAP}\d){{12,18}}(?!\d)"), _is_card),
+    _Kind("CARD", re.compile(rf"{_NOT_AN_ID}\d{{4}}(?:{_GAP}\d{{4}}){{3}}(?!\d)"), _is_card),
+    _Kind("CARD", re.compile(rf"{_NOT_AN_ID}\d(?:{_GAP}\d){{12,18}}(?!\d)"), _is_card),
     _Kind("PHONE", re.compile(
         rf"(?<!\d)(?:\+|00)?998(?:{_PHONE_GAP}\d){{9}}(?!\d)"
         rf"|(?<!\d)(?:\+|00)?82{_PHONE_GAP}0?1[016-9](?:{_PHONE_GAP}\d){{7,8}}(?!\d)"
         rf"|(?<!\d)01[016-9](?:{_PHONE_GAP}\d){{7,8}}(?!\d)"
         # Without the country code, in the usual 2-3-2-2 grouping. Whatever stands before it
         # ("tel:", "Тел."), but the number of a notice id stays.
-        rf"|(?<!\d)(?<!govuz:)(?<!tme:)(?<!demo:){_UZ_AREA}{_PHONE_GAP}\d{{3}}"
+        rf"|{_NOT_AN_ID}{_UZ_AREA}{_PHONE_GAP}\d{{3}}"
         rf"{_PHONE_GAP}\d{{2}}{_PHONE_GAP}\d{{2}}(?!\d)"), _not_dates),
 )  # fmt: skip
 

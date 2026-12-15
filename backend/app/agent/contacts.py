@@ -128,13 +128,15 @@ def split_contacts(text: str, allowed: Iterable[str] = ()) -> tuple[str, list[Co
     return (rest if phones else _CALL_CENTRE.sub(" ", rest)), unknown
 
 
-# Endings for spellings that are also ordinary prose: "…. com" and "… nuqta haqida".
-_ENDING = r"(?:com|net|org|info|xyz|me|ly|uz|ru|kr|io|app|biz|site|online|shop|top|link|club)\b"
+# These spellings are also ordinary prose ("Notice A · Notice B", "… nuqta haqida"), so they count
+# only before a usual ending. "Me too" is none: an ending is all lower or all upper case.
+_ENDINGS = "com|net|org|info|xyz|me|ly|uz|ru|kr|io|app|biz|site|online|shop|top|link|club|рф"
+_ENDING = rf"(?:{_ENDINGS}|{_ENDINGS.upper()})\b"
 _SPACED_DOT = re.compile(
-    r"\s+\.\s*(?=\w)"  # "evil .com", "t . me/x"
-    rf"|(?<=\w)\.\s+(?={_ENDING})"  # "evil. com", lower case only: "… card. Me too"
-    # Only between Latin letters: Korean writes lists as "연·월".
-    r"|(?<=[A-Za-z0-9])\s*[\u00b7\u2022\u2027\u2219\u22c5\u30fb]\s*(?=[A-Za-z])"
+    # "evil .com", "t . me/x", and both dots of "www .evil .com"
+    rf"(?<=\w)\s+\.\s*(?=(?:[\w-]{{1,63}}\s*\.\s*){{0,3}}{_ENDING})"
+    # "evil. com", "evil·com"
+    rf"|(?<=\w)(?:\.\s+|\s*[\u00b7\u2022\u2027\u2219\u22c5\u30fb]\s*)(?={_ENDING})"
     r"|(?<=\w)\s+(?i:dot)\s+(?=\w)"
     rf"|(?<=\w)\s+(?i:nuqta|точка|닷|점)\s+(?={_ENDING})"
 )
