@@ -1,6 +1,6 @@
 """Spec ID traceability (ADR-0004, constitution 9, 000 §3.6).
 
-- Defined IDs come from ``docs/specs/000~050``: ``**REQ-NNN-k**`` / ``**AC-NNN-k**``
+- Defined IDs come from ``docs/specs/000~070``: ``**REQ-NNN-k**`` / ``**AC-NNN-k**``
   bullets and ``| DT-NNN-k |`` decision-table rows.
 - Referenced IDs come from every ``pytest.mark.spec(...)`` under ``backend/tests/`` and
   from vitest titles (``describe``/``it``/``test``) in ``web/src/**/*.test.{ts,tsx}``.
@@ -34,8 +34,10 @@ TESTS_DIR = BACKEND / "tests"
 SPECS_DIR = REPO_ROOT / "docs" / "specs"
 WEB_SRC = REPO_ROOT / "web" / "src"
 
-SPEC_NUMBERS = ("000", "010", "020", "030", "040", "050")
+SPEC_NUMBERS = ("000", "010", "020", "030", "040", "050", "060", "070")
 CORE_SPECS = ("010", "020", "030")
+"""060 and 070 are core too (constitution 9) and join once Phase 2 is implemented: their
+DTs and ACs get tests task by task (T-21~T-26)."""
 
 ID = r"(?:REQ|DT|AC)-\d{3}-\d+"
 ID_RE = re.compile(rf"^{ID}$")

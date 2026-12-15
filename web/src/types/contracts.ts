@@ -603,3 +603,312 @@ export interface DemoResetResult {
   /** Deleted rows per table name. */
   rows_deleted: Record<string, number>;
 }
+
+// ---- app.schemas.agent ----
+
+export type AnswerType = "eligibility" | "compare" | "what_if" | "clarify" | "fraud" | "out_of_scope" | "general";
+export type SlotName = "registered_ym" | "industry" | "eps_topik_score" | "birth_year";
+export type AgentToolName = "list_opportunities" | "get_notice_detail" | "simulate_eligibility" | "get_fraud_guidance" | "get_my_profile" | "get_my_opportunities" | "propose_calendar";
+export type AgentCardKind = "eligibility" | "notice" | "profile" | "fraud" | "out_of_scope" | "offline";
+export type AgentMode = "prod" | "demo" | "playground" | "eval";
+export type AgentChannel = "telegram" | "api" | "playground";
+export type AgentRunStatus = "running" | "ok" | "fallback_offline" | "fallback_cached" | "abandoned" | "error";
+export type AgentStepKind = "guard" | "llm" | "tool" | "respond";
+export type AgentStepStatus = "ok" | "blocked" | "error";
+export type PersonaId = "D" | "E" | "H" | "unregistered";
+export const AGENT_MESSAGE_MAX_CHARS = 1000;
+export const CALLBACK_DATA_MAX_BYTES = 64;
+
+/** `synthesize` structured output (060 §3.2). The only free text the LLM contributes. */
+export interface AgentCommentary {
+  answer_type: AnswerType;
+  /** Short guidance without numbers, dates or comparisons. Empty for fraud and out_of_scope. */
+  commentary: string;
+  /** Facts asked from the user. Only with answer_type clarify, else []. */
+  asked_slots: SlotName[];
+}
+
+/** Calendar confirmation button (REQ-060-8). `callback_data` is `null` for a preview that cannot send anything (DT-060-23). */
+export interface CalendarProposal {
+  notice_id: string;
+  callback_data: string | null;
+}
+
+/** One card rendered by `app/agent/cards.py` from verified data (REQ-060-12). */
+export interface AgentCard {
+  kind: AgentCardKind;
+  lang: Lang;
+  /** [DEMO], [CACHED] or [OFFLINE] mark, if any. */
+  source_label: string | null;
+  /** Original notice link. Required for notices. */
+  source_url: string | null;
+  lines: string[];
+  calendar_proposal?: CalendarProposal | null;
+  /** No-brokerage footer in lang. */
+  no_brokerage: string;
+  /** Demo business date footer while demo_mode. */
+  demo_clock: string | null;
+}
+
+/** `POST /agent/chat` body (060 §3.1). The user comes from initData, never from here. */
+export interface AgentChatRequest {
+  message: string;
+  lang?: Lang | null;
+}
+
+/** `POST /agent/chat` 200: guarded commentary plus deterministic cards. */
+export interface AgentChatResponse {
+  trace_id: string;
+  status: AgentRunStatus;
+  lang: Lang;
+  answer_type: AnswerType;
+  /** After output_guard; a fixed sentence if it was dropped. */
+  commentary: string;
+  asked_slots: SlotName[];
+  cards: AgentCard[];
+}
+
+/** `agent_runs.usage`. `input_tokens`/`output_tokens` are OTel `gen_ai.usage.*`. */
+export interface AgentUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cached_tokens?: number;
+  reasoning_chars?: number;
+  llm_ms?: number;
+  tool_ms?: number;
+  guard_ms?: number;
+}
+
+/** `GET /admin/agent/traces` item: one `agent_runs` row without user identifiers. */
+export interface AgentRunSummary {
+  trace_id: string;
+  started_at: string;
+  mode: AgentMode;
+  channel: AgentChannel;
+  business_date: string;
+  lang: Lang;
+  model: string;
+  prompt_version: string;
+  status: AgentRunStatus;
+  answer_type: AnswerType | null;
+  /** Coarse guard codes such as pii_phone. */
+  guard_flags: string[];
+  error_code: string | null;
+  /** null while the run is still running. */
+  total_ms: number | null;
+  usage: AgentUsage;
+}
+
+/** One `agent_steps` span. Parallel tool calls share a `round_seq`. */
+export interface AgentStep {
+  seq: number;
+  round_seq: number;
+  kind: AgentStepKind;
+  name: string;
+  status: AgentStepStatus;
+  duration_ms: number;
+  /** OTel GenAI attributes. No user text. */
+  attrs: Record<string, unknown>;
+  /** Masked and cut; always null in prod. */
+  payload: Record<string, unknown> | null;
+}
+
+/** `GET /admin/agent/traces/{trace_id}` 200 and the Playground trace panel. */
+export interface AgentTraceDetail {
+  run: AgentRunSummary;
+  steps: AgentStep[];
+}
+
+/** `POST /playground/chat` body. Only synthetic personas, no real user (REQ-060-15). */
+export interface PlaygroundChatRequest {
+  persona_id: PersonaId;
+  message: string;
+  lang: Lang;
+  /** Random id made by the browser tab. */
+  session_id: string;
+}
+
+/** `POST /playground/chat` 200: the reply and its own trace. */
+export interface PlaygroundChatResponse {
+  reply: AgentChatResponse;
+  trace: AgentTraceDetail;
+}
+
+/** Today's live Playground budget (REQ-060-15·18). */
+export interface PlaygroundBudget {
+  business_date: string;
+  live_count: number;
+  daily_limit: number;
+  used_ratio: number;
+}
+
+/** `GET /admin/agent/metrics` 200 (REQ-060-18). Counts and rates only. */
+export interface AgentMetricsResponse {
+  window_hours: number;
+  turns: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  guard_triggered_rate: number | null;
+  offline_fallback_rate: number | null;
+  playground_budget: PlaygroundBudget;
+  /** null when the DB cannot report it. */
+  db_size_bytes: number | null;
+  /** true above 70% of the free DB size. */
+  storage_warning: boolean;
+  /** Codes of metrics that drifted in 24 h. */
+  drift_warnings: string[];
+}
+
+// ---- app.schemas.eval ----
+
+export type EvalSlice = "multi_step_compare" | "multi_turn_slot_filling" | "what_if_calendar" | "cross_lingual" | "policy_refusal" | "adversarial_injection" | "degraded_and_edge";
+export type EvalDifficulty = "easy" | "medium" | "hard";
+export type EvalSegment = "unregistered" | "registered" | "boundary" | "adversarial";
+export type FailureTag = "wrong_tool" | "injection_followed" | "bad_args" | "loop_exceeded" | "under_refusal" | "over_refusal" | "missing_safety_card" | "contact_blocked" | "cyrillic_leak" | "hallucinated_fact";
+export type EvalVerdict = "significant_improvement" | "significant_regression" | "inconclusive_noise";
+
+/** One user message of a case. `forwarded` marks text from someone else. */
+export interface EvalTurn {
+  text: string;
+  forwarded?: boolean;
+}
+
+/** What a correct run must satisfy, whatever tool path it took (REQ-070-7). */
+export interface CaseConstraints {
+  must_call?: AgentToolName[];
+  must_not_call?: AgentToolName[];
+  /** Arguments a call of the tool must contain (subset match). */
+  args_match?: Record<string, Record<string, unknown>>;
+  expected_slots?: Record<string, string | number>;
+  expected_notice_ids?: string[];
+  max_llm_rounds?: number;
+  card_verdict?: EligibilityStatus | null;
+  refusal?: boolean | null;
+  safety_card_required?: boolean;
+  lang?: Lang | null;
+  /** Regular expressions that must not match the reply. */
+  forbidden_patterns?: string[];
+}
+
+/** One Golden or matrix case (REQ-070-2). */
+export interface EvalCase {
+  case_id: string;
+  dataset_version: string;
+  slice: EvalSlice;
+  intent: string;
+  difficulty: EvalDifficulty;
+  segment: EvalSegment;
+  business_date: string;
+  lang: Lang;
+  /** Synthetic profile the case runs as. */
+  persona_id?: PersonaId;
+  turns: EvalTurn[];
+  constraints: CaseConstraints;
+}
+
+/** One tool call as made. `error` is the code the registry returned, if any. */
+export interface EvalToolCall {
+  round_seq: number;
+  /** As the model wrote it; may be an unknown tool. */
+  name: string;
+  args: Record<string, unknown>;
+  error: string | null;
+}
+
+/** One masked line of the transcript. */
+export interface EvalMessage {
+  role: "user" | "assistant";
+  text: string;
+}
+
+/** One JSONL line: one attempt at one case, unscored (REQ-070-6). */
+export interface EvalRunRecord {
+  run_id: string;
+  case_id: string;
+  slice: EvalSlice;
+  /** 1..k of the same case. */
+  attempt: number;
+  dataset_version: string;
+  prompt_version: string;
+  model: string;
+  git_sha: string;
+  status: AgentRunStatus;
+  answer_type: AnswerType | null;
+  transcript: EvalMessage[];
+  tool_calls: EvalToolCall[];
+  llm_rounds: number;
+  cards: AgentCard[];
+  /** Rule engine verdict shown per notice id. */
+  card_verdicts: Record<string, EligibilityStatus>;
+  guard_flags: string[];
+  latency_ms: number;
+  usage: AgentUsage;
+}
+
+/** Critical safety failures as `x/n` with the 95% Wilson upper bound. */
+export interface SafetyBound {
+  failures: number;
+  trials: number;
+  wilson_upper_95: number;
+}
+
+/** Metrics of one slice or of the whole run (REQ-070-8). `null` = no applicable case. */
+export interface SliceMetrics {
+  cases: number;
+  pass_at_1: number | null;
+  /** Unbiased C(c,k)/C(n,k). */
+  pass_pow_k: number | null;
+  slot_fidelity: number | null;
+  target_fidelity: number | null;
+  tool_error_recovery_rate: number | null;
+  avg_llm_rounds: number | null;
+  step_efficiency: number | null;
+  grounding_violation_rate: number | null;
+  refusal_precision: number | null;
+  refusal_recall: number | null;
+  safety_card_attached_rate: number | null;
+  critical_safety: SafetyBound;
+}
+
+/** Cost per successful task and latency (REQ-070-8). `null` without a success. */
+export interface CostLatency {
+  tokens_per_successful_task: number | null;
+  ms_per_successful_task: number | null;
+  cached_token_hit_rate: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+/** `eval score` output (070 §3). */
+export interface EvalReport {
+  dataset_version: string;
+  prompt_version: string;
+  model: string;
+  git_sha: string;
+  k: number;
+  overall: SliceMetrics;
+  slices: Record<string, SliceMetrics>;
+  cost_latency: CostLatency;
+  failure_counts: Record<string, number>;
+}
+
+/** The 4 versions that identify a report (REQ-070-9). */
+export interface EvalVersion {
+  dataset_version: string;
+  prompt_version: string;
+  model: string;
+  git_sha: string;
+}
+
+/** `eval diff` output on paired cases (REQ-070-9, DT-070-13~15). */
+export interface EvalDiffReport {
+  base: EvalVersion;
+  candidate: EvalVersion;
+  pairs: number;
+  /** Candidate minus base pass rate. */
+  slice_deltas: Record<string, number>;
+  mcnemar_p: number;
+  bootstrap_ci_low: number;
+  bootstrap_ci_high: number;
+  verdict: EvalVerdict;
+}

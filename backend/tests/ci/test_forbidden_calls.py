@@ -1,4 +1,4 @@
-"""Forbidden-call checks over the source tree (000 §3.6, constitution 1·3·6·8).
+"""Forbidden-call checks over the source tree (000 §3.6, constitution 1·3·6·8·11).
 
 Backend (``backend/app/``) is checked on the AST, so aliases such as
 ``import datetime as dt`` / ``from time import time`` and relative imports are resolved
@@ -52,7 +52,12 @@ FORBIDDEN_NOW = frozenset(
 )
 # REQ-000-28: the LLM SDK lives in app/llm/ only.
 LLM_PACKAGE = "app/llm/"
-LLM_SDK = ("openai",)
+LLM_SDK = ("openai", "langchain_openai", "langchain_core.language_models")
+# REQ-000-28·060-2: LangChain model wrappers are not allowed in app/llm/ either.
+LLM_BANNED = ("langchain_openai", "langchain_core.language_models")
+# REQ-060-5, constitution 11: no agent tool parameter or schema field names a user.
+AGENT_TOOLS_MODULE = "app/agent/tools.py"
+IDENTITY_NAMES = frozenset({"userid", "telegramid", "telegramuserid", "chatid", "tgid", "uid"})
 # REQ-020-1: rules/ is pure; no Clock, DB, network or LLM.
 RULES_PACKAGE = "app/rules/"
 RULES_FORBIDDEN_IMPORTS = (
@@ -149,6 +154,66 @@ def _aliases(tree: ast.AST) -> dict[str, set[str]]:
     return out
 
 
+def _names_identity(name: object) -> bool:
+    """``user_id``, ``telegramId``, ``TELEGRAM_USER_ID``, … in any spelling."""
+    return isinstance(name, str) and name.replace("_", "").replace("-", "").lower() in (
+        IDENTITY_NAMES
+    )
+
+
+def _is_stdlib_dataclass(node: ast.ClassDef, aliases: dict[str, set[str]]) -> bool:
+    for decorator in node.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        head, _, rest = (_dotted(target) or "").partition(".")
+        for base in aliases.get(head, ()):
+            if base + (f".{rest}" if rest else "") == "dataclasses.dataclass":
+                return True
+    return False
+
+
+def _identity_in_tools(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """Places where an agent tool could take a user id from the LLM.
+
+    - any function or lambda parameter (a helper's parameter is one call away from a tool);
+    - any field of a class that is not a stdlib ``@dataclass``: pydantic models, TypedDicts.
+      Plain dataclasses hold the server's own context and never become a JSON Schema;
+    - dict literal keys (hand-written schemas), ``alias=`` values, ``create_model`` fields.
+
+    Reading ``identity.user_id`` is fine: the value came from the server.
+    """
+    aliases = _aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and _names_identity(node.arg):
+            yield node.lineno, f"parameter {node.arg}"
+        elif isinstance(node, ast.ClassDef) and not _is_stdlib_dataclass(node, aliases):
+            for item in node.body:
+                targets = (
+                    [item.target]
+                    if isinstance(item, ast.AnnAssign)
+                    else item.targets
+                    if isinstance(item, ast.Assign)
+                    else []
+                )
+                for target in targets:
+                    if isinstance(target, ast.Name) and _names_identity(target.id):
+                        yield item.lineno, f"schema field {target.id}"
+        elif isinstance(node, ast.Dict):
+            for key in node.keys:
+                if isinstance(key, ast.Constant) and _names_identity(key.value):
+                    yield key.lineno, f"schema key {key.value}"
+        elif isinstance(node, ast.Call):
+            creates = (_dotted(node.func) or "").rsplit(".", 1)[-1] == "create_model"
+            for kw in node.keywords:
+                if creates and _names_identity(kw.arg):
+                    yield kw.value.lineno, f"schema field {kw.arg}"
+                if (
+                    kw.arg in ("alias", "validation_alias")
+                    and isinstance(kw.value, ast.Constant)
+                    and _names_identity(kw.value.value)
+                ):
+                    yield kw.value.lineno, f"schema alias {kw.value.value}"
+
+
 def check_python_source(rel_path: str, source: str) -> list[Violation]:
     """All backend violations in one file. ``rel_path`` is relative to ``backend/``."""
     tree = ast.parse(source, filename=rel_path)
@@ -176,11 +241,18 @@ def check_python_source(rel_path: str, source: str) -> list[Violation]:
 
     imports = list(_imported_names(rel_path, tree))
 
-    # REQ-000-28: openai SDK outside app/llm/.
-    if not rel_path.startswith(LLM_PACKAGE):
-        for line, name in imports:
+    # REQ-000-28: LLM SDKs outside app/llm/, LangChain model wrappers anywhere.
+    for line, name in imports:
+        if not rel_path.startswith(LLM_PACKAGE):
             if _matches(name, LLM_SDK):
                 found.append(Violation(rel_path, line, f"import {name} outside app/llm/"))
+        elif _matches(name, LLM_BANNED):
+            found.append(Violation(rel_path, line, f"banned LLM wrapper {name}"))
+
+    # REQ-060-5: user identity in an agent tool's parameters or schema.
+    if rel_path == AGENT_TOOLS_MODULE:
+        for line, what in _identity_in_tools(tree):
+            found.append(Violation(rel_path, line, f"agent tool identity: {what}"))
 
     # REQ-020-1: rules/ imports.
     if rel_path.startswith(RULES_PACKAGE):
@@ -234,6 +306,8 @@ WEB_TELEGRAM = (
 )
 # REQ-040-25: nothing is persisted in the browser or Telegram storage.
 WEB_STORAGE = re.compile(r"\b(localStorage|sessionStorage|CloudStorage)\b")
+# REQ-060-19: the trace viewer and every other screen render text only.
+WEB_RAW_HTML = re.compile(r"\bdangerouslySetInnerHTML\b")
 
 
 # A ``/`` after one of these (or at the start) opens a regex literal, not a division.
@@ -360,6 +434,8 @@ def check_web_source(rel_path: str, source: str) -> list[Violation]:
                 )
     for m in WEB_STORAGE.finditer(code):
         found.append(Violation(rel_path, _line_of(code, m.start()), f"{m.group(1)} used"))
+    for m in WEB_RAW_HTML.finditer(code):
+        found.append(Violation(rel_path, _line_of(code, m.start()), "raw HTML rendering"))
     return found
 
 
@@ -404,7 +480,16 @@ def test_no_direct_now() -> None:
 
 @pytest.mark.spec("REQ-000-28")
 def test_llm_sdk_only_in_llm_package() -> None:
-    hits = _of(backend_violations(), "outside app/llm/")
+    found = backend_violations()
+    hits = _of(found, "outside app/llm/") + _of(found, "banned LLM wrapper")
+    assert hits == [], _report(hits)
+
+
+@pytest.mark.spec("REQ-060-5")
+def test_agent_tools_take_no_user_identity() -> None:
+    """Constitution 11: the user comes from the server context, never from an argument."""
+    assert (BACKEND / AGENT_TOOLS_MODULE).is_file()
+    hits = _of(backend_violations(), "agent tool identity")
     assert hits == [], _report(hits)
 
 
@@ -431,6 +516,12 @@ def test_window_telegram_only_in_wrapper() -> None:
 @pytest.mark.spec("REQ-040-25")
 def test_no_web_storage() -> None:
     hits = _of(web_violations(), " used")
+    assert hits == [], _report(hits)
+
+
+@pytest.mark.spec("REQ-060-19")
+def test_no_raw_html_in_web() -> None:
+    hits = _of(web_violations(), "raw HTML")
     assert hits == [], _report(hits)
 
 
@@ -492,6 +583,69 @@ def test_openai_outside_llm_is_caught(source: str) -> None:
     assert check_python_source("app/llm/client.py", source) == []
 
 
+@pytest.mark.spec("REQ-000-28")
+@pytest.mark.spec("REQ-060-2")
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from langchain_openai import ChatOpenAI\n",
+        "import langchain_openai\n",
+        "from langchain_core.language_models import BaseChatModel\n",
+        "from langchain_core.language_models.chat_models import BaseChatModel\n",
+        "from langchain_core import language_models\n",
+        "def f():\n    import langchain_core.language_models as lm\n",
+    ],
+)
+def test_langchain_models_are_caught_everywhere(source: str) -> None:
+    assert _of(check_python_source("app/agent/graph.py", source), "outside app/llm/")
+    assert _of(check_python_source("app/llm/client.py", source), "banned LLM wrapper")
+
+
+@pytest.mark.spec("REQ-000-28")
+def test_other_langchain_imports_pass() -> None:
+    source = "from langgraph.graph import StateGraph\nfrom langchain_core import messages\n"
+    assert check_python_source("app/agent/graph.py", source) == []
+
+
+TOOL_IDENTITY_CASES = [
+    ("def get_my_profile(user_id: int) -> dict: ...\n", "parameter user_id"),
+    ("def f(ctx, *, telegram_id=None): ...\n", "parameter telegram_id"),
+    ("async def f(ctx, telegram_user_id): ...\n", "parameter telegram_user_id"),
+    ("f = lambda userId: userId\n", "parameter userId"),
+    ("class A(ToolArgs):\n    user_id: int\n", "schema field user_id"),
+    ("class A(ToolArgs):\n    telegram_id: int | None = None\n", "schema field telegram_id"),
+    ("class A(BaseModel):\n    u: int = Field(alias='user_id')\n", "schema alias user_id"),
+    ("A = create_model('A', user_id=(int, ...))\n", "schema field user_id"),
+    ("S = {'type': 'object', 'properties': {'user_id': {}}}\n", "schema key user_id"),
+    (
+        "from pydantic.dataclasses import dataclass\n@dataclass\nclass A:\n    user_id: int\n",
+        "schema field user_id",
+    ),
+]
+
+
+@pytest.mark.spec("REQ-060-5")
+@pytest.mark.parametrize(("source", "what"), TOOL_IDENTITY_CASES)
+def test_tool_identity_arguments_are_caught(source: str, what: str) -> None:
+    hits = [v.what for v in check_python_source(AGENT_TOOLS_MODULE, source)]
+    assert hits == [f"agent tool identity: {what}"]
+    # Elsewhere a user id parameter is normal (stores, the calendar service).
+    assert check_python_source("app/notify/calendar_service.py", source) == []
+
+
+@pytest.mark.spec("REQ-060-5")
+def test_server_side_identity_in_tools_passes() -> None:
+    source = (
+        "from dataclasses import dataclass\n"
+        "@dataclass(frozen=True)\n"
+        "class ServerIdentity:\n"
+        "    user_id: int\n"
+        "def f(presser: ServerIdentity, service) -> None:\n"
+        "    service.send(presser.user_id, 'govuz:1')\n"
+    )
+    assert check_python_source(AGENT_TOOLS_MODULE, source) == []
+
+
 @pytest.mark.spec("REQ-020-1")
 @pytest.mark.parametrize(
     ("rel_path", "source", "hit"),
@@ -550,12 +704,16 @@ WEB_CASES = [
     ("localStorage.setItem('p', '1');", "localStorage used"),
     ("sessionStorage.clear();", "sessionStorage used"),
     ("tg.CloudStorage.setItem('p', '1');", "CloudStorage used"),
+    ("<div dangerouslySetInnerHTML={{ __html: text }} />", "raw HTML rendering"),
+    ("createElement('p', { dangerouslySetInnerHTML: html });", "raw HTML rendering"),
+    ('const props = { ["dangerouslySetInnerHTML"]: html };', "raw HTML rendering"),
 ]
 
 
 @pytest.mark.spec("REQ-000-7")
 @pytest.mark.spec("REQ-040-1")
 @pytest.mark.spec("REQ-040-25")
+@pytest.mark.spec("REQ-060-19")
 @pytest.mark.parametrize(("source", "expected"), WEB_CASES)
 def test_web_violations_are_caught(source: str, expected: str) -> None:
     assert expected in [v.what for v in check_web_source("pages/X.tsx", source)]
@@ -570,6 +728,7 @@ def test_web_allowed_places_and_lookalikes_pass() -> None:
     lookalikes = (
         "// Date.now() and window.Telegram live elsewhere; localStorage is never used.\n"
         "/* new Date() */\n"
+        "// dangerouslySetInnerHTML is never used (060).\n"
         "const d = new Date(Date.UTC(2027, 6, 4));\n"
         "const e = new Date(today);\n"
         "const label = 'Telegram BackButton';\n"
