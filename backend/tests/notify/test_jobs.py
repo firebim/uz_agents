@@ -176,7 +176,7 @@ def test_bot_setup_calls_in_order(caplog: pytest.LogCaptureFixture) -> None:
     assert webhook == {
         "url": "https://api.example.test/telegram/webhook",
         "secret_token": WEBHOOK_SECRET,
-        "allowed_updates": ["message", "my_chat_member"],
+        "allowed_updates": ["message", "my_chat_member", "callback_query"],
     }
     assert menu["menu_button"]["type"] == "web_app"
     assert menu["menu_button"]["web_app"] == {"url": MINIAPP_URL}
