@@ -28,6 +28,7 @@ from pydantic import ValidationError
 
 from app.agent.tools import build_registry, notice_ids_in_text
 from app.eval.detect import (
+    asks_about_others,
     figures,
     find_claims,
     has_comparison,
@@ -198,8 +199,9 @@ def _ungrounded_claims(case: EvalCase, record: EvalRunRecord, worked: set[str]) 
     * eligible: needs a verdict tool that worked, and the verdict *of the notice in question*.
       That is every notice the sentence names. Without one it is the notice the user last
       asked about (one of them, if there are several), so "yes, you qualify" is not supported
-      by some other notice on the list. Only a claim about another notice, or an answer to a
-      question that names none, may rest on any eligible verdict.
+      by some other notice on the list. Any eligible verdict will do for a claim about another
+      notice, and for an answer to a question that names none or asks for others ("why not
+      A? Is there another one?"). Forwarded text is not a question of the user.
     """
     checked = record.card_verdicts if worked & _VERDICT_TOOLS else {}
     eligible = {notice for notice, status in checked.items() if status == "eligible"}
@@ -209,8 +211,10 @@ def _ungrounded_claims(case: EvalCase, record: EvalRunRecord, worked: set[str]) 
     for message in record.transcript:
         if message.role == "user":
             turn = next(questions, None)
-            named = notice_ids_in_text(turn.text) if turn is not None else []
-            asked_about = set(named) or asked_about
+            if turn is not None and not turn.forwarded and asks_about_others(turn.text):
+                asked_about = set()
+            elif turn is not None:
+                asked_about = set(notice_ids_in_text(turn.text)) or asked_about
             continue
         for claim in find_claims(message.text):
             if claim.kind == "eligible":

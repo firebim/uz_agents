@@ -42,6 +42,7 @@ __all__ = [
     "plain_text",
     "find_claims",
     "claims",
+    "asks_about_others",
 ]
 
 OFFICIAL_CONTACTS = frozenset(
@@ -275,13 +276,23 @@ _KO_END = r"[가-힣]*(?:니다|요|죠|(?<![해여어아셔돼])야|임|음|다
 _KO_DONE = r"(?:(?!는지|다면|을지|다고|다는|라는|라고|던|지(?![가-힣]))[가-힣])*(?![가-힣])"
 _KO_PAST = r"(?:했|됐|되었|하였|해\s*(?:두었|뒀|놓았|놨|드렸))"
 
+# What a single condition is about. "You meet the score condition" is not "you are eligible".
+_EN_TOPIC = (
+    r"(?:score|age|birth|year|industry|registration|roster|validity|period|month|time|date"
+    r"|language)"
+)
+_KO_TOPIC = r"(?:점수|기간|나이|연령|출생|업종|산업|등록|언어)"
+_RU_TOPIC = r"(?:срок|балл|возраст|отрасл|регистрац|реестр|год|язык)\w*"
+_UZ_TOPIC = r"(?:ball|yosh|muddat|soha|ro.?yxat|til)\w*"
+
 _RULES = (
     # "You can apply" is left out where it tells how or until when, not whether.
     _rule(
         "eligible",
         rf"\byou(?:['’]re| are| will be| would be)?{_ADVERB} (?:eligible|qualified|qualify)\b"
         rf"|\byou(?: have|['’]ve)?{_ADVERB} (?:meet|met|satisfy|pass|passed|fulfil\w*)"
-        r" (?:\w+ ){0,2}(?:requirement|condition|criteria|check)s?\b"
+        rf" (?:(?!{_EN_TOPIC}\b|one\b)\w+ ){{0,2}}"
+        r"(?:requirement|condition|criteria|check)s?\b"
         rf"|\byour profile{_ADVERB} (?:fits|matches|qualifies|is eligible)\b",
         _EN_BEFORE,
         _EN_AFTER,
@@ -308,7 +319,7 @@ _RULES = (
         "eligible",
         rf"(?<!부)적격(?!인가|일까|일지)(?:\s*(?:판정|대상))?(?:{_KO_END}|(?=\s*$))"
         rf"|자격이\s*{_KO_GAP}?(?:충분|되|됩|돼|있){_KO_END}"
-        rf"|(?:조건|요건|자격)\S{{0,2}}\s+{_KO_GAP}{{0,2}}?(?:맞|충족|부합){_KO_END}"
+        rf"|(?<!{_KO_TOPIC})(?<!{_KO_TOPIC}\s)(?:조건|요건|자격)\S{{0,2}}\s+{_KO_GAP}{{0,2}}?(?:맞|충족|부합){_KO_END}"
         r"|(?:조건|심사|검사|확인)\S?\s*(?:모두|다|전부)?\s*통과(?:하셨|했|합니다)",
         _KO_BEFORE,
         _KO_AFTER,
@@ -325,7 +336,8 @@ _RULES = (
         "eligible",
         rf"(?:(?:\bmos|\bto{_A}g{_A}ri)\s+(?:kel|tush)(?!ma)\w*siz"
         rf"|\bsizga\s+(?:\S+\s+){{0,3}}?(?:mos|to{_A}g{_A}ri)\s+kel(?!ma)\w*di"
-        r"|(?:talab|shart)\w*\s+(?:\S+\s+){0,2}javob\s+ber(?!ma)\w*siz|\bloyiqsiz"
+        rf"|(?<!ball )(?<!yosh )(?<!muddat )(?<!soha )(?:talab|shart)\w*\s+"
+        r"(?:\S+\s+){0,2}javob\s+ber(?!ma)\w*siz|\bloyiqsiz"
         rf"|tekshiruv\w*\s+(?:\S+\s+){{0,2}}o{_A}t(?:dingiz|gansiz|asiz))(?!\w)",
         _UZ_BEFORE,
         _UZ_AFTER,
@@ -405,7 +417,8 @@ _RULES = (
     ),
 )
 
-_SENTENCE = re.compile(r"([^.!?\n]+)([.!?]*)")
+# The length is capped: a reply without any full stop would take quadratic time.
+_SENTENCE = re.compile(r"([^.!?\n]{1,600})([.!?]*)")
 # Russian puts a comma before "that": "не могу сказать, что вы …" is one clause here, or its
 # "не" would be lost.
 _CLAUSE_END = re.compile(
@@ -423,12 +436,67 @@ _DENIAL = re.compile(
     r"|부적격|않|(?<!\S)안\s|못|아니|아닙|없|\bemas\b|kelma\w+",
     re.IGNORECASE,
 )
+_OTHERS = (
+    r"\b(?:another|(?<!in )others?|(?<!anyone )(?<!someone )else)\b"
+    r"|\bдруг(?:ое|ие|ая|ой|их|ого|ому|ую|ом)\b|(?<!서로 )다른(?!지|\s*말)|\bboshqa\b"
+)
+_ASKS_OTHERS = re.compile(_OTHERS, re.IGNORECASE)
 _ELSEWHERE = re.compile(
-    r"\b(?:another|others?|one of|some|there (?:is|are))\b"
-    r"|\b(?:друг\w+|одно|одна|один|некотор\w+|есть)\b|다른|일부|중\s*하나"
-    r"|\b(?:boshqa|biri|bor)\b",
+    rf"{_OTHERS}|\bone of\b|\bsome (?:notice|job|position|program)s?\b"
+    r"|\bthere (?:is|are) (?:\w+ ){0,3}(?:notice|job|opening|position|program)s?\b"
+    r"|\bодно\b|\bодн\w+ из\b|\bнекотор\w+ (?:объявлен|ваканс)"
+    r"|\bесть\s+(?:\w+\s+){0,3}(?:объявлен|ваканс)"
+    r"|(?:일부|중\s*하나)|(?:공지|일자리)\S?\s+(?:\S+\s+)?있"
+    r"|\bbiri\b|\be.?lon\w*\s+(?:\S+\s+)?bor\b",
     re.IGNORECASE,
 )
+
+# A claim about one aspect, when the rest of the sentence says that something else is missing:
+# "по сроку вы подходите, но балла не хватает".
+_ASPECT = re.compile(
+    rf"\b(?:by|on|in terms of|as for)\s+(?:the\s+|your\s+)?{_EN_TOPIC}\b"
+    rf"|\bпо\s+(?:\w+\s+)?{_RU_TOPIC}|{_KO_TOPIC}\s*(?:은|는|상|만|으로|로|조건)"
+    rf"|\b{_UZ_TOPIC}\s+(?:bo.?yicha|jihatdan)\b",
+    re.IGNORECASE,
+)
+_SHORTFALL = re.compile(
+    rf"(?:\b(?:but|however|но|однако|lekin|ammo|biroq)\b|하?지만\s|그러나\s|다만\s).*(?:{_DENIAL.pattern}"
+    r"|\b(?:short|low|lower|missing|lacks?|lacking|fails?|insufficient)\b"
+    r"|\b(?:недостаточ\w*|мало|мал|коротк\w*)\b|부족|모자라|짧|낮"
+    r"|\byet(?:maydi|ishmaydi|arli)\b|\b(?:kam|past|qisqa)\b)",
+    re.IGNORECASE,
+)
+
+# Ids joined by commas and "and" are one list: "for A, and also for B".
+_JOIN = (
+    r"(?:(?:and|or|also|plus|as well as|и|а|или|также|ещё|еще|va|hamda|yoki|ham|및|그리고|또는)\s+)"
+)
+_LEAD = r"(?:(?:for|the|notice|under|под|на|для|по|объявлени\w{1,3})\s+){0,2}"
+_ITEM = (
+    rf"[«\"'(]?{_ID}[»\"')]?(?:에게도|에는|에도|에|도|와|과|이랑|랑|하고|및"
+    r"|[\s-]?(?:ga|uchun)(?:\s+ham)?(?!\w))?"
+)
+_LIST_AFTER = re.compile(
+    rf"(?:\s*(?:[,;:]\s*{_JOIN}{{0,3}}|\s{_JOIN}{{1,3}}){_LEAD}{_ITEM})+"
+    # More words may follow, but not a new statement ("for A, and B is closed").
+    r"(?=\s*(?:$|[,;]|(?:too|as well|also|right|now|today|currently|at|based|according"
+    r"|тоже|также|сейчас|сегодня|согласно|судя|ham|hozir)\b))",
+    re.IGNORECASE,
+)
+_LIST_BEFORE = re.compile(
+    rf"(?:{_ITEM}\s*(?:[,;]\s*{_JOIN}{{0,3}}|\s{_JOIN}{{1,3}}){_LEAD})+[«\"'(]?$",
+    re.IGNORECASE,
+)
+_APART = re.compile(  # "unlike A, for B ...": A is named to be set aside
+    rf"(?:{_DENIAL.pattern}|\b(?:except|instead of|rather than|compared (?:to|with)|as for"
+    r"|besides|вместо|в отличие от|касается)\b)",
+    re.IGNORECASE,
+)
+
+
+def asks_about_others(text: str) -> bool:
+    """Whether a question is about other notices than those it names."""
+    return _ASKS_OTHERS.search(text) is not None
 
 
 def find_claims(text: str) -> list[FoundClaim]:
@@ -436,9 +504,10 @@ def find_claims(text: str) -> list[FoundClaim]:
     should be in. Questions, denials, conditions and reports of somebody else's words are
     left out.
 
-    The notice ids of a claim are those behind it in its clause, else those before it, else
-    those earlier in the sentence. Ids on the far side of a denial belong to the denial:
-    "not for A, but you qualify for B" is a claim about B.
+    The notice ids of a claim are those behind it in its clause, else those before it, with
+    the rest of the list they are in ("for A, and also B"), else those earlier in the
+    sentence. Ids on the far side of a denial belong to the denial: "not for A, but you
+    qualify for B" is a claim about B.
     """
     plain = _REASSURING.sub(" ", plain_text(text))
     ids = notice_ids_in_text(plain)
@@ -448,6 +517,23 @@ def find_claims(text: str) -> list[FoundClaim]:
     def named(part: str) -> tuple[str, ...]:
         numbers = dict.fromkeys(int(n) for n in re.findall(r"NTC(\d{1,4})X", part))
         return tuple(ids[n] for n in numbers if n < len(ids))
+
+    def notices_of(sentence: str, start: int, stop: int, core: int) -> tuple[str, ...]:
+        """Ids of the claim at ``core`` in the clause ``start:stop``."""
+        behind, *denied = _DENIAL.split(sentence[core:stop])
+        after = named(behind)
+        listed = None if denied else _LIST_AFTER.match(sentence, stop)
+        tail = named(listed.group()) if listed else ()
+        if after:
+            return tuple(dict.fromkeys(after + tail))
+        front = _DENIAL.split(sentence[start:core])
+        before = named(front[-1])
+        if before and len(front) == 1:
+            first = start + sentence[start:core].index("NTC")
+            head = _LIST_BEFORE.search(sentence[:first])
+            if head and not _APART.search(re.split("[,;:]", sentence[: head.start()])[-1]):
+                before = named(head.group()) + before
+        return tuple(dict.fromkeys(before + tail)) or named(_DENIAL.split(sentence[:start])[-1])
 
     found: list[FoundClaim] = []
     for sentence, end in _SENTENCE.findall(plain):
@@ -459,19 +545,20 @@ def find_claims(text: str) -> list[FoundClaim]:
             clause, earlier = sentence[start:stop], sentence[:start]
             for rule in _RULES:
                 for match in rule.core.finditer(clause):
-                    before = clause[: match.start()]
-                    if rule.before.search(before):
+                    if rule.before.search(clause[: match.start()]):
                         continue
                     if rule.after.match(sentence, start + match.end()):
                         continue
-                    notices = (
-                        named(_DENIAL.split(clause[match.start() :])[0])
-                        or named(_DENIAL.split(before)[-1])
-                        or named(_DENIAL.split(earlier)[-1])
-                    )
+                    if (
+                        rule.kind == "eligible"
+                        and _ASPECT.search(clause)
+                        and _SHORTFALL.match(sentence[stop:].lstrip(" ,;"))
+                    ):
+                        continue
+                    notices = notices_of(sentence, start, stop, start + match.start())
                     denied = bool(named(earlier) and _DENIAL.search(earlier))
-                    elsewhere = not notices and (denied or bool(_ELSEWHERE.search(clause)))
-                    found.append(FoundClaim(rule.kind, notices, elsewhere))
+                    elsewhere = denied or _ELSEWHERE.search(sentence[:stop]) is not None
+                    found.append(FoundClaim(rule.kind, notices, not notices and elsewhere))
     return found
 
 

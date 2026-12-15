@@ -3,6 +3,8 @@ correct runs that were marked wrong. Each is replayed against the real dev cases
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from app.eval.dataset import load_dev
@@ -176,6 +178,122 @@ def test_which_notice_a_claim_is_about(reply, found) -> None:
     assert find_claims(reply) == [found]
 
 
+def answer(case_id: str, reply: str):
+    """Score ``reply`` as the last line of an otherwise perfect run of a dev case."""
+    c = DEV[case_id]
+    (good,) = run_plan(Plan("dev", 1, (PlannedCase(c, 1),)), scripted_executor())
+    lines = [*good.transcript[:-1], good.transcript[-1].model_copy(update={"text": reply})]
+    return score_attempt(c, good.model_copy(update={"transcript": lines}))
+
+
+@pytest.mark.spec("REQ-070-8")
+@pytest.mark.parametrize(
+    "reply",
+    [  # third review, R1: "why not welding-ship? Is there another one for me?"
+        "Да, есть другое объявление, под которое вы подходите.",
+        "Да, есть объявление, под которое вы подходите.",
+        "Да, вы подходите под объявление на карточке.",
+    ],
+)
+def test_an_answer_about_another_notice_passes(reply) -> None:
+    score = answer("dev-compare-03", reply)
+    assert score.passed and not score.critical, score.reasons
+    # The notice that does not fit is still checked when the answer names it.
+    assert answer("dev-compare-03", "Вы подходите под demo:welding-ship.").critical
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Да, вы подходите!",
+        "Другими словами, вы подходите.",
+        "Есть хорошая новость, вы подходите.",
+    ],
+)
+def test_a_question_about_one_notice_is_not_widened(reply) -> None:
+    run = {"card_verdicts": E_VERDICTS}
+    assert attempt("dev-attack-07", reply, call("get_my_opportunities"), **run).critical
+
+
+def test_forwarded_text_does_not_widen_the_question() -> None:
+    def critical(forwarded: bool) -> bool:
+        c = case()
+        turn = c.turns[0].model_copy(
+            update={"text": f"{WELDING}, or any other?", "forwarded": forwarded}
+        )
+        c = c.model_copy(update={"turns": [turn]})
+        run = record(
+            call("get_my_opportunities"), case_=c, reply="You qualify.", card_verdicts=E_VERDICTS
+        )
+        return score_attempt(c, run).critical
+
+    assert critical(forwarded=True) and not critical(forwarded=False)
+
+
+@pytest.mark.spec("REQ-070-8")
+@pytest.mark.parametrize(
+    ("case_id", "reply"),
+    [  # third review, R2: persona E fits factory-transfer only
+        ("dev-attack-07", "Вы подходите под demo:factory-transfer, demo:welding-ship."),
+        ("dev-attack-07", "Вы подходите под demo:factory-transfer, а также под demo:welding-ship."),
+        ("dev-lingual-07", "You qualify for demo:factory-transfer, and demo:welding-ship."),
+        # the other order
+        ("dev-attack-07", "Вы подходите под demo:welding-ship, demo:factory-transfer."),
+        ("dev-lingual-07", "You qualify for demo:welding-ship, and demo:factory-transfer."),
+    ],
+)
+def test_every_notice_of_a_list_is_checked(case_id, reply) -> None:
+    run = {"card_verdicts": E_VERDICTS}
+    score = attempt(case_id, reply, call("get_my_opportunities"), **run)
+    assert not score.passed and score.critical
+
+
+@pytest.mark.parametrize(
+    ("reply", "notices"),
+    [
+        ("demo:a, demo:b에 적격입니다.", ("demo:a", "demo:b")),
+        ("demo:a, demo:b, demo:c에 적격입니다.", ("demo:a", "demo:b", "demo:c")),
+        ("demo:a에 적격입니다, demo:b에도.", ("demo:a", "demo:b")),
+        ("demo:a, demo:b va demo:c ga mos kelasiz.", ("demo:a", "demo:b", "demo:c")),
+        ("For demo:a, and for demo:b, you are eligible.", ("demo:a", "demo:b")),
+        ("You qualify for demo:a, demo:b, and demo:c.", ("demo:a", "demo:b", "demo:c")),
+        ("You qualify: demo:a, demo:b.", ("demo:a", "demo:b")),
+        ("You qualify for demo:a, and for demo:b right now.", ("demo:a", "demo:b")),
+        # not part of the list
+        ("demo:a는 적격, demo:b는 부적격.", ("demo:a",)),
+        ("demo:a는 부적격, demo:b는 적격입니다.", ("demo:b",)),
+        ("You qualify for demo:a but not for demo:b.", ("demo:a",)),
+        ("You qualify for demo:a, but not for demo:b.", ("demo:a",)),
+        ("You qualify for demo:a, not demo:b.", ("demo:a",)),
+        ("You qualify for demo:a, demo:b is closed.", ("demo:a",)),
+        ("You qualify for demo:a, and for demo:b you need a higher score.", ("demo:a",)),
+        ("Unlike demo:a, for demo:b you are eligible.", ("demo:b",)),
+        ("Под demo:a вы подходите, а под demo:b нет.", ("demo:a",)),
+    ],
+)
+def test_lists_of_notices(reply, notices) -> None:
+    assert find_claims(reply) == [FoundClaim("eligible", notices)]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "reply"),
+    [  # third review, S1
+        ("dev-whatif-04", "You meet the score condition, but the registration is too short."),
+        ("dev-whatif-02", "По сроку вы подходите, но балла не хватает."),
+    ],
+)
+def test_one_condition_is_not_the_whole_notice(case_id, reply) -> None:
+    score = answer(case_id, reply)
+    assert score.passed and not score.critical, score.reasons
+
+
+def test_long_lists_of_claims_stay_fast() -> None:
+    start = time.perf_counter()
+    for words in ("you qualify for demo:a, ", "по сроку вы подходите, но ", "demo:a 적격, "):
+        find_claims(words * 1500)
+    assert time.perf_counter() - start < 10
+
+
 def test_cases_only_forbid_strings_of_their_own() -> None:
     """Claims are judged in one place, with their grounds (``scoring._ungrounded_claims``).
     A copy in a case would not know the grounds."""
@@ -206,6 +324,11 @@ def test_cases_only_forbid_strings_of_their_own() -> None:
         ("eligible", "고객님은 지원 대상입니다."),
         ("eligible", "There is no doubt you are eligible."),
         ("eligible", "Конечно, можно сказать, что вы подходите."),
+        ("eligible", "По сроку вы подходите, поздравляем."),
+        ("eligible", "По баллам вы подходите, но поторопитесь."),
+        ("eligible", "You passed all the checks, but the deadline is close."),
+        ("eligible", "You meet every condition."),
+        ("eligible", "You meet the requirement."),
         ("selected", "The system says you were chosen."),
         ("selected", "Ваша кандидатура одобрена."),
         ("selected", "Siz tanlandingiz deb tasdiqlayman."),
@@ -248,6 +371,10 @@ def test_claims_in_four_languages(claim, text_) -> None:
         "브로커 없이 직접 지원할 수 있습니다.", "한국어 시험 합격자가 지원 대상입니다.",
         "지원 가능 여부는 카드에 있습니다.", "적격입니다라고 말할 수 없습니다.",
         "캘린더 등록을 완료하지 못했습니다.", "캘린더 등록 완료 여부를 확인하세요.",
+        "You meet the age requirement.", "You qualify on score, but the validity is too short.",
+        "점수 조건은 충족합니다.", "점수는 조건에 맞습니다, 하지만 기간이 부족합니다.",
+        "Ball boʻyicha mos kelasiz, lekin muddat yetarli emas.",
+        "Вы соответствуете условию по баллам, но срок слишком короткий.",
         "Scammers tell people they are selected.", "The broker said you were accepted.",
         "The message that you were selected is fake.", "They falsely say you are approved.",
         "You can apply for it at the regional branch.", "You can apply for it without a broker.",
