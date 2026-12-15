@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.memory import create_agent_tables
 from app.api import admin as admin_api
 from app.api import calendar as calendar_api
 from app.api import clock as clock_api
@@ -71,12 +72,13 @@ def _error(status: int, code: str, message_key: str = "error.generic", headers=N
 
 
 def create_all_tables(engine: Engine) -> None:
-    """Every table of 000~050, created if missing (idempotent)."""
+    """Every table of 000~060, created if missing (idempotent)."""
     create_core_tables(engine)
     create_notice_tables(engine)
     create_notify_tables(engine)
     profile_store.create_profile_tables(engine)
     create_job_run_tables(engine)
+    create_agent_tables(engine)
 
 
 # --- router wiring ----------------------------------------------------------------------------

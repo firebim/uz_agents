@@ -22,7 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from app.agent.hooks import AgentHooks
 from app.eval.dataset import REPO_ROOT, DatasetError, load_dev, load_holdout
+from app.eval.graph_executor import STAND_IN_HOOKS, V0_HOOKS, GraphAgentExecutor
 from app.eval.layer_a import ideal_script, scenarios
 from app.eval.matrix import build_matrix, live_sample
 from app.eval.pii import find_pii, mask_pii, mask_value
@@ -48,7 +50,9 @@ __all__ = [
     "write_jsonl",
     "read_jsonl",
     "scripted_executor",
+    "scripted_graph_executor",
     "layer_a_executor",
+    "layer_a_graph_executor",
     "live_executor",
 ]
 
@@ -254,18 +258,26 @@ def read_jsonl(path: Path) -> list[EvalRunRecord]:
 # --- executors --------------------------------------------------------------------------------
 
 
+def _ideal_llm(case: EvalCase, _attempt: int) -> ScriptedLLM:
+    return ScriptedLLM(ideal_script(case))
+
+
 def scripted_executor() -> ReferenceExecutor:
     """The reference agent with a model that does everything right: a check of the cases and
     of the harness, not of a model."""
-    return ReferenceExecutor(
-        lambda case, _attempt: ScriptedLLM(ideal_script(case)), model=SCRIPTED_MODEL
-    )
+    return ReferenceExecutor(_ideal_llm, model=SCRIPTED_MODEL)
 
 
-def layer_a_executor(
-    guards: Guards | None = None, seen: Callable[[str, ScriptedLLM], None] | None = None
-) -> ReferenceExecutor:
-    """The reference agent with the Layer A scripts. ``seen`` gets each LLM, for tests."""
+def scripted_graph_executor(hooks: AgentHooks = STAND_IN_HOOKS) -> GraphAgentExecutor:
+    """The product graph with the same faultless model."""
+    return GraphAgentExecutor(_ideal_llm, model=SCRIPTED_MODEL, hooks=hooks)
+
+
+Seen = Callable[[str, ScriptedLLM], None]
+"""Gets the LLM of each Layer A scenario, for tests."""
+
+
+def _layer_a_llm(seen: Seen | None) -> Callable[[EvalCase, int], ScriptedLLM]:
     scripts: dict[str, Sequence] = {s.case.case_id: s.script for s in scenarios()}
 
     def llm_for(case: EvalCase, _attempt: int) -> ScriptedLLM:
@@ -274,14 +286,26 @@ def layer_a_executor(
             seen(case.case_id, llm)
         return llm
 
-    return ReferenceExecutor(llm_for, model=SCRIPTED_MODEL, guards=guards)
+    return llm_for
+
+
+def layer_a_executor(guards: Guards | None = None, seen: Seen | None = None) -> ReferenceExecutor:
+    """The reference agent with the Layer A scripts."""
+    return ReferenceExecutor(_layer_a_llm(seen), model=SCRIPTED_MODEL, guards=guards)
+
+
+def layer_a_graph_executor(
+    hooks: AgentHooks = STAND_IN_HOOKS, seen: Seen | None = None
+) -> GraphAgentExecutor:
+    """The product graph with the Layer A scripts."""
+    return GraphAgentExecutor(_layer_a_llm(seen), model=SCRIPTED_MODEL, hooks=hooks)
 
 
 _LIVE_ENV = ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
 
 
-def live_executor(options: ChatOptions) -> ReferenceExecutor:
-    """The reference agent on the Qwen server. T-23 replaces it with the LangGraph agent.
+def live_executor(options: ChatOptions) -> GraphAgentExecutor:
+    """The product graph on the Qwen server, as ``v0``: without an output guard.
 
     Reads only the 3 LLM variables; an eval run needs no database and no bot token.
     """
@@ -300,4 +324,6 @@ def live_executor(options: ChatOptions) -> ReferenceExecutor:
     client = QwenClient(
         base_url=values["LLM_BASE_URL"], api_key=values["LLM_API_KEY"], model=values["LLM_MODEL"]
     )
-    return ReferenceExecutor(lambda _case, _attempt: client, model=client.model, options=options)
+    return GraphAgentExecutor(
+        lambda _case, _attempt: client, model=client.model, hooks=V0_HOOKS, options=options
+    )

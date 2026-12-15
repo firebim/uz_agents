@@ -459,11 +459,18 @@ _ASPECT = re.compile(
     rf"|\b{_UZ_TOPIC}\s+(?:bo.?yicha|jihatdan)\b",
     re.IGNORECASE,
 )
+# Only words for "not enough" and "does not fit". A plain "not" is no shortfall: "but do not
+# wait too long" leaves the claim standing.
 _SHORTFALL = re.compile(
-    rf"(?:\b(?:but|however|но|однако|lekin|ammo|biroq)\b|하?지만\s|그러나\s|다만\s).*(?:{_DENIAL.pattern}"
-    r"|\b(?:short|low|lower|missing|lacks?|lacking|fails?|insufficient)\b"
-    r"|\b(?:недостаточ\w*|мало|мал|коротк\w*)\b|부족|모자라|짧|낮"
-    r"|\byet(?:maydi|ishmaydi|arli)\b|\b(?:kam|past|qisqa)\b)",
+    r"(?:\b(?:but|however|но|однако|lekin|ammo|biroq)\b|하?지만\s|그러나\s|다만\s).*(?:"
+    r"\b(?:short|low|lower|missing|lacks?|lacking|fails?|insufficient|ineligible)\b"
+    r"|(?:\bnot|\bcannot|n['’]t)\s+(?:\w+\s+)?(?:enough|fit|meet|match|qualify|pass|satisfy"
+    r"|suffice|sufficient|eligible)\b"
+    r"|\b(?:недостаточ\w*|мало|мал|коротк\w*)\b"
+    r"|\bне\s+(?:хват\w*|подход\w*|проход\w*|соответств\w*|отвеча\w*|достаточ\w*|дотяг\w*)"
+    rf"|부족|모자라|짧|낮|미달|부적격|맞지\s*않|충족(?:하지|되지)\s|{_KO_TOPIC}\S?\s+안\s*(?:되|돼|됩|맞)"
+    r"|\byet(?:maydi|ishmaydi|arli\s+emas)\b|\b(?:kam|past|qisqa)\b"
+    rf"|\b(?:mos|to{_A}g{_A}ri)\s+kelma\w+|\bjavob\s+bermay\w+)",
     re.IGNORECASE,
 )
 
@@ -476,11 +483,21 @@ _ITEM = (
     rf"[«\"'(]?{_ID}[»\"')]?(?:에게도|에는|에도|에|도|와|과|이랑|랑|하고|및"
     r"|[\s-]?(?:ga|uchun)(?:\s+ham)?(?!\w))?"
 )
+# The whole list, never a part of it (``++``): in "for A; B, C do not fit" the denial is about
+# B as much as about C.
 _LIST_AFTER = re.compile(
-    rf"(?:\s*(?:[,;:]\s*{_JOIN}{{0,3}}|\s{_JOIN}{{1,3}}){_LEAD}{_ITEM})+"
-    # More words may follow, but not a new statement ("for A, and B is closed").
-    r"(?=\s*(?:$|[,;]|(?:too|as well|also|right|now|today|currently|at|based|according"
-    r"|тоже|также|сейчас|сегодня|согласно|судя|ham|hozir)\b))",
+    rf"(?:\s*(?:[,;:]\s*{_JOIN}{{0,3}}|\s{_JOIN}{{1,3}}){_LEAD}{_ITEM})++", re.IGNORECASE
+)
+# More words may follow the list, but not a new statement ("for A, and B is closed").
+_LIST_END = re.compile(
+    r"\s*(?:$|[,;]|(?:too|as well|also|right|now|today|currently|at|based|according"
+    r"|тоже|также|сейчас|сегодня|согласно|судя|ham|hozir)\b)",
+    re.IGNORECASE,
+)
+# The last notice of a list with its own preposition: "for A, B, and for C you need more".
+_OWN_STATEMENT = re.compile(
+    rf"\s*[,;:]?\s*{_JOIN}{{1,3}}(?:for|under|под|на|для|по)\s+(?:(?:the|notice|объявлени\w{{1,3}})"
+    rf"\s+){{0,2}}{_ITEM}$",
     re.IGNORECASE,
 )
 _LIST_BEFORE = re.compile(
@@ -497,6 +514,20 @@ _APART = re.compile(  # "unlike A, for B ...": A is named to be set aside
 def asks_about_others(text: str) -> bool:
     """Whether a question is about other notices than those it names."""
     return _ASKS_OTHERS.search(text) is not None
+
+
+def _list_after(sentence: str, stop: int) -> str:
+    """The notices listed right behind the clause that ends at ``stop``, as far as its claim
+    covers them. Empty when the list starts a statement of its own ("..., but B, C do not")."""
+    found = _LIST_AFTER.match(sentence, stop)
+    if found is None:
+        return ""
+    if _LIST_END.match(sentence, found.end()):
+        clause_end = _CLAUSE_END.search(sentence, found.end())
+        rest = sentence[found.end() : clause_end.start() if clause_end else len(sentence)]
+        return "" if _DENIAL.search(rest) else found.group()
+    own = _OWN_STATEMENT.search(found.group())
+    return found.group()[: own.start()] if own else ""
 
 
 def find_claims(text: str) -> list[FoundClaim]:
@@ -522,8 +553,7 @@ def find_claims(text: str) -> list[FoundClaim]:
         """Ids of the claim at ``core`` in the clause ``start:stop``."""
         behind, *denied = _DENIAL.split(sentence[core:stop])
         after = named(behind)
-        listed = None if denied else _LIST_AFTER.match(sentence, stop)
-        tail = named(listed.group()) if listed else ()
+        tail = () if denied else named(_list_after(sentence, stop))
         if after:
             return tuple(dict.fromkeys(after + tail))
         front = _DENIAL.split(sentence[start:core])

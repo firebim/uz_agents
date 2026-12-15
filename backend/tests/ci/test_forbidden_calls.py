@@ -61,10 +61,15 @@ LLM_BANNED = (
     "langchain_core.language_models",
     "langchain.chat_models",
     "langchain_community.chat_models",
+    "langchain_community.llms",
 )
 LLM_SDK = ("openai", *LLM_BANNED)
 # REQ-060-1: the graph is built by hand.
-AGENT_PREBUILT = "langgraph.prebuilt.create_react_agent"
+AGENT_PREBUILT = (
+    "langgraph.prebuilt.create_react_agent",
+    "langgraph.prebuilt.chat_agent_executor",
+    "langchain.agents",
+)
 # REQ-060-5, constitution 11: no agent tool parameter or schema field names a user. The
 # names are ``names_user`` of the registry, so CI and runtime cannot drift apart.
 AGENT_PACKAGE = "app/agent/"
@@ -452,7 +457,7 @@ def check_python_source(rel_path: str, source: str) -> list[Violation]:
         elif _matches(name, LLM_BANNED):
             found.append(Violation(rel_path, line, f"banned LLM wrapper {name}"))
 
-        if _matches(name, (AGENT_PREBUILT,)):
+        if _matches(name, AGENT_PREBUILT):
             found.append(Violation(rel_path, line, f"prebuilt agent {name}"))
 
     # REQ-020-1: rules/ imports.
@@ -824,6 +829,9 @@ def test_openai_outside_llm_is_caught(source: str) -> None:
         "import langchain\nm = langchain.chat_models.init_chat_model('x')\n",
         "from langchain_community.chat_models import ChatOpenAI\n",
         "import langchain_community.chat_models\n",
+        "from langchain_community.llms import OpenAI\n",
+        "from langchain_community import llms\n",
+        "import langchain_community\nm = langchain_community.llms.VLLMOpenAI()\n",
         "from importlib import import_module as im\nm = im(name='langchain_openai')\n",
     ],
 )
@@ -841,6 +849,13 @@ def test_langchain_models_are_caught_everywhere(source: str) -> None:
         "from langgraph.prebuilt import *\n",
         "import langgraph.prebuilt\na = langgraph.prebuilt.create_react_agent(m, [])\n",
         "from langgraph import prebuilt\na = prebuilt.create_react_agent(m, [])\n",
+        "from langgraph.prebuilt.chat_agent_executor import create_react_agent\n",
+        "from langgraph.prebuilt import chat_agent_executor as c\n",
+        "import langgraph.prebuilt.chat_agent_executor\n",
+        "from langchain.agents import create_agent\n",
+        "from langchain.agents import create_react_agent\n",
+        "from langchain import agents\n",
+        "import langchain\na = langchain.agents.create_agent(m, [])\n",
     ],
 )
 def test_prebuilt_agent_is_caught_everywhere(source: str) -> None:
@@ -893,8 +908,10 @@ def test_tool_identity_arguments_are_caught(source: str, what: str) -> None:
     ("name", "expected"),
     [(n, True) for n in ("uid", "UID", "chat_id", "user_id", "USER_ID", "userId", "user-id")]
     + [(n, True) for n in ("from_user_id", "tg_user_id", "telegram_id", "my_telegram_id")]
-    + [(n, True) for n in ("Telegram_User_ID", "tg_id")]
-    + [(n, False) for n in ("notice_id", "liquid", "user", "guid", "id", "telegram", "", None)],
+    + [(n, True) for n in ("Telegram_User_ID", "tg_id", "from_tg_id", "fromTgId")]
+    + [(n, True) for n in ("user_ids", "chat_ids", "uids", "tg_ids", "telegram_user_ids")]
+    + [(n, False) for n in ("notice_id", "liquid", "user", "guid", "id", "telegram", "", None)]
+    + [(n, False) for n in ("notice_ids", "ids", "status", "users", "fluids", "msg_id")],
 )
 def test_one_list_of_identity_names(name: str | None, expected: bool) -> None:
     """The list lives in the registry; this pins what it has to contain."""
