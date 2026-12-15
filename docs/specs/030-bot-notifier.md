@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 030 |
-| 상태 | Approved (2026-12-13) |
+| 상태 | Approved (2026-12-15) |
 | Intent | [intent.md §4 범위 '1:1 봇의 선제 알림', §3 '해당자가 공지를 늦지 않게 안다'](../intent.md) |
 | ADR | [ADR-0001](../decisions/0001-tech-stack.md)(봇·캘린더), [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md)(1:1 알림·`Notifier`), [ADR-0003](../decisions/0003-demo-clock.md)(시연 기준일) |
 | 코드 SSOT | `backend/app/notify/`, `backend/app/api/telegram.py`, `backend/app/schemas/notify.py` (구현 후) |
@@ -22,7 +22,7 @@
 - 제외:
   - 알림 시점·알림 의도 계산(020), 공지 수집·요약·제목(010)
   - 미니앱 화면과 `requestWriteAccess`·`downloadFile` 호출 자체(040), 대시보드 도달 수 화면(050)
-  - 대화형 챗봇. 봇은 LLM을 부르지 않고 사용자가 보낸 글을 저장하지 않는다
+  - 자유 대화 에이전트 그래프·가드레일·기억(`agent_turns`) 자체(060). 030은 웹훅 수신·`update_id` 중복 제거·`AGENT_ENABLED` 라우팅·`sendChatAction("typing")`·`callback_query` 전달·공용 `calendar_service` 경계만 맡는다([ADR-0006](../decisions/0006-agent-architecture.md))
 
 ### 1.1 이 spec에서 쓰는 말
 - **DM 허용 상태(`dm_status`):** `allowed`(봇이 먼저 보낼 수 있음), `not_allowed`(`/start`나 쓰기 허용이 아직 없음), `blocked`(사용자가 봇을 막음). 행이 없으면 `not_allowed`다.
@@ -38,9 +38,9 @@
 - **REQ-030-1** WHEN 웹훅 비밀 검사(REQ-000-9)를 통과한 업데이트가 오면 THE SYSTEM SHALL `update_id`를 `telegram_updates`에 넣어 처음 본 것만 처리하고, 이미 본 것이나 처리 중 예외가 난 것도 200을 돌려준다(예외는 로그만 남긴다). 텔레그램이 같은 업데이트를 다시 보내도 한 번만 처리한다.
 - **REQ-030-2** WHEN 개인 대화(`chat.type=private`)에서 `/start`(뒤 인자는 무시)가 오면 THE SYSTEM SHALL DT-030-1을 적용하고, `lang_hint`를 `from.language_code`로 REQ-000-21처럼 정해 저장한 뒤, 사용자 언어(REQ-030-14)로 `start.welcome`과 미니앱을 여는 `web_app` 인라인 버튼(`MINIAPP_URL`) 하나를 보낸다.
 - **REQ-030-3** WHEN 개인 대화의 `my_chat_member` 업데이트나, `write_access_allowed`가 있는 서비스 메시지(미니앱 `requestWriteAccess` 허용)가 오면 THE SYSTEM SHALL DT-030-2~4를 적용하고 답장하지 않는다.
-- **REQ-030-4** WHEN 개인 대화에서 `text`가 있고 `/start`가 아닌 사용자 메시지가 오면 THE SYSTEM SHALL LLM을 부르지 않고 `help.only_alerts`와 미니앱 버튼을 보내되, 같은 사용자에게 `RealClock` 60초 안에 다시 보내지 않는다(`last_help_at`). `text`가 없는 메시지(서비스 메시지·사진 등)에는 답장하지 않는다.
-- **REQ-030-5** IF 업데이트가 개인 대화가 아니거나(그룹·채널) `message`·`my_chat_member`가 아니면 THEN THE SYSTEM SHALL 아무것도 보내거나 저장하지 않고(`update_id` 제외) 200을 돌려준다.
-- **REQ-030-6** WHEN 봇 설정 CLI(`python -m app.jobs.bot_setup`)가 실행되면 THE SYSTEM SHALL `setWebhook`(URL `{API_BASE_URL}/telegram/webhook`, `secret_token`=`TELEGRAM_WEBHOOK_SECRET`, `allowed_updates`=[`message`, `my_chat_member`]), `setChatMenuButton`(기본 메뉴 버튼, `web_app` = `MINIAPP_URL`), `setMyCommands`(`/start`)를 차례로 부르고, 하나라도 실패하면 종료 코드 1로 끝낸다. 같은 설정으로 다시 실행해도 결과가 같다.
+- **REQ-030-4** WHEN 개인 대화에서 `text`가 있고 `/start`가 아닌 사용자 메시지가 오면 THE SYSTEM SHALL `AGENT_ENABLED=false`(기본)일 때 LLM을 부르지 않고 `help.only_alerts`와 미니앱 버튼을 보내되 같은 사용자에게 `RealClock` 60초 안에 다시 보내지 않으며(`last_help_at`), `AGENT_ENABLED=true`일 때는 `update_id` 중복 제거 직후 즉시 `200 {}`을 반환하고 백그라운드에서 `sendChatAction("typing")` 후 060 대화 에이전트를 실행한다. `edited_message`는 무시하고(새 턴·기록 수정 금지), `forward_origin`이 있으면 비신뢰 전달 플래그와 함께 060에 넘기며, `text`가 없는 메시지(서비스 메시지·사진 등)에는 답장하지 않는다.
+- **REQ-030-5** IF 업데이트가 개인 대화가 아니거나(그룹·채널) `message`·`my_chat_member`·`callback_query`(개인 대화의 `propose_calendar` 확인 버튼, 060)가 아니면 THEN THE SYSTEM SHALL 아무것도 보내거나 저장하지 않고(`update_id` 제외) 200을 돌려준다.
+- **REQ-030-6** WHEN 봇 설정 CLI(`python -m app.jobs.bot_setup`)가 실행되면 THE SYSTEM SHALL `setWebhook`(URL `{API_BASE_URL}/telegram/webhook`, `secret_token`=`TELEGRAM_WEBHOOK_SECRET`, `allowed_updates`=[`message`, `my_chat_member`, `callback_query`]), `setChatMenuButton`(기본 메뉴 버튼, `web_app` = `MINIAPP_URL`), `setMyCommands`(`/start`)를 차례로 부르고, 하나라도 실패하면 종료 코드 1로 끝낸다. 같은 설정으로 다시 실행해도 결과가 같다.
 
 **DM 허용**
 - **REQ-030-7** WHEN 미니앱이 `GET /me/notify`를 부르면 THE SYSTEM SHALL `NotifyStatus`(`dm_status`와, 그것을 `allowed`→`true`·`blocked`→`false`·`not_allowed`→`null`로 바꾼 `dm_allowed`)를 돌려준다. 쓰기 허용 결과는 미니앱이 보고하지 않고 웹훅(REQ-030-3)으로만 받는다(서버가 검증할 수 없는 값을 믿지 않음).
@@ -144,7 +144,7 @@
 `GET /me/notify`·`calendar/send`는 프로필이 없어도 된다. 000 §3.3 표에 아직 없다([Q5](#7-열린-질문)). 030이 백엔드 쪽으로 정하는 040 연동 계약([Q7](#7-열린-질문)):
 - **공지 열기:** DM 알림의 `web_app` 버튼은 `start_param`을 넘기지 않으므로 `{MINIAPP_URL}?notice={url 인코딩한 notice_id}` 쿼리로 연다. 채널의 t.me 링크는 `startapp=n-{base64url(notice_id), 패딩 없음}`이다(`:`가 든 `govuz:231352`도 `[A-Za-z0-9_-]`로 바뀜). 040은 둘 다 읽는다.
 - **쓰기 허용:** `PUT /me/write-access`는 두지 않는다. 미니앱은 `requestWriteAccess` 뒤 `GET /me/notify`를 다시 읽고, 서버는 웹훅 `write_access_allowed`로 상태를 바꾼다(REQ-030-3·7). `NotifyStatus.dm_allowed`는 040이 기대한 `bool | null` 그대로다.
-- **캘린더:** `calendar/send` 성공은 200, 쓰기 허용 없음은 409 `write_access_required`다(403은 000에서 권한 거절에 쓰므로 040의 `403 bot_cannot_write`를 바꿈).
+- **캘린더:** `calendar/send` 성공은 200, 쓰기 허용 없음은 409 `write_access_required`다(403은 000에서 권한 거절에 쓰므로 040의 `403 bot_cannot_write`를 바꿈). `dm_status`·60초 쿨다운·`blocked` 갱신·`sendDocument` 로직은 공용 `calendar_service.send(user_id, notice_id)`로 추출해 `POST /me/notices/{id}/calendar/send`와 060 `propose_calendar` 인라인 버튼 콜백이 단일 경로를 공유한다([ADR-0006](../decisions/0006-agent-architecture.md)).
 - **`calendar_url`:** `NoticeDetail.calendar_url`(010 응답 모델)은 030 규칙으로 채운다: `deadline`이 있고 단계가 `closed`가 아니면 `{API_BASE_URL}/notices/{url 인코딩한 id}/calendar.ics?lang={사용자 lang}`, 아니면 `null`. `closed` 공지도 .ics 경로 자체는 200이다(DT-030-42).
 
 ### 3.2 `Notifier` 인터페이스
@@ -226,9 +226,9 @@ class Notifier(Protocol):
 | 시연장에서 텔레그램 발송 불가 | 녹화 영상과 대시보드의 `SentAlert`로 이어 감(050). 운영에서 `log` 모드로 바꾸지 않음 | REQ-030-22 |
 
 보안·원칙 경계:
-- 웹훅은 비밀 헤더를 통과한 요청만 처리한다. 업데이트의 사용자 id는 `bot_contacts`에만 쓰고 프로필·판정을 바꾸지 않는다. 업데이트 본문(사용자가 쓴 글)은 저장하지 않는다.
+- 웹훅은 비밀 헤더를 통과한 요청만 처리한다. 업데이트의 사용자 id는 `bot_contacts`에만 쓰고 프로필·판정을 바꾸지 않는다. `AGENT_ENABLED=false`에서는 업데이트 본문을 저장하지 않고, `AGENT_ENABLED=true`에서는 060의 즉시 PII 마스킹을 거친 텍스트만 `agent_turns`에 저장한다(원본 미저장).
 - 봇 토큰으로 보내는 코드는 `backend/app/notify/`에만 둔다(REQ-000-29). 토큰이 든 요청 URL(`/bot<token>/…`)을 로그·예외 메시지에 남기지 않는다(REQ-000-26). HTTP 클라이언트의 요청 로그를 끄고 오류는 메서드 이름만 적는다.
-- 봇은 LLM을 부르지 않는다(REQ-000-28). 문구에 선발·접수 대행, 합격 보장, 돈을 받는 안내를 쓰지 않는다. 템플릿 검토로 확인한다 `[manual]`([constitution](../constitution.md) 4).
+- 선제 알림(push) 경로는 LLM을 부르지 않는다(REQ-000-28). 자유 대화(pull) 에이전트 호출은 `AGENT_ENABLED=true`일 때 060 경계를 통해서만 이뤄진다. 문구에 선발·접수 대행, 합격 보장, 돈을 받는 안내를 쓰지 않는다. 템플릿 검토로 확인한다 `[manual]`([constitution](../constitution.md) 4).
 - .ics는 인증 없는 공지 공통 파일이라 사용자 id·판정·만료 월을 넣지 않는다. `calendar/send`는 검증된 initData의 `user.id`에게만 보낸다(000 §4).
 - 공지 제목은 바깥 글이라 HTML 이스케이프한 뒤에만 넣는다(REQ-030-17). 링크는 `source_url`·`MINIAPP_URL`만 쓴다.
 - `[DEMO]`·`snapshot` 공지도 같은 경로로 보내고 날짜를 바꾸지 않는다([constitution](../constitution.md) 5).
@@ -288,3 +288,4 @@ class Notifier(Protocol):
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): `blocked` 행을 차단이 풀리면 다시 보냄(R1), 채널 선점 0건·`post_key` 중복 게시 방지·채널 만료 알림 문구(R2), `write_access_allowed` 처리·안내 답장 한정, `PUT /me/write-access` 삭제(R3), 캘린더 언어·040 연동 계약(`?notice=`·`start_param`·`dm_allowed`·200/409·`calendar_url`)(R4), `word.none`, CLI 환경변수·.ics 필수 속성·429 경계, `snapshot_at` 확인(S1~S3) | REQ-030-3·4·7~9·11·20·21, DT-030-4~7·11·15·16·23·33·46, AC-030-3~5 |
 | 2026-12-13 | Draft | r2 리뷰 반영 (coder(Claude)): 채널 403을 `blocked`가 아닌 `failed_permanent`로 나눠 무한 재시도를 막음(R1), 채널 글 상태별 사용자 행 마감(`sent`·`unknown`·DT-030-14·`pending`·실패)을 정함(R2), 기존 글 재사용 리포트 `reused_channel_post`(S1) | REQ-030-9, DT-030-15·21·26, AC-030-5 |
 | 2026-12-13 | Approved | 사용자 결정 반영(000·010·040 역반영 완료, P0 다국어 범위 확정, 용어집 반영) 및 승인 (agy) | §7 |
+| 2026-12-15 | Approved | ADR-0006 반영: `AGENT_ENABLED` 비동기 대화 위임·`callback_query`·`edited_message` 무시·`forward_origin` 전달·공용 `calendar_service` 경계 추가 및 사용자 승인 (agy) | REQ-030-4~6, §1·3.1·4 |

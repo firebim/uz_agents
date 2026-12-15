@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 000 |
-| 상태 | Approved (2026-12-13) |
+| 상태 | Approved (2026-12-15) |
 | Intent | [intent.md §4 범위, §5 제약, §6 v4와 달라진 결정](../intent.md) |
 | ADR | [ADR-0001](../decisions/0001-tech-stack.md), [ADR-0002](../decisions/0002-direct-bot-privacy-deferred.md), [ADR-0003](../decisions/0003-demo-clock.md), [ADR-0004](../decisions/0004-sdd-format.md) |
 | 코드 SSOT | `backend/app/core/`(Clock·인증·설정), `backend/app/schemas/common.py` (구현 후) |
@@ -67,7 +67,7 @@
 - **REQ-000-27** IF 구성요소(API·CLI)가 시작할 때 자기 열에서 필수(●)인 환경변수가 없거나 빈 문자열·공백뿐이거나, `APP_ENV`가 `development`·`production`이 아니거나, `CLOCK_TODAY`·`ADMIN_TELEGRAM_IDS`가 §3.5 형식에 맞지 않으면 THEN THE SYSTEM SHALL 문제가 된 변수 이름만 로그에 적고 시작하지 않는다. 미니앱 빌드는 `web` 열의 필수 변수가 없으면 빌드를 실패시킨다.
 
 **원칙 경계** ([constitution](../constitution.md) 3·4·5·8)
-- **REQ-000-28** THE SYSTEM SHALL LLM 호출을 `backend/app/llm/` 한 곳에서만 하고, 입력은 공지 본문(공개 글)으로만 한다. 사용자 프로필·telegram user id·명단 파일 내용을 넣지 않는다.
+- **REQ-000-28** THE SYSTEM SHALL LLM 호출을 `backend/app/llm/` 한 곳에서만 하고(`openai` SDK 직접 사용, `langchain_openai`·`langchain_core.language_models` 금지), 입력은 ① 추출(010) 시 공개 공지 본문, ② 대화 에이전트(060) 시 PII 마스킹된 사용자 대화와 신뢰된 구조화 코드·핸들만으로 한정한다. 원본 식별자·프로필 원본 값·명단 파일·비신뢰 공지 본문 원문(대화 경로)은 넣지 않는다([ADR-0006](../decisions/0006-agent-architecture.md)).
 - **REQ-000-29** THE SYSTEM SHALL 사용자 알림을 `Notifier` 인터페이스로만 보내고, 봇 토큰으로 메시지를 보내는 코드를 `backend/app/notify/` 밖에 두지 않는다.
 - **REQ-000-30** THE SYSTEM SHALL 공지를 보여 주거나 알리는 모든 화면·알림에 이주청 원문 링크와 DT-000-12~15의 출처 표시를 붙이고, `live`·`snapshot` 공지의 날짜는 원문에서 해석한 값을 바꾸지 않는다.
 
@@ -107,13 +107,13 @@
 ### 3.1 구성요소
 | 구성요소 | 위치 | 기술 | 하는 일 | 세부 spec |
 |---|---|---|---|---|
-| 미니앱 (`web/`) | Cloudflare Pages | React + Vite + TS + Tailwind, 공식 `telegram-web-app.js` 위 자체 래퍼(+`MockWebApp`), react-i18next | 온보딩, 내 기회, 공지 상세, 판단 과정, 대시보드 | 040, 050 |
-| API (`backend/`) | Render 무료(Frankfurt), 서비스 1개 | FastAPI | 미니앱 API, 관리자 API(대시보드 작업 실행 포함), `/health`, `/config`, .ics | 000, 020, 040, 050 |
-| 봇 웹훅 | API와 같은 Render 서비스 | FastAPI 라우트 + httpx 래퍼 | `/start`, 메뉴 버튼, `Notifier` 발송 | 030 |
-| 작업 CLI | GitHub Actions 러너 | Python, `backend` 패키지를 그대로 씀 | cron의 `pipeline`·`remind` 직접 실행 | 010, 020, 030 |
-| DB | Supabase 무료 Postgres(Frankfurt) | SQLModel | 공지·스냅샷·조건·프로필·판정·발송 기록·`app_settings`·작업 잠금 | 각 spec |
+| 미니앱 (`web/`) | Cloudflare Pages | React + Vite + TS + Tailwind, 공식 `telegram-web-app.js` 위 자체 래퍼(+`MockWebApp`), react-i18next | 온보딩, 내 기회, 공지 상세, 판단 과정, 대시보드, 공개 Agent Playground(`/playground`) | 040, 050, 060 |
+| API (`backend/`) | Render 무료(Frankfurt), 서비스 1개 | FastAPI + LangGraph (`StateGraph`) | 미니앱 API, 관리자 API, 대화 에이전트·Playground API, `/health`, `/config`, .ics | 000, 020, 040, 050, 060 |
+| 봇 웹훅 | API와 같은 Render 서비스 | FastAPI 라우트 + httpx 래퍼 | `/start`, 메뉴 버튼, `Notifier` 발송, 자유 대화 비동기 에이전트·캘린더 확인 콜백 | 030, 060 |
+| 작업 CLI · Eval CLI | GitHub Actions 러너 / 로컬 | Python, `backend` 패키지를 그대로 씀 | cron의 `pipeline`·`remind` 실행, Eval 하네스(`app.eval`) | 010, 020, 030, 070 |
+| DB | Supabase 무료 Postgres(Frankfurt) | SQLModel | 공지·스냅샷·조건·프로필·판정·발송·`app_settings`·잠금·`agent_turns`·`agent_runs`·`agent_steps` | 각 spec |
 | cron | GitHub Actions schedule | workflow YAML | `health`: HTTP `GET /health`. `pipeline`·`remind`: 러너에서 CLI 실행 | 000 |
-| LLM | 연구실 Qwen4-35B | `openai` SDK + `base_url`, 구조화 출력(json_schema) | 공지 조건 추출만 | 010 |
+| LLM | 연구실 Qwen4-35B | `openai` SDK + `base_url` (`app/llm/` 단일 경계) | 공지 조건 추출(010), 대화 에이전트 도구 선택·구조화 `commentary`(060) | 010, 060 |
 
 Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이고, 봇 웹훅을 같은 서비스에 둔다([ADR-0001](../decisions/0001-tech-stack.md) 결과). `pipeline`·`remind`를 러너에서 직접 돌리면 Render 잠듦과 상관없이 실행된다.
 
@@ -154,6 +154,9 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | `POST /admin/jobs/{pipeline\|remind}` | 관리자 | 000 (`JobAccepted`), 010 (`PipelineRunRequest`), 050 (`job_runs`) | 대시보드 작업 실행 (REQ-000-17·19) |
 | `PUT /admin/clock` | 관리자 | 000 | 기준일 설정·해제 (REQ-000-4) |
 | `POST /admin/demo/reset` | 관리자 | 050 | 시연 데이터 초기화 (`demo_mode` 전용) |
+| `POST /agent/chat` | initData | 060 | 인증 사용자 대화 에이전트(동기/JSON, 개발·시연·확장용) |
+| `POST /playground/chat` | 없음 (합성 페르소나 전용, IP·전역 일일 예산 제한) | 060 | 공개 Web Agent Playground + 실시간 Trace |
+| `GET /admin/agent/traces`, `GET /admin/agent/metrics` | 관리자 (REQ-000-10) | 050·060 | 에이전트 Trace 조회(비식별/`demo`·`playground` 한정) 및 24h 드리프트 지표 |
 
 기능 spec이 경로를 바꾸면 이 표도 같이 고친다. 모든 오류 응답은 `ErrorResponse`를 쓰고, 요청 본문·경로 검증 실패는 모든 경로에서 422(`invalid_request`)다.
 
@@ -203,9 +206,11 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | `VITE_API_BASE_URL` | | | | ● | 아니오 | 번들에 공개됨 |
 | `VITE_ALLOW_MOCK_WEBAPP` | | | | ○ | 아니오 | `true` \| `false`(기본) |
 
+*(Phase 2 에이전트·Playground·Trace용 선택 환경변수 `AGENT_ENABLED`, `PLAYGROUND_DAILY_LIMIT`, `TRACE_HMAC_KEY`, `TRUSTED_PROXY_HOPS` 등은 [060-agent-chat.md §3.5](060-agent-chat.md)에서 정의하며, 구현 시 이 표와 `render.yaml`·`.env.example`을 함께 갱신한다.)*
+
 ### 3.6 저장소 구조와 CI 공통 검사
-- 구조: `backend/app/{core,schemas,api,ingest,jobs,llm,notify,rules}/`, `backend/tests/`, `web/src/{telegram,i18n,lib/clock.ts,pages}/`, `fixtures/notices/{real,demo}/`, `fixtures/expected/`, `.github/workflows/{ci,health,pipeline,remind}.yml`. 작업 실행 기록(`job_runs`) 스키마·표시는 050이 소유한다.
-- CI(`ci.yml`)는 push·PR마다 ruff, pytest, vitest, `docs/contracts/` 스냅샷 비교, spec ID 추적([ADR-0004](../decisions/0004-sdd-format.md)), 금지 호출 검사(REQ-000-7), i18n 키 검사(REQ-000-23·24)를 돌린다.
+- 구조: `backend/app/{core,schemas,api,ingest,jobs,llm,notify,rules,agent,eval}/`, `backend/tests/`, `web/src/{telegram,i18n,lib/clock.ts,pages}/`, `fixtures/notices/{real,demo}/`, `fixtures/expected/`, `.github/workflows/{ci,health,pipeline,remind}.yml`. 작업 실행 기록(`job_runs`) 스키마·표시는 050이, 에이전트 대화·추적(`agent_turns`·`agent_runs`·`agent_steps`)은 060이, 평가 하네스(`app/eval/`)는 070이 소유한다.
+- CI(`ci.yml`)는 push·PR마다 ruff, pytest(Layer A 스크립트 에이전트 회귀 포함), vitest, `docs/contracts/` 스냅샷 비교, spec ID 추적([ADR-0004](../decisions/0004-sdd-format.md)), 금지 호출 검사(REQ-000-7·28, 사용자 바인딩 도구 `user_id` 인자 금지, web `dangerouslySetInnerHTML` 금지), i18n 키 검사(REQ-000-23·24), 프롬프트↔Golden 8-gram 누수 검사(070)를 돌린다.
 - cron 시각(UTC): `health` `*/14 * * * *`, `pipeline` 03·07·11·15시(타슈켄트 08·12·16·20시), `remind` 04시(타슈켄트 09시).
 
 ## 4. 예외·폴백·보안 경계
@@ -280,3 +285,4 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | 2026-12-12 | Draft | 본문 작성: 구성요소·데이터 흐름, Clock·인증·깨우기·CORS·i18n·비밀값·출처 표시 규칙 (coder(Claude)) | REQ-000-1~30, DT-000-1~15, AC-000-1~5 |
 | 2026-12-12 | Draft | r1 리뷰 반영 (coder(Claude)): 환경변수 이름을 `.env.example`(`LLM_*`, `CLOCK_TODAY`)에 맞춤, 프론트 경로 `web/`, 기준일 시작 검사 분리, cron 실행 경로 확정, 000 담당 응답·오류 코드, 작업 잠금, 구성요소별 필수 변수, 인증 경계 DT-000-16 추가 | REQ-000-4·5·7·9·10·12·13·14·16·17·19~24·26·27, DT-000-1·2·8~11·16, AC-000-1~5 |
 | 2026-12-13 | Approved | 사용자 결정 7건 반영(010~050 API·환경변수·`ingest/`·`job_runs` 역반영, `demo_mode` cron CLI 자동 스킵, 50키 한도에서 `admin.*` 제외, `[CACHED]` 유지, 용어집 반영) 및 승인 (agy) | REQ-000-17·23, §3.3·3.5·3.6 |
+| 2026-12-15 | Approved | ADR-0006 반영: REQ-000-28 LLM 경계 개정(`langchain_openai` 금지·마스킹 대화 허용), 060/070 구성요소·API·CI 검사 목록 추가 및 사용자 승인 (agy) | REQ-000-28, §3.1·3.3·3.5·3.6 |

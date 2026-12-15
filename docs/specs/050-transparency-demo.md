@@ -4,7 +4,7 @@
 | 항목 | 값 |
 |---|---|
 | ID | 050 |
-| 상태 | Approved (2026-12-13) |
+| 상태 | Approved (2026-12-15) |
 | Intent | [intent.md §3 성공 지표, §4 범위 '투명성', §5 '현장'](../intent.md) |
 | ADR | [ADR-0003](../decisions/0003-demo-clock.md)(시연 기준일·리플레이·`[DEMO]`), [ADR-0001](../decisions/0001-tech-stack.md)(대시보드 버튼으로 작업 실행) |
 | 코드 SSOT | `backend/app/api/admin.py`, `backend/app/schemas/admin.py`, `web/src/pages/admin/` (구현 후) |
@@ -47,7 +47,7 @@
 - **REQ-050-8** THE SYSTEM SHALL 공지 행의 상태와 채울 칸을 DT-050-5~9로 정하고, 공지 단계·`days_left`는 020 DT-020-45~47과 그 요청의 `BusinessClock.today()`로 계산한다.
 - **REQ-050-9** THE SYSTEM SHALL 도달 집계를 DT-050-10~15로 낸다. 발송 기록이 있는 사용자는 그 공지의 모든 `SentAlert` 중 가장 높은 상태 하나로 한 번만 세고, 발송 기록이 없는 대상자는 따로 센다.
 - **REQ-050-10** THE SYSTEM SHALL `first_sent_on`을 그 공지의 `kind=new_notice`이고 `status`가 `sent`·`unknown`인 `SentAlert`의 가장 이른 `business_date`로, `lag_days`를 `first_sent_on − published_on`(일)으로 낸다. 없으면 둘 다 `null`이다(intent §3 '같은 날' 지표).
-- **REQ-050-11** THE SYSTEM SHALL 관리자 응답(`NoticeTrace`·`DashboardResponse`)에 telegram user id, 프로필 값, 메시지 본문, 비밀값(§3.5 포함)을 넣지 않는다.
+- **REQ-050-11** THE SYSTEM SHALL 관리자 응답(`NoticeTrace`·`DashboardResponse`·운영 모드 `agent_runs`/`agent_steps`)에 실제 사용자의 telegram user id, 프로필 값, 메시지 본문, 비밀값(§3.5 포함)을 넣지 않는다. 단, 서버에 고정된 합성 페르소나 전용 공개 Playground·`demo`·`eval` 실행의 마스킹된 trace 조회(060)는 실제 사용자가 아니므로 이 금지의 예외다([ADR-0006](../decisions/0006-agent-architecture.md)).
 
 **작업 실행 기록**
 - **REQ-050-12** WHEN `pipeline`·`remind`가 잠금(REQ-000-19)을 잡으면 THE SYSTEM SHALL 먼저 같은 `job`의 남은 `status=running` 행(잠금이 풀린 채 남은 죽은 실행)을 `failed`·`error_code="abandoned"`·`finished_at`=지금(`RealClock`)으로 마감한 뒤, `job_runs`에 `status=running` 행을 넣고(`business_date`는 그 실행의 기준일, `started_at`은 `RealClock`), 끝나면 `succeeded`와 요약(공지별 결과, `NotifyReport`)을, 예외로 끝나면 `failed`와 `error_code`(예외 클래스 이름만, 메시지 없음, REQ-000-26)를 같은 행에 적는다. 잠금을 못 잡거나 `demo_mode=true`에서 cron CLI가 `--allow-demo` 없이 건너뛴 실행(REQ-000-17)은 행을 남기지 않는다.
@@ -60,8 +60,8 @@
 - **REQ-050-17** THE SYSTEM SHALL 공지를 보이는 모든 관리자 화면 행에 DT-000-12~15의 출처 표시와 원문 링크를 붙인다. 시연 기준일 표시는 REQ-000-5를 따른다.
 
 **시연 초기화**
-- **REQ-050-18** WHEN 관리자가 `POST /admin/demo/reset`을 부르면 THE SYSTEM SHALL DT-050-20~22를 적용하고, 허용되면 한 트랜잭션에서 ① id가 `demo:`로 시작하는 공지의 `notices`·`notice_snapshots`·`notice_versions`·`notice_events`·`extraction_runs`·판정·자기 신고·`sent_alerts` 행, `post_key`가 `c:{chat_id}:demo:`로 시작하는 `channel_posts` 행(030 §3.3, `channel_posts`에는 `notice_id` 열이 없음)과 ② `DEMO_TELEGRAM_IDS` 사용자의 프로필·판정·자기 신고·`sent_alerts` 행을 지우고 `DemoResetResult`를 돌려준다.
-- **REQ-050-19** THE SYSTEM SHALL 초기화에서 `demo:`가 아닌 공지 자체의 데이터(`notices`·판·스냅샷·이벤트·추출 기록), 그 공지의 `DEMO_TELEGRAM_IDS`가 아닌 사용자 판정·발송 기록, `bot_contacts`(DM 허용 상태), `job_runs`, `extraction_cache`, `notice_summaries`, `DEMO_TELEGRAM_IDS`에 없는 사용자의 데이터를 지우지 않는다. 지운 행 수는 로그에 테이블별 숫자로만 남긴다.
+- **REQ-050-18** WHEN 관리자가 `POST /admin/demo/reset`을 부르면 THE SYSTEM SHALL DT-050-20~22를 적용하고, 허용되면 한 트랜잭션에서 ① id가 `demo:`로 시작하는 공지의 `notices`·`notice_snapshots`·`notice_versions`·`notice_events`·`extraction_runs`·판정·자기 신고·`sent_alerts` 행, `post_key`가 `c:{chat_id}:demo:`로 시작하는 `channel_posts` 행(030 §3.3, `channel_posts`에는 `notice_id` 열이 없음), ② `DEMO_TELEGRAM_IDS` 사용자의 프로필·판정·자기 신고·`sent_alerts`·`agent_turns` 행, ③ `mode in ('demo', 'playground', 'eval')`인 `agent_runs`·`agent_steps` 행(060)을 지우고 `DemoResetResult`를 돌려준다.
+- **REQ-050-19** THE SYSTEM SHALL 초기화에서 `demo:`가 아닌 공지 자체의 데이터(`notices`·판·스냅샷·이벤트·추출 기록), 그 공지의 `DEMO_TELEGRAM_IDS`가 아닌 사용자 판정·발송·`agent_turns` 기록, `mode='prod'`인 `agent_runs`·`agent_steps`, `bot_contacts`(DM 허용 상태), `job_runs`, `extraction_cache`, `notice_summaries`, `DEMO_TELEGRAM_IDS`에 없는 사용자의 데이터를 지우지 않는다. 지운 행 수는 로그에 테이블별 숫자로만 남긴다.
 
 **`[DEMO]` 픽스처**
 - **REQ-050-20** THE SYSTEM SHALL `[DEMO]` 공지를 `fixtures/notices/demo/<이름>/`(010 §3.1 형식: `page.html`·`meta.json`·`llm.json`)로만 넣고, `meta.json`은 `id`가 `demo:`로 시작하고 `source_kind=demo_fixture`이며, `page.html`은 실제 gov.uz 쪽과 같은 본문·제목·게시 시각 요소([fixtures/README §1.3](../../fixtures/README.md))를 써서 같은 수집 코드로 읽히게 한다.
@@ -194,6 +194,10 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 - `DEMO_TELEGRAM_IDS`(API ○, 비밀 예): 쉼표로 구분한 양의 정수. 없으면 초기화는 `demo:` 공지 데이터만 지운다. 형식이 틀리면 REQ-000-27처럼 시작하지 않는다(000 §3.5 반영됨).
 - UI 키(6개, 040 50키 한도 제외): `admin.dashboard`, `admin.trace`, `admin.run`, `admin.reset`, `admin.confirm_reset`, `admin.forbidden`.
 
+### 3.6 Phase 2 에이전트 관측·Trace 연동 (세부 계약은 `060-agent-chat.md`)
+- `GET /admin/agent/traces` 및 `GET /admin/agent/metrics` (관리자 인증): 운영(`prod`)에서는 비식별 텔레메트리·집계(24h 턴 수, `p50`/`p95` 지연, 가드레일 발동률, `[OFFLINE]` 폴백률, Playground 일일 예산 소진율, `pg_database_size` 70% 용량 경고, 24h 드리프트 경고)만 반환하고, 마스킹·절단 페이로드가 포함된 전체 span trace는 `mode in ('demo', 'playground', 'eval')` 실행만 조회한다.
+- 공개 Trace 뷰어(Playground)는 텍스트 전용 렌더(`dangerouslySetInnerHTML` 금지), URL 무력화(`hxxps://`), 세션 범위 조회, 거친 가드 코드만 표시한다(060).
+
 ## 4. 예외·폴백·보안 경계
 | 상황 | 처리 | 관련 |
 |---|---|---|
@@ -268,3 +272,4 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/admin
 | 2026-12-13 | Draft | 본문 작성 (coder(Claude)): 판단 과정 `NoticeTrace`·인용 확인, 대시보드 `NoticeStat`·도달 집계·게시→알림 지연, `job_runs`, 시연 프리셋, 시연 초기화, `[DEMO]` 픽스처 요건, 시나리오 장면과 1:1인 수락 기준 | REQ-050-1~21, DT-050-1~22, AC-050-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): 공지 없이 기준일만 두는 `clock_demo` 프리셋(R1), 새 실행이 남은 `running` 행을 `failed`(`abandoned`)로 마감해 `running` 1행 불변식 성립(R2), `ConditionStat` 필드를 `pass_count` 등으로(S1), `channel_posts` 삭제 기준·초기화 보존 범위(S2), AC-050-5에 `demo_d7` 추가(S3) | REQ-050-12·16·18·19, DT-050-17, AC-050-4·5 |
 | 2026-12-13 | Approved | 사용자 결정 반영(`demo_mode` cron CLI 자동 스킵 연계, 관리자 6키 50키 한도 제외, `[CACHED]` 유지, 000·010·T-07 역반영 정리) 및 승인 (agy) | REQ-050-12·15, §3.5·4 |
+| 2026-12-15 | Approved | ADR-0006 반영: 합성 페르소나 Playground trace 예외 명시, `demo_reset`에 `agent_turns`·비운영 `agent_runs`/`agent_steps` 포함, §3.6 에이전트 관측·드리프트 연동 추가 및 사용자 승인 (agy) | REQ-050-11·18·19, §3.6 |
