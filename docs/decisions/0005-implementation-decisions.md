@@ -147,3 +147,11 @@
    - **이유:** 사용자 미니앱 번들·43키(`UI_KEYS`) 계약을 건드리지 않고 `/admin` 코드를 별도 지연 청크로 분리했다. 프리셋 폴링(3초/5분 타임아웃)은 브라우저 시계 대신 주입 가능한 타이머로 구현해 가상 시간 단위 테스트가 가능하게 했고, `QuoteCheck`·`NoticeStat`·`ReachStat` 규칙도 DB 조회와 분리된 순수 함수로 결정표 행마다 검증했다.
 
 *(1단계 `T-10`~`T-17` 전체 구현 결정 누적 완료 — 2026-12-14)*
+
+## 2단계: Pull Tool-Calling 에이전트 · Eval · Guardrail · Tracing
+
+### T-19: 로그 마스킹 `MaskingFormatter` 전환 (`core/logging.py`)
+1. **`Filter`의 `record.args = None` 선변조 대신 `MaskingFormatter` + `Handler.format`/`handleError` 경계 마스킹 채택**
+   - **이유:** 기존 `SecretMaskingFilter`가 `record.msg = mask_text(record.getMessage()); record.args = None`으로 변조해, Uvicorn `AccessFormatter`처럼 `record.args`의 5-tuple 위치 인자를 직접 언패킹하는 서드파티 포매터에서 모든 HTTP 액세스 로그마다 `TypeError`가 발생했다. `MaskingFormatter`가 원본 포매터를 실행한 뒤 최종 직렬화 문자열과 캐시된 `record.exc_text`를 마스킹하도록 바꾸면 Uvicorn·표준 로거와 모두 호환된다. 추가로 `Handler.format`과 `Handler.handleError`를 훅으로 감싸 설치 이후 등록된 핸들러, 잘못된 `%` 포맷 문자열, 스트림 write 실패 경로에서도 원시 `record.args`(토큰·PII)가 `stderr`로 누출되지 않게(V6 대응) 차단했다.
+   - **대안:** Uvicorn 액세스 로거만 필터에서 제외(액세스 쿼리스트링·헤더 토큰 누출 위험으로 원칙 5 위반) 또는 `record.args`를 재귀 복사해 문자열만 치환(비문자열 객체 `__str__`·예외 트레이스백 누락).
+   - **복원 안전성:** `WeakKeyDictionary`로 원본 포매터를 추적해 `uninstall_log_masking()` 시 설치 후 사용자가 새로 바꾼 포매터를 덮어쓰지 않고 안전하게 원복한다.

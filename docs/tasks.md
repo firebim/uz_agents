@@ -32,7 +32,7 @@
 ## 2단계: Pull Tool-Calling 에이전트 · Eval · Guardrail · Tracing (ADR-0006, 2026-12-15)
 | ID | 작업 | 트랙 | 우선 | 의존 | 상태 |
 |---|---|---|---|---|---|
-| T-19 | `backend/app/core/logging.py` `MaskingFormatter` 전환 + Uvicorn `AccessFormatter`·인자 비밀 마스킹 회귀 테스트 (`060` REQ-060-20, `000` REQ-000-26) | B | P0 | T-17 | 진행 중 (coder-t-19) |
+| T-19 | `backend/app/core/logging.py` `MaskingFormatter` 전환 + Uvicorn `AccessFormatter`·인자 비밀 마스킹 회귀 테스트 (`060` REQ-060-20, `000` REQ-000-26) | B | P0 | T-17 | 완료 (리뷰 PASS) |
 | T-20 | 랩실 Qwen4-35B 능력 프로브(`ops/debate-0006/tool_probe.py` → `t20-probe-result.json`) | D | P0 | - | 완료 (2026-12-14) |
 | T-21 | Phase 2 계약 SSOT(`schemas/{agent,eval}.py` + `docs/contracts/` + `render.yaml`/`.env.example` 동기화) + 프레임워크 독립 도구 레지스트리(`agent/tools.py`, 공용 `calendar_service.py`) + CI 경계 확장(`LLM_SDK`·`user_id` AST·`dangerouslySetInnerHTML`) | B/O | P0 | T-19, 060·070 Approved | 진행 중 (coder-t-21) |
 | T-22 | `app/llm/client.py` `chat_with_tools`·`chat_structured` + **Eval Harness 뼈대(`app/eval/`) + Layer A 스크립트 회귀 + Golden `dev` 45 + 차원 튜플 오라클 + `eval diff`(McNemar·Bootstrap)·슬라이스 게이트·8-gram CI (`070` DT-070-1~20, AC-070-1~5)** | B | P0 | T-21 | 할 일 |
