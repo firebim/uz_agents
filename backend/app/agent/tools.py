@@ -47,7 +47,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.ingest.store import NoticeStore
-from app.rules.evaluate import evaluate, is_target
+from app.rules.evaluate import evaluate, is_target, passed_by_list
 from app.rules.expiry import ProfileError, validate_profile
 from app.rules.phase import days_left, notice_phase
 from app.schemas.agent import (
@@ -265,7 +265,8 @@ class CardRef:
     """Server-only data behind a card handle, rendered by ``cards.py`` (REQ-060-12).
 
     ``profile`` of a simulation holds the supposed facts, so that the card can say what was
-    checked: the LLM chose them.
+    checked: the LLM chose them. ``by_list`` are the conditions that only the user's "I am on
+    the list" meets (DT-020-33).
     """
 
     handle: str
@@ -276,6 +277,7 @@ class CardRef:
     eligibility: Eligibility | None = field(default=None, repr=False)
     profile: ProfileInput | None = field(default=None, repr=False)
     simulated: bool = False
+    by_list: frozenset[str] = frozenset()
 
 
 # Id formats made by 010 (govuz, tme) and the demo fixtures. ASCII classes on purpose: a
@@ -523,7 +525,8 @@ def _verdicts(
     simulated: bool,
 ) -> VerdictList:
     """Evaluate with the rule engine. Nothing is stored (REQ-060-5: no implicit write)."""
-    judged = [(n, evaluate(profile, n, on_list(n.id), evaluated_on=ctx.today)) for n in notices]
+    reports = {n.id: on_list(n.id) for n in notices}
+    judged = [(n, evaluate(profile, n, reports[n.id], evaluated_on=ctx.today)) for n in notices]
     judged.sort(key=lambda pair: (_STATUS_ORDER[pair[1].status], _notice_order(ctx, pair[0])))
     results = []
     for notice, eligibility in judged[:MAX_RESULT_ITEMS]:
@@ -534,6 +537,7 @@ def _verdicts(
             eligibility=eligibility,
             profile=profile if simulated else None,
             simulated=simulated,
+            by_list=passed_by_list(profile, notice, reports[notice.id]),
         )
         results.append(
             VerdictItem(

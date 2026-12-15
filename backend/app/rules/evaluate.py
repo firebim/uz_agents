@@ -20,6 +20,7 @@ __all__ = [
     "is_target",
     "has_on_list_condition",
     "evaluate_conditions",
+    "passed_by_list",
     "evaluate",
 ]
 
@@ -64,6 +65,22 @@ def evaluate_conditions(
             )
         results.append(result)
     return results
+
+
+def passed_by_list(
+    profile: ProfileInput, notice: NoticeForRules, on_list: OnList | None
+) -> frozenset[str]:
+    """Ids of the conditions that pass only through DT-020-33. A pass carries no reason, so
+    without this a card would say that the user's own date meets them."""
+    if on_list != "yes":
+        return frozenset()
+    results = evaluate_conditions(profile, notice, on_list)
+    alone = evaluate_conditions(profile, notice, None)
+    return frozenset(
+        result.condition_id
+        for result, own in zip(results, alone, strict=True)
+        if result.inferred and result.result == "pass" and own.result != "pass"
+    )
 
 
 def evaluate(

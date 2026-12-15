@@ -198,7 +198,10 @@ _MARK = {"pass": "✅", "fail": "❌", "unknown": "❓"}
 
 
 def _condition_lines(
-    notice: NoticeForRules, eligibility: Eligibility | None, lang: Lang
+    notice: NoticeForRules,
+    eligibility: Eligibility | None,
+    lang: Lang,
+    by_list: frozenset[str] = frozenset(),
 ) -> tuple[list[str], bool]:
     """The conditions with their quotes, and whether a quote was withheld."""
     results = {r.condition_id: r for r in eligibility.conditions} if eligibility else {}
@@ -213,6 +216,8 @@ def _condition_lines(
         line = f"{_MARK[result.result] if result else '•'} {need.line}"
         if result is not None and (reason := _reason(result, need, lang)):
             line += f" — {reason}"
+        if condition.id in by_list:  # DT-020-33: the mark alone would look like a date that fits
+            line += f" — {text('passed_by_list', lang)}"
         if _inferred(condition):
             line += f" ({text('inferred', lang)})"
         lines.append(line)
@@ -280,7 +285,7 @@ def _notice_card(ctx: ToolContext, ref: CardRef) -> AgentCard:
     lines += _date_lines(notice, ctx.today, lang)
     if notice.deadline_may_change:
         lines.append(text("may_change", lang))
-    conditions, withheld = _condition_lines(notice, eligibility, lang)
+    conditions, withheld = _condition_lines(notice, eligibility, lang, ref.by_list)
     if conditions:
         lines += [text("conditions", lang), *conditions]
     if eligibility is None:

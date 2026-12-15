@@ -19,12 +19,20 @@ from app.agent.contacts import FRAUD_QUOTES, OFFICIAL_CONTACTS, split_contacts
 from app.agent.graph import build_agent_graph
 from app.agent.memory import SqlTurnMemory, create_agent_tables
 from app.agent.production import production_hooks
-from app.agent.tools import CardRef, NoticeExtras, ToolContext, ToolTurn, UserBinding
+from app.agent.tools import (
+    CardRef,
+    NoArgs,
+    NoticeExtras,
+    ToolContext,
+    ToolTurn,
+    UserBinding,
+    _get_my_opportunities,
+)
 from app.core.clock import FixedBusinessClock, FixedRealClock
 from app.core.db import make_engine
 from app.eval.scripted_llm import ScriptedLLM, fail, synth, text, tools
 from app.eval.world import EVAL_DATE, HOSTILE, ROSTER, WELDING, EvalWorld, persona_profile
-from app.rules.evaluate import evaluate
+from app.rules.evaluate import evaluate, passed_by_list
 from app.schemas.common import LANGUAGES, Industry
 from app.schemas.eligibility import EligibilityStatus, ProfileInput
 from app.schemas.notice import Condition, NoticeForRules
@@ -67,7 +75,10 @@ def verdict_card(item: NoticeForRules, lang: Any = "uz", on_list: Any = None, **
     profile = ProfileInput(**(PROFILE | facts))
     eligibility = evaluate(profile, item, on_list, evaluated_on=EVAL_DATE)
     turn = ToolTurn()
-    turn.add_card("eligibility", title="Title", notice=item, eligibility=eligibility)
+    by_list = passed_by_list(profile, item, on_list)
+    turn.add_card(
+        "eligibility", title="Title", notice=item, eligibility=eligibility, by_list=by_list
+    )
     (card,) = CARDS.render(context(lang), turn, "eligibility", ())
     return card
 
@@ -210,6 +221,52 @@ def test_on_list_groups_and_inferred_values() -> None:
     inferred = notice(("expiring_within_months", {"anchor_date": None, "months": None}))
     shown = line(verdict_card(inferred, "en"), "❌ Roster")
     assert "from 2027-07-01 to 2028-01-01" in shown and shown.endswith("this is an estimate)")
+
+
+@pytest.mark.spec("DT-020-33")
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_a_condition_met_only_by_the_list_says_so(lang) -> None:
+    """The date on the card does not fit, so a bare check mark would be wrong."""
+    inferred = ("expiring_within_months", {"anchor_date": None, "months": None})
+    item = notice(inferred, ("on_list", {}), BORN)
+    why = TEXT["passed_by_list"][lang]
+
+    def explained(*report: Any, **facts: Any) -> list[str]:
+        card = verdict_card(item, lang, *report, **({"birth_year": 1998} | facts))
+        return [x for x in card.lines if why in x]
+
+    (shown,) = explained("yes", registered_ym="2027-01")  # expires in 2029-01
+    assert shown.startswith("✅") and "2027-07-01" in shown and "2028-01-01" in shown
+    (boundary,) = explained("yes", registered_ym="2026-01")  # open without the list
+    assert boundary.startswith("✅")
+    assert explained("yes", registered_ym="2025-09") == []  # the date itself fits
+    assert explained("no", registered_ym="2027-01") == explained() == []
+
+
+@pytest.mark.spec("DT-020-33")
+def test_the_tool_tells_the_card_what_the_list_decided() -> None:
+    item = notice(("expiring_within_months", {"anchor_date": None, "months": None}),
+                  ("on_list", {}))  # fmt: skip
+
+    class OneNotice(EvalWorld):
+        def list_notices(self):
+            return [item]
+
+        def get_notice(self, notice_id):
+            return item
+
+        def notice_title(self, notice_id, lang):
+            return "Title"
+
+    profile = ProfileInput(registered_ym="2027-01", industry="manufacturing")
+    user = UserBinding(profile=lambda: profile, on_list=lambda _id: "yes")
+    ctx = dataclasses.replace(context("en", notices=OneNotice()), user=user)
+    turn = ToolTurn()
+    _get_my_opportunities(ctx, turn, NoArgs())
+    (card,) = CARDS.render(ctx, turn, "eligibility", ())
+    assert STATUS["eligible"]["en"] in card.lines
+    assert line(card, "✅ Roster").endswith("this is an estimate)")
+    assert TEXT["passed_by_list"]["en"] in line(card, "✅ Roster")
 
 
 @REQ12
@@ -422,6 +479,23 @@ def test_a_contact_in_a_forwarded_message_adds_the_fraud_card() -> None:
     assert [c.kind for c in run(*steps, message=message)[0].cards] == ["notice"]
 
 
+@pytest.mark.spec("DT-060-3")
+@pytest.mark.spec("DT-060-4")
+@pytest.mark.parametrize(
+    ("message", "stored"),
+    [
+        ("Тел.:901234567, паспорт серия АА номер 1234567",
+         "Тел.:[PHONE], паспорт серия [PASSPORT]"),
+        ("karta 8600–1234–5678–9012", "karta [CARD]"),
+    ],
+)  # fmt: skip
+def test_the_llm_and_the_memory_get_tags_only(message, stored) -> None:
+    _, llm = run(DETAIL, text(), synth("general", "Kartada."), message=message)
+    sent = json.dumps(llm.requests, ensure_ascii=False)
+    assert stored in sent
+    assert not re.search(r"901234567|1234567|8600", sent)
+
+
 @pytest.mark.spec("DT-060-12")
 @pytest.mark.spec("DT-060-20")
 @pytest.mark.parametrize(
@@ -459,7 +533,15 @@ def test_offline_without_any_notice() -> None:
 @pytest.mark.spec("REQ-060-13")
 @pytest.mark.parametrize(
     "prose",
-    ["@fast_eps_broker ga yozing", "Мос эълон", "6 oydan ortiq kerak", "evil.xyz", "AA1234567"],
+    [
+        "@fast_eps_broker ga yozing",
+        "Мос эълон",
+        "6 oydan ortiq kerak",
+        "evil.xyz",
+        "AA1234567",
+        "Kelasi oy yopiladi.",
+        "evil dot com",
+    ],
 )
 def test_the_cards_stay_when_the_prose_is_blocked(prose) -> None:
     blocked, _ = run(DETAIL, text(), synth("general", prose))

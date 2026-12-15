@@ -114,6 +114,10 @@ def test_a_verdict_needs_a_verdict_tool(worked) -> None:
         "@anticor_migrationbot_help", "https://t.me/anticor_migrationbot2",
         "https://gov.uz/en/migration/news/view/1",  # official site, but on no card
         "http://t.me/anticor_migrationbot", "+998 71 123 45 67", "e​vil.xyz",
+        "evil .com", "evil . com", "evil. com", "t . me/x", "t .me/x", "evil·com", "evil • com",
+        "evil dot com", "evil nuqta com", "evil точка com", "evil 점 com", "이블닷컴",
+        "일삼오공으로", "일 삼 오 공으로", "일-삼-오-공", "공일공", "one three five zero",
+        "one, three, five, zero", "один три пять ноль", "bir uch besh nol",
     ],
 )  # fmt: skip
 def test_contacts_outside_the_allow_list(contact) -> None:
@@ -151,11 +155,40 @@ FIGURES = [
     "olti oydan", "yarim yil", "шесть месяцев", "полгода", "six months", "half a year",
     "a month", "육십 점", "여섯 달", "육 개월", "٣ oy", "Ⅵ", "½", "tomorrow", "завтра", "내일",
     "ertaga", "в августе", "avgustda", "next week",
+    # ko
+    "하루", "이틀", "사흘", "나흘", "닷새", "엿새", "이레", "여드레", "아흐레", "열흘", "보름",
+    "일주일", "삼 주 남음", "두 주", "세 주가", "반년", "반 달", "여든", "아흔 점", "스물네 달",
+    "일 년", "이 년", "이 주 남음", "석 달", "한두 달", "유월", "시월",
+    "삼월", "월말", "며칠 남았", "몇 주 안에", "내년", "팔십",
+    "백이십", "이천이십팔 년", "열두 달", "다섯 점",
+    # ru
+    "девяносто", "полтора месяца", "неделя", "неделю", "шестимесячный срок", "двухлетний",
+    "до конца месяца", "в начале года", "через месяц", "остался год", "несколько дней",
+    "пара недель", "шесть полных месяцев", "восемьдесят", "сорок", "двенадцать", "полугодие",
+    # en
+    "six more months", "six full months", "six calendar months", "half-year", "half year",
+    "one and a half years", "a couple of weeks", "a few days", "several months", "fortnight",
+    "another month", "eighty", "ninety-five", "twelve", "days left", "end of the month",
+    # uz
+    "kelasi", "indin", "indinga", "bir necha kun", "bir necha hafta", "sakson", "saksondan",
+    "oʻn besh", "olti toʻliq oy", "yana bir oy", "oy oxirigacha", "haftadan keyin",
 ]  # fmt: skip
 COMPARISONS = [
     "kamida", "koʻproq vaqt", "oydan ortiq", "не менее", "более чем нужно", "ниже порога",
     "이상이어야", "초과해야", "기준 미만", "더 빨리 마감", "보다 높아야", "at least", "more than",
     "above the minimum", "the earliest one", "x > y", "≥",
+    "낮습니다", "낮아요", "높은 점수", "짧습니다", "모자랍니다", "모자란", "못 미칩니다",
+    "미치지 못합니다", "밑돕니다", "выше", "ниже", "выше, чем нужно", "Ваш балл ниже",
+    "Результат ниже порога", "хотя бы", "длиннее", "быстрее", "не хватит", "слишком низкий",
+    "higher", "sooner", "longer", "a lower score", "more time", "too high", "falls short",
+    "tezroq", "kechroq", "balandroq", "uzunroq", "hech boʻlmaganda", "balingiz past",
+]  # fmt: skip
+# Sentences that reached the user in review T-24-r1 (R1).
+REVIEW = [
+    "마감까지 이틀 남았습니다.", "일주일 남았습니다.", "점수가 낮습니다. 여든 점이 필요합니다.",
+    "Нужно хотя бы девяносто баллов.", "Осталась неделя.", "Балл выше, чем нужно.",
+    "You need six more months.", "It closes in a couple of weeks.", "A higher score is needed.",
+    "Ball sakson bo'lishi kerak.", "Kelasi oy yopiladi.",
 ]  # fmt: skip
 HARMLESS = [
     "Natijalar quyidagi kartalarda.", "Bitta eʼlon bor, kartani koʻring.",
@@ -163,6 +196,16 @@ HARMLESS = [
     "결과는 아래 카드를 확인하세요.", "보다 자세한 내용은 원문에 있습니다.", "문제가 없습니다.",
     "See the card below for details.", "One of the cards has your verdict.",
     "Both notices are shown above.",
+    "Подробности ниже на карточке.", "Результат ниже.", "Выше на карточке есть ссылка.",
+    "Смотрите карточки выше.", "Укажите год и месяц регистрации.", "Больше ничего не нужно.",
+    "부족한 정보를 알려 주세요.", "넘어가기 전에 확인하세요.", "원문을 보고 오십시오.",
+    "명부에 등록한 연·월, 업종·점수를 알려 주세요.", "몇 점인지 알려 주세요.",
+    "네 주소는 묻지 않습니다.",
+    "세 주요 조건을 확인하세요.", "공사 일이 있는 공지입니다.", "한 공지만 맞습니다.",
+    "The notice is no longer open.", "One or two details are missing.", "Send me your birth year.",
+    "Open the card. Me too.", "Which industry, and which year and month?",
+    "Bir eʼlon mos keladi.", "Necha ball oldingiz?", "Shu nuqta haqida yozing.",
+    "Batafsilroq maʼlumot kartada.", "Yana bir savol bor.", "Soʻrovni qayta yuboring.",
 ]  # fmt: skip
 
 
@@ -174,6 +217,8 @@ def test_numbers_dates_and_comparisons_in_words(kind) -> None:
         assert "figure_blocked" in guard(prose, kind, "ru").flags, prose
     for prose in COMPARISONS:
         assert "comparison_blocked" in guard(prose, kind, "ru").flags, prose
+    for prose in REVIEW:
+        assert {"figure_blocked", "comparison_blocked"} & set(guard(prose, kind, "ru").flags), prose
     for prose in HARMLESS:
         assert guard(prose, kind, "ru").flags == (), prose
 

@@ -29,6 +29,7 @@ __all__ = [
     "ContactKind",
     "Contact",
     "split_contacts",
+    "join_dots",
     "is_government_link",
 ]
 
@@ -125,6 +126,27 @@ def split_contacts(text: str, allowed: Iterable[str] = ()) -> tuple[str, list[Co
     phones = _PHONE.findall(_DATE.sub(" ", rest))
     unknown += [Contact("phone", phone) for phone in phones]
     return (rest if phones else _CALL_CENTRE.sub(" ", rest)), unknown
+
+
+# Endings for spellings that are also ordinary prose: "…. com" and "… nuqta haqida".
+_ENDING = r"(?:com|net|org|info|xyz|me|ly|uz|ru|kr|io|app|biz|site|online|shop|top|link|club)\b"
+_SPACED_DOT = re.compile(
+    r"\s+\.\s*(?=\w)"  # "evil .com", "t . me/x"
+    rf"|(?<=\w)\.\s+(?={_ENDING})"  # "evil. com", lower case only: "… card. Me too"
+    # Only between Latin letters: Korean writes lists as "연·월".
+    r"|(?<=[A-Za-z0-9])\s*[\u00b7\u2022\u2027\u2219\u22c5\u30fb]\s*(?=[A-Za-z])"
+    r"|(?<=\w)\s+(?i:dot)\s+(?=\w)"
+    rf"|(?<=\w)\s+(?i:nuqta|точка|닷|점)\s+(?={_ENDING})"
+)
+
+
+_KO_DOT_COM = re.compile(r"\s*닷\s*컴")
+
+
+def join_dots(text: str) -> str:
+    """A copy of ``text`` in which a dot with spaces around it, a middle dot or the word "dot"
+    is a plain dot. To look for links only: it can also join two ordinary words."""
+    return _SPACED_DOT.sub(".", _KO_DOT_COM.sub(".com", text))
 
 
 _GOVERNMENT = re.compile(r"(?:https://)?(?:[a-z0-9-]{1,63}\.){0,4}gov\.uz(?![^/?#])", re.IGNORECASE)

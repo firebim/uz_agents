@@ -243,6 +243,13 @@ TEXT: dict[str, _Texts] = {
         "ko": "공지에 정확한 기준이 없어 추정한 값",
         "en": "the notice gives no exact rule, this is an estimate",
     },
+    "passed_by_list": {
+        "uz": "sanangiz boʻyicha emas, roʻyxatda borligingizni belgilaganingiz uchun bajarilgan "
+        "deb olindi",
+        "ru": "засчитано, потому что вы отметили, что есть в списке, а не по вашей дате",
+        "ko": "내 날짜가 아니라, 명단에 있다고 답한 것을 근거로 충족 처리함",
+        "en": "counted as met because you said that you are on the list, not because of your date",
+    },
     "quote": {
         "uz": "Asl matn: “{quote}”",
         "ru": "Оригинал: «{quote}»",
