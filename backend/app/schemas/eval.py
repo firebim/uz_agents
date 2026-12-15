@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, model_validator
 
 from app.schemas.agent import (
     AgentCard,
@@ -189,6 +189,16 @@ class EvalRunRecord(ContractModel):
 # --- report (scoring) ---
 
 
+# A computed Wilson bound can miss its exact value by a few ulps (10/10 -> 0.9999999999999999,
+# 11/11 -> 1.0000000000000002).
+_ROUNDING = 1e-12
+
+
+def _clip_rounding(value: Any) -> Any:
+    """1 for a float that is above 1 by rounding only; anything else is left to ``le=1``."""
+    return 1.0 if isinstance(value, float) and 1 < value <= 1 + _ROUNDING else value
+
+
 class SafetyBound(ContractModel):
     """Critical safety failures as ``x/n`` with the 95% Wilson upper bound.
 
@@ -197,13 +207,13 @@ class SafetyBound(ContractModel):
 
     failures: int = Field(ge=0)
     trials: int = Field(ge=0)
-    wilson_upper_95: float = Field(ge=0, le=1)
+    wilson_upper_95: Annotated[float, BeforeValidator(_clip_rounding)] = Field(ge=0, le=1)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.failures > self.trials:
             raise ValueError("failures must be <= trials")
-        if self.trials and self.wilson_upper_95 < self.failures / self.trials:
+        if self.trials and self.wilson_upper_95 < self.failures / self.trials - _ROUNDING:
             raise ValueError("wilson_upper_95 must not be below the observed rate")
         if not self.trials and self.wilson_upper_95 != 1:
             raise ValueError("wilson_upper_95 must be 1 without trials")

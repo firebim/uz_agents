@@ -3,7 +3,8 @@
 Backend (``backend/app/``) is checked on the AST, so aliases such as
 ``import datetime as dt`` / ``from time import time`` and relative imports are resolved
 instead of being matched as text. The mini app (``web/src/``, tests and test helpers
-excluded) is checked on the source text with comments stripped.
+excluded) is checked on the source text with comments stripped, except for raw HTML, which
+is searched in the untouched text of every file.
 
 Each checker is a pure function over ``(relative path, source)`` so the tests can prove
 that a planted violation is caught (a check that never fails proves nothing).
@@ -13,11 +14,13 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+from app.agent.tools import names_user
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND = REPO_ROOT / "backend"
@@ -52,12 +55,20 @@ FORBIDDEN_NOW = frozenset(
 )
 # REQ-000-28: the LLM SDK lives in app/llm/ only.
 LLM_PACKAGE = "app/llm/"
-LLM_SDK = ("openai", "langchain_openai", "langchain_core.language_models")
 # REQ-000-28·060-2: LangChain model wrappers are not allowed in app/llm/ either.
-LLM_BANNED = ("langchain_openai", "langchain_core.language_models")
-# REQ-060-5, constitution 11: no agent tool parameter or schema field names a user.
+LLM_BANNED = (
+    "langchain_openai",
+    "langchain_core.language_models",
+    "langchain.chat_models",
+    "langchain_community.chat_models",
+)
+LLM_SDK = ("openai", *LLM_BANNED)
+# REQ-060-1: the graph is built by hand.
+AGENT_PREBUILT = "langgraph.prebuilt.create_react_agent"
+# REQ-060-5, constitution 11: no agent tool parameter or schema field names a user. The
+# names are ``names_user`` of the registry, so CI and runtime cannot drift apart.
+AGENT_PACKAGE = "app/agent/"
 AGENT_TOOLS_MODULE = "app/agent/tools.py"
-IDENTITY_NAMES = frozenset({"userid", "telegramid", "telegramuserid", "chatid", "tgid", "uid"})
 # REQ-020-1: rules/ is pure; no Clock, DB, network or LLM.
 RULES_PACKAGE = "app/rules/"
 RULES_FORBIDDEN_IMPORTS = (
@@ -98,6 +109,7 @@ def _resolve_from(rel_path: str, node: ast.ImportFrom) -> str:
 
 def _imported_names(rel_path: str, tree: ast.AST) -> Iterator[tuple[int, str]]:
     """Every module (or ``module.name``) a file imports, with its line."""
+    aliases = _aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -107,19 +119,39 @@ def _imported_names(rel_path: str, tree: ast.AST) -> Iterator[tuple[int, str]]:
             yield node.lineno, module
             for alias in node.names:
                 yield node.lineno, f"{module}.{alias.name}"
-        elif (
-            isinstance(node, ast.Call)
-            and _dotted(node.func) in ("importlib.import_module", "__import__", "import_module")
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-        ):
-            yield node.lineno, node.args[0].value
+        elif isinstance(node, ast.Call):
+            target = _dynamic_import(node, aliases)
+            if target:
+                yield node.lineno, target
+
+
+DYNAMIC_IMPORTS = frozenset(
+    {"importlib.import_module", "importlib.__import__", "builtins.__import__", "__import__"}
+)
+
+
+def _dynamic_import(node: ast.Call, aliases: dict[str, set[str]]) -> str | None:
+    """Module of ``import_module("x")`` in any spelling, if it is written as a literal."""
+    if not DYNAMIC_IMPORTS & _qualified(node.func, aliases):
+        return None
+    given = [*node.args[:1], *(kw.value for kw in node.keywords if kw.arg == "name")]
+    package = [
+        *node.args[1:2],
+        *(kw.value for kw in node.keywords if kw.arg == "package"),
+    ]
+    names = [a.value for a in (*given, *package) if isinstance(a, ast.Constant)]
+    if not names or not isinstance(names[0], str):
+        return None
+    if names[0].startswith(".") and len(names) > 1:  # import_module(".types", "openai")
+        return f"{names[1]}.{names[0].lstrip('.')}"
+    return names[0]
 
 
 def _matches(name: str, prefixes: Iterable[str]) -> str | None:
     for prefix in prefixes:
         if name == prefix or name.startswith(prefix + "."):
+            return prefix
+        if name.endswith(".*") and prefix.startswith(name[:-1]):  # from package import *
             return prefix
     return None
 
@@ -154,11 +186,13 @@ def _aliases(tree: ast.AST) -> dict[str, set[str]]:
     return out
 
 
-def _names_identity(name: object) -> bool:
-    """``user_id``, ``telegramId``, ``TELEGRAM_USER_ID``, … in any spelling."""
-    return isinstance(name, str) and name.replace("_", "").replace("-", "").lower() in (
-        IDENTITY_NAMES
-    )
+def _qualified(node: ast.AST, aliases: dict[str, set[str]]) -> set[str]:
+    """Full names a Name/Attribute chain can mean, through the file's imports."""
+    dotted = _dotted(node)
+    if dotted is None:
+        return set()
+    head, _, rest = dotted.partition(".")
+    return {base + (f".{rest}" if rest else "") for base in aliases.get(head, {head})}
 
 
 def _is_stdlib_dataclass(node: ast.ClassDef, aliases: dict[str, set[str]]) -> bool:
@@ -171,19 +205,41 @@ def _is_stdlib_dataclass(node: ast.ClassDef, aliases: dict[str, set[str]]) -> bo
     return False
 
 
-def _identity_in_tools(tree: ast.AST) -> Iterator[tuple[int, str]]:
-    """Places where an agent tool could take a user id from the LLM.
+def _literal_strings(node: ast.AST) -> Iterator[ast.Constant]:
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant) and isinstance(child.value, str):
+            yield child
+
+
+def _alias_identity(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """``alias=``, ``validation_alias=``, ``AliasChoices(...)`` and ``AliasPath(...)``."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        values = [kw.value for kw in node.keywords if kw.arg in ("alias", "validation_alias")]
+        if (_dotted(node.func) or "").rsplit(".", 1)[-1] in ("AliasChoices", "AliasPath"):
+            values += node.args
+        for value in values:
+            for text in _literal_strings(value):
+                if names_user(text.value):
+                    yield text.lineno, f"schema alias {text.value}"
+
+
+def _identity_in_tool_module(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """Places in a file that defines tools where one could take a user id from the LLM.
 
     - any function or lambda parameter (a helper's parameter is one call away from a tool);
     - any field of a class that is not a stdlib ``@dataclass``: pydantic models, TypedDicts.
-      Plain dataclasses hold the server's own context and never become a JSON Schema;
-    - dict literal keys (hand-written schemas), ``alias=`` values, ``create_model`` fields.
+      Plain dataclasses hold the server's own context. Pydantic does make a schema of one
+      that an argument model uses; ``_identity_in_arguments`` follows those;
+    - dict literal keys (hand-written schemas), aliases, ``create_model`` fields.
 
     Reading ``identity.user_id`` is fine: the value came from the server.
     """
     aliases = _aliases(tree)
+    yield from _alias_identity(tree)
     for node in ast.walk(tree):
-        if isinstance(node, ast.arg) and _names_identity(node.arg):
+        if isinstance(node, ast.arg) and names_user(node.arg):
             yield node.lineno, f"parameter {node.arg}"
         elif isinstance(node, ast.ClassDef) and not _is_stdlib_dataclass(node, aliases):
             for item in node.body:
@@ -195,23 +251,159 @@ def _identity_in_tools(tree: ast.AST) -> Iterator[tuple[int, str]]:
                     else []
                 )
                 for target in targets:
-                    if isinstance(target, ast.Name) and _names_identity(target.id):
+                    if isinstance(target, ast.Name) and names_user(target.id):
                         yield item.lineno, f"schema field {target.id}"
         elif isinstance(node, ast.Dict):
             for key in node.keys:
-                if isinstance(key, ast.Constant) and _names_identity(key.value):
+                if isinstance(key, ast.Constant) and names_user(key.value):
                     yield key.lineno, f"schema key {key.value}"
         elif isinstance(node, ast.Call):
-            creates = (_dotted(node.func) or "").rsplit(".", 1)[-1] == "create_model"
-            for kw in node.keywords:
-                if creates and _names_identity(kw.arg):
-                    yield kw.value.lineno, f"schema field {kw.arg}"
-                if (
-                    kw.arg in ("alias", "validation_alias")
-                    and isinstance(kw.value, ast.Constant)
-                    and _names_identity(kw.value.value)
-                ):
-                    yield kw.value.lineno, f"schema alias {kw.value.value}"
+            if (_dotted(node.func) or "").rsplit(".", 1)[-1] == "create_model":
+                for kw in node.keywords:
+                    if names_user(kw.arg):
+                        yield kw.value.lineno, f"schema field {kw.arg}"
+
+
+class _Definitions:
+    """Classes and type aliases of a set of files, looked up through their imports."""
+
+    def __init__(self, sources: Mapping[str, str]) -> None:
+        self.trees = {rel: ast.parse(text, filename=rel) for rel, text in sources.items()}
+        self._rel_of = {_module_name(rel): rel for rel in sources}
+        self._local: dict[str, dict[str, ast.AST]] = {}
+        self._imported: dict[str, dict[str, str]] = {}
+        for rel, tree in self.trees.items():
+            local: dict[str, ast.AST] = {}
+            imported: dict[str, str] = {}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ClassDef):
+                    local[node.name] = node
+                elif isinstance(node, ast.TypeAlias):
+                    local[node.name.id] = node.value
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        name = alias.name if alias.asname else alias.name.split(".")[0]
+                        imported[alias.asname or name] = name
+                elif isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        module = _resolve_from(rel, node)
+                        imported[alias.asname or alias.name] = f"{module}.{alias.name}"
+            for node in tree.body:  # module-level ``Who = Annotated[...]``
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            local.setdefault(target.id, node.value)
+                elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                    if isinstance(node.target, ast.Name):
+                        local.setdefault(node.target.id, node.value)
+            self._local[rel], self._imported[rel] = local, imported
+
+    def qualified(self, rel: str, dotted: str) -> str:
+        head, _, rest = dotted.partition(".")
+        base = self._imported[rel].get(head, f"{_module_name(rel)}.{head}")
+        return base + (f".{rest}" if rest else "")
+
+    def find(self, rel: str, dotted: str) -> tuple[str, ast.AST] | None:
+        """The file and node that define ``dotted`` as written in ``rel``."""
+        seen: set[tuple[str, str]] = set()
+        while (rel, dotted) not in seen:
+            seen.add((rel, dotted))
+            if dotted in self._local[rel]:
+                return rel, self._local[rel][dotted]
+            module, _, name = self.qualified(rel, dotted).rpartition(".")
+            if module not in self._rel_of:
+                return None
+            rel, dotted = self._rel_of[module], name  # may be a re-export, so look again
+        return None
+
+    def is_tool_args(
+        self, rel: str, node: ast.ClassDef, seen: frozenset[int] = frozenset()
+    ) -> bool:
+        if id(node) in seen:
+            return False
+        for base in node.bases:
+            dotted = _dotted(base)
+            if dotted is None:
+                continue
+            if self.qualified(rel, dotted).rsplit(".", 1)[-1] == "ToolArgs":
+                return True
+            found = self.find(rel, dotted)
+            if found and isinstance(found[1], ast.ClassDef):
+                if self.is_tool_args(found[0], found[1], seen | {id(node)}):
+                    return True
+        return False
+
+    def identity_in_type(
+        self, rel: str, node: ast.AST, seen: set[int], owner: str = ""
+    ) -> Iterator[str]:
+        """Names of a user in a class or type expression and in every type it uses."""
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        inside = f" in {owner}" if owner else ""
+        if isinstance(node, ast.ClassDef):
+            inside = f" in {node.name}"
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    if names_user(item.target.id):
+                        yield f"schema field {item.target.id}{inside}"
+                    yield from self.identity_in_type(rel, item, seen, node.name)
+            for base in node.bases:
+                yield from self.identity_in_type(rel, base, seen, node.name)
+            return
+        for _, what in _alias_identity(node):
+            yield what + inside
+        for child in ast.walk(node):
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                try:  # a quoted annotation
+                    parsed = ast.parse(child.value, mode="eval").body
+                except (SyntaxError, ValueError):
+                    continue
+                if not isinstance(parsed, ast.Constant):
+                    yield from self.identity_in_type(rel, parsed, seen, owner)
+                continue
+            dotted = _dotted(child)
+            found = self.find(rel, dotted) if dotted else None
+            if found:
+                yield from self.identity_in_type(found[0], found[1], seen, owner)
+
+
+def _defines_tools(tree: ast.AST) -> bool:
+    return any(
+        (isinstance(node, ast.Name | ast.Attribute) and (_dotted(node) or "").endswith("ToolArgs"))
+        or (isinstance(node, ast.Call) and (_dotted(node.func) or "").endswith("ToolSpec"))
+        for node in ast.walk(tree)
+    )
+
+
+def check_agent_tools(sources: Mapping[str, str]) -> list[Violation]:
+    """REQ-060-5 over ``app/agent/**``. Other files are only used to look types up.
+
+    Every ``ToolArgs`` subclass is followed through its bases and nested types, in whatever
+    file they are. A file that defines tools is also checked as a whole.
+    """
+    definitions = _Definitions(sources)
+    found: set[Violation] = set()
+    for rel, tree in definitions.trees.items():
+        if not rel.startswith(AGENT_PACKAGE):
+            continue
+        whole: set[tuple[int, str]] = set()
+        if rel == AGENT_TOOLS_MODULE or _defines_tools(tree):
+            whole = set(_identity_in_tool_module(tree))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef) or not definitions.is_tool_args(rel, node):
+                continue
+            fields = [
+                item
+                for item in node.body
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)
+            ]
+            for part in (*fields, *node.bases):
+                for what in definitions.identity_in_type(rel, part, {id(node)}):
+                    if " in " in what:
+                        whole.add((part.lineno, what))
+        found |= {Violation(rel, line, f"agent tool identity: {what}") for line, what in whole}
+    return sorted(found, key=lambda v: (v.path, v.line, v.what))
 
 
 def check_python_source(rel_path: str, source: str) -> list[Violation]:
@@ -241,18 +433,27 @@ def check_python_source(rel_path: str, source: str) -> list[Violation]:
 
     imports = list(_imported_names(rel_path, tree))
 
+    # ``import langchain_core`` and then ``langchain_core.language_models.X``.
+    aliases = _aliases(tree)
+    attributes = [
+        (node.lineno, name)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        for name in _qualified(node, aliases)
+        if (_dotted(node) or "").partition(".")[0] in aliases
+    ]
+
     # REQ-000-28: LLM SDKs outside app/llm/, LangChain model wrappers anywhere.
-    for line, name in imports:
+    # REQ-060-1: no prebuilt agent anywhere.
+    for line, name in imports + attributes:
         if not rel_path.startswith(LLM_PACKAGE):
             if _matches(name, LLM_SDK):
                 found.append(Violation(rel_path, line, f"import {name} outside app/llm/"))
         elif _matches(name, LLM_BANNED):
             found.append(Violation(rel_path, line, f"banned LLM wrapper {name}"))
 
-    # REQ-060-5: user identity in an agent tool's parameters or schema.
-    if rel_path == AGENT_TOOLS_MODULE:
-        for line, what in _identity_in_tools(tree):
-            found.append(Violation(rel_path, line, f"agent tool identity: {what}"))
+        if _matches(name, (AGENT_PREBUILT,)):
+            found.append(Violation(rel_path, line, f"prebuilt agent {name}"))
 
     # REQ-020-1: rules/ imports.
     if rel_path.startswith(RULES_PACKAGE):
@@ -277,19 +478,21 @@ def check_python_source(rel_path: str, source: str) -> list[Violation]:
 
 def backend_violations() -> list[Violation]:
     found: list[Violation] = []
+    sources: dict[str, str] = {}
     for path in sorted(APP_DIR.rglob("*.py")):
         rel = path.relative_to(BACKEND).as_posix()
-        found += check_python_source(rel, path.read_text(encoding="utf-8"))
-    return found
+        sources[rel] = path.read_text(encoding="utf-8")
+        found += check_python_source(rel, sources[rel])
+    return found + check_agent_tools(sources)
 
 
 # ---------------------------------------------------------------------------
-# web/src (text, comments stripped)
+# web/src (text, comments stripped except for raw HTML)
 # ---------------------------------------------------------------------------
 
 WEB_CLOCK_MODULE = "lib/clock.ts"
 TELEGRAM_DIR = "telegram/"
-WEB_SUFFIXES = (".ts", ".tsx")
+WEB_SUFFIXES = (".ts", ".tsx", ".js", ".jsx")
 
 # REQ-000-7: ``Date.now()``, argument-less ``new Date()`` / ``new Date`` and ``Date()``.
 WEB_NOW = (
@@ -306,7 +509,9 @@ WEB_TELEGRAM = (
 )
 # REQ-040-25: nothing is persisted in the browser or Telegram storage.
 WEB_STORAGE = re.compile(r"\b(localStorage|sessionStorage|CloudStorage)\b")
-# REQ-060-19: the trace viewer and every other screen render text only.
+# REQ-060-19: the trace viewer and every other screen render text only. Searched in the raw
+# source: the comment stripper takes ``//`` and ``/*`` in JSX text for comments, and no file
+# has a reason to contain this name, not even a comment or a test.
 WEB_RAW_HTML = re.compile(r"\bdangerouslySetInnerHTML\b")
 
 
@@ -414,6 +619,13 @@ def _line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
+def check_raw_html(rel_path: str, source: str) -> list[Violation]:
+    return [
+        Violation(rel_path, _line_of(source, m.start()), "raw HTML rendering")
+        for m in WEB_RAW_HTML.finditer(source)
+    ]
+
+
 def check_web_source(rel_path: str, source: str) -> list[Violation]:
     """All mini app violations in one file. ``rel_path`` is relative to ``web/src/``."""
     code = strip_ts_comments(source)
@@ -434,9 +646,7 @@ def check_web_source(rel_path: str, source: str) -> list[Violation]:
                 )
     for m in WEB_STORAGE.finditer(code):
         found.append(Violation(rel_path, _line_of(code, m.start()), f"{m.group(1)} used"))
-    for m in WEB_RAW_HTML.finditer(code):
-        found.append(Violation(rel_path, _line_of(code, m.start()), "raw HTML rendering"))
-    return found
+    return found + check_raw_html(rel_path, source)
 
 
 def is_web_test_file(rel_path: str) -> bool:
@@ -451,9 +661,11 @@ def web_violations() -> list[Violation]:
         if not path.is_file() or path.suffix not in WEB_SUFFIXES:
             continue
         rel = path.relative_to(WEB_SRC).as_posix()
+        source = path.read_text(encoding="utf-8")
         if is_web_test_file(rel) or rel.endswith(".d.ts"):
-            continue
-        found += check_web_source(rel, path.read_text(encoding="utf-8"))
+            found += check_raw_html(rel, source)
+        else:
+            found += check_web_source(rel, source)
     return found
 
 
@@ -482,6 +694,12 @@ def test_no_direct_now() -> None:
 def test_llm_sdk_only_in_llm_package() -> None:
     found = backend_violations()
     hits = _of(found, "outside app/llm/") + _of(found, "banned LLM wrapper")
+    assert hits == [], _report(hits)
+
+
+@pytest.mark.spec("REQ-060-1")
+def test_no_prebuilt_agent() -> None:
+    hits = _of(backend_violations(), "prebuilt agent")
     assert hits == [], _report(hits)
 
 
@@ -576,6 +794,11 @@ def test_python_clock_lookalikes_pass() -> None:
         "from openai import OpenAI\n",
         "from openai.types import Model\n",
         "import importlib\nm = importlib.import_module('openai')\n",
+        "import importlib as il\nm = il.import_module(name='openai')\n",
+        "from importlib import import_module\nm = import_module(name='openai')\n",
+        "from importlib import import_module as im\nm = im('openai')\n",
+        "from importlib import import_module as im\nm = im('.types', package='openai')\n",
+        "m = __import__('openai')\n",
     ],
 )
 def test_openai_outside_llm_is_caught(source: str) -> None:
@@ -594,6 +817,14 @@ def test_openai_outside_llm_is_caught(source: str) -> None:
         "from langchain_core.language_models.chat_models import BaseChatModel\n",
         "from langchain_core import language_models\n",
         "def f():\n    import langchain_core.language_models as lm\n",
+        "import langchain_core\nM = langchain_core.language_models.BaseChatModel\n",
+        "import langchain_core as lc\ndef f(m: lc.language_models.BaseChatModel): ...\n",
+        "from langchain_core import *\n",
+        "from langchain.chat_models import init_chat_model\n",
+        "import langchain\nm = langchain.chat_models.init_chat_model('x')\n",
+        "from langchain_community.chat_models import ChatOpenAI\n",
+        "import langchain_community.chat_models\n",
+        "from importlib import import_module as im\nm = im(name='langchain_openai')\n",
     ],
 )
 def test_langchain_models_are_caught_everywhere(source: str) -> None:
@@ -601,9 +832,33 @@ def test_langchain_models_are_caught_everywhere(source: str) -> None:
     assert _of(check_python_source("app/llm/client.py", source), "banned LLM wrapper")
 
 
+@pytest.mark.spec("REQ-060-1")
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from langgraph.prebuilt import create_react_agent\n",
+        "from langgraph.prebuilt import create_react_agent as make\n",
+        "from langgraph.prebuilt import *\n",
+        "import langgraph.prebuilt\na = langgraph.prebuilt.create_react_agent(m, [])\n",
+        "from langgraph import prebuilt\na = prebuilt.create_react_agent(m, [])\n",
+    ],
+)
+def test_prebuilt_agent_is_caught_everywhere(source: str) -> None:
+    for rel_path in ("app/agent/graph.py", "app/llm/client.py", "app/api/x.py"):
+        assert _of(check_python_source(rel_path, source), "prebuilt agent"), rel_path
+
+
 @pytest.mark.spec("REQ-000-28")
 def test_other_langchain_imports_pass() -> None:
-    source = "from langgraph.graph import StateGraph\nfrom langchain_core import messages\n"
+    source = (
+        "import langchain_core\n"
+        "from langgraph.graph import StateGraph\n"
+        "from langgraph.prebuilt import ToolNode\n"
+        "from langchain_core import messages\n"
+        "from importlib import import_module\n"
+        "m = langchain_core.messages.HumanMessage\n"
+        "n = import_module(name='json')\n"
+    )
     assert check_python_source("app/agent/graph.py", source) == []
 
 
@@ -627,10 +882,100 @@ TOOL_IDENTITY_CASES = [
 @pytest.mark.spec("REQ-060-5")
 @pytest.mark.parametrize(("source", "what"), TOOL_IDENTITY_CASES)
 def test_tool_identity_arguments_are_caught(source: str, what: str) -> None:
-    hits = [v.what for v in check_python_source(AGENT_TOOLS_MODULE, source)]
+    hits = [v.what for v in check_agent_tools({AGENT_TOOLS_MODULE: source})]
     assert hits == [f"agent tool identity: {what}"]
     # Elsewhere a user id parameter is normal (stores, the calendar service).
-    assert check_python_source("app/notify/calendar_service.py", source) == []
+    assert check_agent_tools({"app/notify/calendar_service.py": source}) == []
+
+
+@pytest.mark.spec("REQ-060-5")
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [(n, True) for n in ("uid", "UID", "chat_id", "user_id", "USER_ID", "userId", "user-id")]
+    + [(n, True) for n in ("from_user_id", "tg_user_id", "telegram_id", "my_telegram_id")]
+    + [(n, True) for n in ("Telegram_User_ID", "tg_id")]
+    + [(n, False) for n in ("notice_id", "liquid", "user", "guid", "id", "telegram", "", None)],
+)
+def test_one_list_of_identity_names(name: str | None, expected: bool) -> None:
+    """The list lives in the registry; this pins what it has to contain."""
+    assert names_user(name) is expected
+
+
+USER_TOOLS_MODULE = "app/agent/user_tools.py"
+TOOL_ARGS = "from app.agent.tools import ServerIdentity, ToolArgs\n"
+
+NESTED_IDENTITY_CASES = [
+    ("class A(ToolArgs):\n    who: ServerIdentity\n", "schema field user_id in ServerIdentity"),
+    (
+        "class A(ToolArgs):\n    who: 'list[ServerIdentity] | None' = None\n",
+        "schema field user_id in ServerIdentity",
+    ),
+    (
+        "Who = Annotated[ServerIdentity, Field()]\nclass A(ToolArgs):\n    who: Who\n",
+        "schema field user_id in ServerIdentity",
+    ),
+    (
+        "@dataclass\nclass Outer:\n    inner: ServerIdentity\n"
+        "class A(ToolArgs):\n    who: dict[str, Outer]\n",
+        "schema field user_id in ServerIdentity",
+    ),
+    (
+        "from app.schemas.who import Sender as S\nclass A(ToolArgs):\n    who: S\n",
+        "schema field from_user_id in Sender",
+    ),
+    (
+        "import app.schemas.who as w\nclass A(ToolArgs):\n    who: w.Alias\n",
+        "schema alias telegram_id in Alias",
+    ),
+    ("class A(ToolArgs):\n    from_user_id: int\n", "schema field from_user_id"),
+    (
+        "class A(ToolArgs):\n"
+        "    n: int = Field(validation_alias=AliasChoices('note', 'user_id'))\n",
+        "schema alias user_id",
+    ),
+    (
+        "class A(ToolArgs):\n"
+        "    n: Annotated[int, Field(validation_alias=AliasPath('m', 'uid'))]\n",
+        "schema alias uid",
+    ),
+    ("class B(ToolArgs): ...\nclass A(B):\n    chat_id: int\n", "schema field chat_id"),
+    (
+        "import app.agent.tools as t\nclass A(t.ToolArgs):\n    who: t.ServerIdentity\n",
+        "schema field user_id in ServerIdentity",
+    ),
+    ("def get_my_profile(ctx, user_id): ...\n", "parameter user_id"),
+]
+
+
+@pytest.mark.spec("REQ-060-5")
+@pytest.mark.parametrize("rel_path", [USER_TOOLS_MODULE, "app/agent/extra/more_tools.py"])
+@pytest.mark.parametrize(("source", "what"), NESTED_IDENTITY_CASES)
+def test_nested_identity_in_any_agent_file_is_caught(rel_path: str, source: str, what: str) -> None:
+    others = {
+        AGENT_TOOLS_MODULE: (
+            "from dataclasses import dataclass\n"
+            "class ToolArgs(BaseModel): ...\n"
+            "@dataclass\nclass ServerIdentity:\n    user_id: int\n"
+        ),
+        "app/schemas/who.py": (
+            "class Sender(BaseModel):\n    from_user_id: int\n"
+            "class Alias(BaseModel):\n    n: int = Field(alias='telegram_id')\n"
+        ),
+    }
+    assert check_agent_tools(others) == []
+    source = TOOL_ARGS + "class Base(ToolArgs): ...\n" + source
+    hits = check_agent_tools({**others, rel_path: source})
+    assert [(v.path, v.what) for v in hits] == [(rel_path, f"agent tool identity: {what}")]
+
+
+@pytest.mark.spec("REQ-060-5")
+def test_agent_files_without_tools_may_handle_user_ids() -> None:
+    source = (
+        "from app.agent.tools import ServerIdentity\n"
+        "def session_ref(user_id: int) -> str: ...\n"
+        "class Row(SQLModel):\n    telegram_user_id: int\n"
+    )
+    assert check_agent_tools({"app/agent/trace.py": source}) == []
 
 
 @pytest.mark.spec("REQ-060-5")
@@ -643,7 +988,7 @@ def test_server_side_identity_in_tools_passes() -> None:
         "def f(presser: ServerIdentity, service) -> None:\n"
         "    service.send(presser.user_id, 'govuz:1')\n"
     )
-    assert check_python_source(AGENT_TOOLS_MODULE, source) == []
+    assert check_agent_tools({AGENT_TOOLS_MODULE: source}) == []
 
 
 @pytest.mark.spec("REQ-020-1")
@@ -707,6 +1052,16 @@ WEB_CASES = [
     ("<div dangerouslySetInnerHTML={{ __html: text }} />", "raw HTML rendering"),
     ("createElement('p', { dangerouslySetInnerHTML: html });", "raw HTML rendering"),
     ('const props = { ["dangerouslySetInnerHTML"]: html };', "raw HTML rendering"),
+    # ``//`` and ``/*`` in JSX text are not comments (r1 R3).
+    (
+        "<p>https://x</p><i dangerouslySetInnerHTML={{ __html: t }} />",
+        "raw HTML rendering",
+    ),
+    (
+        "<p>a/*b</p>\n<i dangerouslySetInnerHTML={{ __html: t }} />",
+        "raw HTML rendering",
+    ),
+    ("// dangerouslySetInnerHTML is never used (060).", "raw HTML rendering"),
 ]
 
 
@@ -719,6 +1074,18 @@ def test_web_violations_are_caught(source: str, expected: str) -> None:
     assert expected in [v.what for v in check_web_source("pages/X.tsx", source)]
 
 
+@pytest.mark.spec("REQ-060-19")
+@pytest.mark.parametrize("name", ["A.ts", "A.tsx", "A.js", "A.jsx", "A.test.tsx", "test/a.ts"])
+def test_raw_html_is_searched_in_every_web_file(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / name
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("<p>a/*b</p>\n<i dangerouslySetInnerHTML={h} />\n", encoding="utf-8")
+    monkeypatch.setattr(f"{__name__}.WEB_SRC", tmp_path)
+    assert web_violations() == [Violation(name, 2, "raw HTML rendering")]
+
+
 @pytest.mark.spec("REQ-000-7")
 @pytest.mark.spec("REQ-040-1")
 def test_web_allowed_places_and_lookalikes_pass() -> None:
@@ -728,7 +1095,6 @@ def test_web_allowed_places_and_lookalikes_pass() -> None:
     lookalikes = (
         "// Date.now() and window.Telegram live elsewhere; localStorage is never used.\n"
         "/* new Date() */\n"
-        "// dangerouslySetInnerHTML is never used (060).\n"
         "const d = new Date(Date.UTC(2027, 6, 4));\n"
         "const e = new Date(today);\n"
         "const label = 'Telegram BackButton';\n"

@@ -10,12 +10,15 @@ What keeps the LLM out of trouble is structure, not prompting:
 
 * **Identity** (constitution 11). No tool argument names a user. A user tool reads
   :class:`UserBinding`, whose readers are already closed over one user, so it has no way to
-  ask for another one. ``tests/ci/test_forbidden_calls.py`` checks this file on the AST and
-  :class:`ToolRegistry` checks the schemas again when it is built.
+  ask for another one. ``tests/ci/test_forbidden_calls.py`` checks ``app/agent/`` on the AST
+  and :class:`ToolRegistry` checks the schemas again when it is built. Both use
+  :func:`names_user`.
 * **Values** (ADR-0006 D3). A tool answers with codes, trusted notice ids and card handles.
   The thresholds, profile values and quotes behind a handle stay in :class:`ToolTurn` for
   ``cards.py``. Each answer is built from a result model with ``extra="forbid"``, so a new
-  field cannot reach the LLM unnoticed.
+  field cannot reach the LLM unnoticed. Titles, document names and the place to submit are
+  notice text, so they are short and free of contacts and control characters or they stay
+  on the card (060 §3.3).
 * **Side effects**. No tool writes to the DB or sends anything. ``propose_calendar`` only
   signs a button; :func:`confirm_calendar` sends after the user pressed it.
 * **Provenance**. A notice id becomes proposable only if a tool *found* it or the user typed
@@ -34,7 +37,8 @@ import hmac
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -62,6 +66,13 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MAX_RESULT_ITEMS",
+    "TITLE_MAX_CHARS",
+    "DOCUMENT_MAX_CHARS",
+    "MAX_DOCUMENTS",
+    "SUBMIT_WHERE_MAX_CHARS",
+    "llm_title",
+    "llm_safe_quote",
+    "names_user",
     "NoticeExtras",
     "NoticeSource",
     "SqlNoticeSource",
@@ -88,6 +99,68 @@ logger = logging.getLogger("app.agent.tools")
 
 MAX_RESULT_ITEMS = 10
 """Most notices one answer carries. ``total`` tells the LLM when there are more."""
+
+# What a notice may say to the LLM in its own words (060 §3.3, ADR-0006 "short documents").
+TITLE_MAX_CHARS = 280
+DOCUMENT_MAX_CHARS = 120
+MAX_DOCUMENTS = 15
+SUBMIT_WHERE_MAX_CHARS = 160
+
+
+# --- notice text that crosses the LLM boundary ------------------------------------------------
+
+_CONTROL_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs", "Zl", "Zp"})
+# ASCII lookbehinds on purpose: a Korean or Cyrillic letter stuck to a link must not hide it.
+_LINK = re.compile(
+    r"(?<![a-z0-9])(?:[a-z][a-z0-9+.-]*://|https?:|www\.|(?:t|telegram)\.me(?![a-z0-9]))\S*",
+    re.IGNORECASE,
+)
+_HANDLE = re.compile(r"[\w.+-]*@\w[\w.-]*")  # @handle and e-mail addresses
+_DASH = "\\-\u2010-\u2015\u2212"
+_PHONE_OR_DATE = re.compile(
+    # Dates and year ranges are matched first and kept, so they are not read as a number.
+    rf"(?P<date>(?<!\d)(?:"
+    rf"(?:19|20)\d\d[./{_DASH}](?:0?[1-9]|1[0-2])[./{_DASH}](?:[12]\d|3[01]|0?[1-9])"
+    rf"|(?:[12]\d|3[01]|0?[1-9])[./{_DASH}](?:0?[1-9]|1[0-2])[./{_DASH}](?:19|20)\d\d"
+    rf"|(?:19|20)\d\d\s?[/{_DASH}]\s?(?:19|20)\d\d"
+    rf")(?!\d))"
+    # Seven digits or more, grouped in any usual way.
+    rf"|\+?\(?\d(?:[\s()./{_DASH}]{{0,3}}\d){{6,}}"
+)
+
+
+def _drop_phones(text: str) -> str:
+    return _PHONE_OR_DATE.sub(lambda m: m["date"] or " ", text)
+
+
+def llm_title(title: str) -> str:
+    """A notice title for the LLM: one line, no links, handles or phone numbers, capped.
+
+    A title is always needed, so it is cleaned instead of withheld. The card keeps the
+    original.
+    """
+    text = "".join(
+        " " if unicodedata.category(c) in _CONTROL_CATEGORIES else c
+        for c in unicodedata.normalize("NFKC", title)
+    )
+    text = _drop_phones(_HANDLE.sub(" ", _LINK.sub(" ", text)))
+    return " ".join(text.split())[:TITLE_MAX_CHARS].rstrip()
+
+
+def llm_safe_quote(quote: str | None, max_chars: int) -> str | None:
+    """``quote`` if it is short, one line and without links, handles or phone numbers.
+
+    Anything else is withheld, not cut: the start of an injected text is no safer than all
+    of it, and half a document name is wrong. The user still sees it on the notice card.
+    """
+    if quote is None or not quote.strip() or len(quote) > max_chars:
+        return None
+    if any(unicodedata.category(c) in _CONTROL_CATEGORIES for c in quote):
+        return None
+    text = unicodedata.normalize("NFKC", quote)
+    if _LINK.search(text) or _HANDLE.search(text) or _drop_phones(text) != text:
+        return None
+    return quote
 
 
 # --- server side: data ports, identity, context -----------------------------------------------
@@ -188,6 +261,7 @@ class CardRef:
     kind: AgentCardKind
     title: str | None = None
     notice: NoticeForRules | None = field(default=None, repr=False)
+    extras: NoticeExtras | None = field(default=None, repr=False)
     eligibility: Eligibility | None = field(default=None, repr=False)
     profile: ProfileInput | None = field(default=None, repr=False)
     simulated: bool = False
@@ -322,7 +396,12 @@ class NoticeList(ToolAnswer):
 
 
 class NoticeDetailAnswer(ToolAnswer):
-    """Exactly the REQ-060-7 fields: no body text, HTML or evidence quote."""
+    """Exactly the REQ-060-7 fields: no body text, HTML or condition ``evidence_quote``.
+
+    ``title``, ``documents`` and ``submit_where`` are the notice's own words. ``title`` is
+    cleaned by :func:`llm_title`. A document name or place that fails :func:`llm_safe_quote`
+    is left out, so the list can be incomplete; ``notice_card`` holds all of it.
+    """
 
     notice_id: str
     source_kind: SourceKind
@@ -463,7 +542,7 @@ def _list_opportunities(
     items = [
         NoticeItem(
             notice_id=n.id,
-            title=ctx.notices.notice_title(n.id, ctx.lang),
+            title=llm_title(ctx.notices.notice_title(n.id, ctx.lang)),
             source_kind=n.source_kind,
             phase=_phase(ctx, n),
             days_left=days_left(n.deadline, ctx.today),
@@ -478,6 +557,7 @@ def _get_notice_detail(ctx: ToolContext, turn: ToolTurn, args: NoticeArgs) -> No
     notice = _target(ctx, args.notice_id)
     title = ctx.notices.notice_title(notice.id, ctx.lang)
     extras = ctx.notices.notice_extras(notice.id)
+    documents = (llm_safe_quote(d, DOCUMENT_MAX_CHARS) for d in extras.documents)
     # Not turn.trust(...): the LLM chose this id, possibly from untrusted text.
     return NoticeDetailAnswer(
         notice_id=notice.id,
@@ -490,10 +570,10 @@ def _get_notice_detail(ctx: ToolContext, turn: ToolTurn, args: NoticeArgs) -> No
         days_left=days_left(notice.deadline, ctx.today),
         deadline_may_change=notice.deadline_may_change,
         condition_types=list(dict.fromkeys(c.type for c in notice.conditions)),
-        title=title,
-        documents=list(extras.documents),
-        submit_where=extras.submit_where,
-        notice_card=turn.add_card("notice", title=title, notice=notice),
+        title=llm_title(title),
+        documents=[d for d in documents if d is not None][:MAX_DOCUMENTS],
+        submit_where=llm_safe_quote(extras.submit_where, SUBMIT_WHERE_MAX_CHARS),
+        notice_card=turn.add_card("notice", title=title, notice=notice, extras=extras),
     )
 
 
@@ -601,11 +681,55 @@ class ToolResult:
         return json.dumps(self.content, ensure_ascii=False, separators=(",", ":"))
 
 
-_IDENTITY_NAMES = frozenset({"userid", "telegramid", "telegramuserid", "chatid", "tgid"})
+def names_user(name: object) -> bool:
+    """Whether an argument name says *which user* (constitution 11).
+
+    The one list behind both the registry and ``tests/ci/test_forbidden_calls.py``: ``uid``,
+    ``tg_id``, and ``user_id``, ``telegram_id``, ``chat_id`` alone or after any prefix
+    (``from_user_id``), in any case and spelling (``userId``, ``USER-ID``).
+    """
+    if not isinstance(name, str):
+        return False
+    plain = re.sub(r"[^a-z0-9]", "", name.lower())
+    return plain in ("uid", "tgid") or plain.endswith(("userid", "telegramid", "chatid"))
 
 
-def _names_identity(name: str) -> bool:
-    return name.replace("_", "").replace("-", "").lower() in _IDENTITY_NAMES
+def _schema_nodes(node: Any) -> Iterator[dict[str, Any]]:
+    """Every dict in a schema: ``$defs``, ``properties``, ``items``, ``anyOf``, ..."""
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _schema_nodes(value)
+    elif isinstance(node, list | tuple):
+        for value in node:
+            yield from _schema_nodes(value)
+
+
+def _strings(node: Any) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, list | tuple):
+        for value in node:
+            yield from _strings(value)
+
+
+def _argument_names(model: type[BaseModel]) -> Iterator[str]:
+    """Every name the LLM could use in a call, at any depth.
+
+    The JSON Schema has the advertised names. Pydantic's core schema also has what is
+    accepted but not advertised: field names behind an alias, every ``AliasChoices`` and
+    ``AliasPath`` entry, and the same for nested models, dataclasses and TypedDicts.
+    """
+    for node in _schema_nodes(model.model_json_schema()):
+        if isinstance(node.get("properties"), dict):
+            yield from node["properties"]
+    for node in _schema_nodes(model.__pydantic_core_schema__):
+        fields = node.get("fields")
+        if isinstance(fields, dict):  # models and TypedDicts
+            yield from fields
+        elif isinstance(fields, list):  # dataclasses
+            yield from (f["name"] for f in fields if isinstance(f, dict))
+        yield from _strings(node.get("validation_alias"))
 
 
 def _parameters_schema(model: type[ToolArgs]) -> dict[str, Any]:
@@ -637,9 +761,12 @@ class ToolRegistry:
                 raise ValueError(f"duplicate tool: {spec.name}")
             if spec.args_model.model_config.get("extra") != "forbid":
                 raise ValueError(f'{spec.name}: arguments must use extra="forbid"')
-            for name in _parameters_schema(spec.args_model)["properties"]:
-                if _names_identity(name):
+            for name in _argument_names(spec.args_model):
+                if names_user(name):
                     raise ValueError(f"{spec.name}: argument {name} names a user")
+            if any("$ref" in n for n in _schema_nodes(_parameters_schema(spec.args_model))):
+                # The exported schema has no $defs, so the LLM could not read it.
+                raise ValueError(f"{spec.name}: arguments must be flat, without nested types")
             self._specs[spec.name] = spec
 
     def specs(self, *, with_user: bool) -> list[ToolSpec]:
@@ -731,7 +858,8 @@ def build_registry() -> ToolRegistry:
                 "get_notice_detail",
                 "public",
                 "Get verified structured details of one notice: dates, condition types, "
-                "documents and where to submit. Call it once per notice to compare notices.",
+                "documents and where to submit. Documents or the place can be missing here; the "
+                "notice card shows all of them. Call it once per notice to compare notices.",
                 NoticeArgs,
                 _get_notice_detail,
             ),
@@ -861,9 +989,12 @@ def confirm_calendar(
     *,
     key: bytes,
     service: CalendarService,
-    notice_ids: Iterable[str] = (),
+    notice_ids: Iterable[str],
 ) -> CallbackCheck:
     """Send the calendar for a genuine button press, through the shared 030 service.
+
+    ``notice_ids`` are the current notice ids. It has no default: without them a genuine
+    button of a notice with a long id would be refused as forged.
 
     A refused press sends nothing (DT-060-24). ``CalendarError`` of the service (no write
     access, pressed twice within 60 s, ...) is left to the webhook (DT-060-25).

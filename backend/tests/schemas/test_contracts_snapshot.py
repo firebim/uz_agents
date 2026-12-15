@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -240,3 +241,26 @@ def test_rejected_chat_text_is_not_in_the_error() -> None:
     with pytest.raises(ValidationError) as err:
         agent.AgentChatRequest.model_validate(body)
     assert "AA1234567" not in str(err.value)
+
+
+def _wilson_upper(failures: int, n: int, z: float = 1.959963984540054) -> float:
+    p = failures / n
+    spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (p + z * z / (2 * n) + spread) / (1 + z * z / n)
+
+
+def test_wilson_bound_tolerates_rounding_only() -> None:
+    """With ``failures == trials`` the bound is 1, give or take an ulp (r1 S5)."""
+    off = 0
+    for n in range(1, 301):
+        for failures in (0, n // 2, n - 1, n):
+            bound = _wilson_upper(failures, n)
+            parsed = eval_schemas.SafetyBound(failures=failures, trials=n, wilson_upper_95=bound)
+            assert parsed.wilson_upper_95 == min(bound, 1)
+        off += _wilson_upper(n, n) != 1
+    assert off  # the case is real
+    for value in (0.9999999999999999, 1.0000000000000002):
+        eval_schemas.SafetyBound(failures=10, trials=10, wilson_upper_95=value)
+    for value in (0.999999, 1.000001, float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            eval_schemas.SafetyBound(failures=10, trials=10, wilson_upper_95=value)
