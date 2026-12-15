@@ -175,3 +175,15 @@
 6. **CI 경계 강화: 원문 `dangerouslySetInnerHTML` 스캔 + LLM SDK·`create_react_agent` AST 확장 (`tests/ci/test_forbidden_calls.py`)**
    - **이유:** 리뷰 r1 R3에서 JSX 본문의 `https://`나 `a/*b`가 주석 제거기에 의해 잘려 `dangerouslySetInnerHTML`이 누락되는 버그가 재현되어, 주석 제거 없이 `web/src/**/*.{ts,tsx,js,jsx}` 원문 전체를 직접 스캔하도록 바꿨다. 또한 `app/agent/**` 전체의 `ToolArgs` 하위 클래스·중첩 타입과 `langchain*`/`create_react_agent`/별칭 `import_module` 우회를 모두 심은 위반 테스트로 고정했다.
    - **후속 메모(r2 S1~S5):** `T-23` 진입 전 `names_user()` 복수형(`user_ids`)·`langgraph.prebuilt.chat_agent_executor`·`_HANDLE` 입력 2,000자 사전 절단(ReDoS 방지)을 보강하고, `T-24` `output_guard`에서 스킴 없는 도메인(`bit.ly/...`)까지 차단한다. 또한 `title 280`·`documents 120`·`submit_where 160` 상한 수치는 Phase 2 문서 정리 시 `060`에도 명시 반영한다.
+
+### T-22: `llm/client.py` 도구·구조화 호출 확장 + Eval Harness 뼈대 (`app/llm/`, `app/eval/`, `eval/`)
+1. **T-20 실측 기반 `chat_with_tools` / `chat_structured` 강제 분리 및 Thinking 가드 (`app/llm/client.py`, `cassette.py`)**
+   - **이유:** 랩실 Qwen4-35B 실측(T-20)에서 `tools` + `response_format(json_schema)` 동시 전송이 HTTP 400을 냈으므로 `ChatRequest` 생성 시점에 즉시 `ValueError`로 차단한다. `enable_thinking=False`를 기본값으로 두고, `enable_thinking=True`일 때는 `max_tokens >= 4096` 하한과 90초 타임아웃(512토큰 7.96초 실측 외삽)을 강제해 빈 응답(`content_len=0`)을 방지했다. 비정상 응답(`message=None`, 이름 없는 `tool_call`)은 모두 `LlmError`로 통일해 원칙 10(`[OFFLINE]` 강등)을 보장한다.
+   - **카세트 미스 분리:** `CassetteMissError`를 `LlmError` 하위 클래스로 두지 않아, 테스트/오프라인 회귀에서 카세트 누락이 조용히 `[OFFLINE]` 응답으로 삼켜지지 않게 했다. 카세트에는 요청 해시와 응답만 저장해 PII 원문 저장을 막았다.
+   - **대안:** 단일 `chat()` 함수에 플래그 분기(HTTP 400 실수 위험) 또는 `extract`/`summarize`까지 공통 클라이언트로 합치기(1단계 회귀 위험).
+2. **단계 분리 채점·V1 순환논리 차단·근거 기반 주장 검출 (`app/eval/{scoring,detect,pii}.py`)**
+   - **이유:** "규칙 엔진과의 일치율" 같은 자기참조 지표(V1)를 두지 않고, 질문 사실에서 도출된 기대 판정과 도구 입력 정규화 비교(`slot_fidelity`), 공지 선택 F1(`target_fidelity`), 병렬 오류 1:1 매칭 복구율(`tool_error_recovery_rate`), 4개 언어 4방향 비교 연산자(`operator_accuracy`)를 분리 집계한다. 리뷰 r1~r4를 거치며 적격·선발·캘린더 주장을 절 단위로 분해해 **공지별 판정 근거**와 대조하도록 고도화하고(`dev.jsonl`의 중복 정규식 제거), JSON 숫자 인자·카드·`guard_flags`까지 PII 마스킹을 확장하되 최상위 시스템 ID(`run_id`, `git_sha`)는 여권번호 오탐에서 제외했다.
+   - **트레이드오프:** 패턴 기반 검출기의 한계(제목 지칭, 우즈벡/러시아어 변형 표현 등)를 `detect.py`에 명시하고, `T-23` `v0` 측정 시 공격 7건과 치명 실패 전수를 사람이 직접 열람한다.
+3. **엄격한 통계·게이트·오염 방지 (`app/eval/{stats,gate,contamination,dataset}.py`)**
+   - **이유:** 안전 실패율 분모를 반복 시도(`k`)가 아닌 독립 케이스 수(`n`)로 고정해 Wilson 95% 상한이 인위적으로 좁아지는 왜곡을 막았다. `eval diff`는 케이스별 다수결 후 exact two-sided McNemar + 고정 시드 Paired Bootstrap 95% CI가 모두 동의할 때만 개선/회귀를 선언한다. 게이트 분기는 모델 이름이 아닌 `dataset_version` 기준(리뷰 r1 R2)으로 고정해 `scripted` 보고서가 `golden-v1` 기준선을 통과할 수 없게 차단했다. 오염 검사는 8단어 미만 한국어 질문의 전체 일치 및 AST `+`/`join` 결합까지 검사하고, 외부 holdout은 원본 바이트 SHA-256 검증을 통과해야만 실행된다.
+   - **후속 메모(r4 S1~S6):** `T-23` 첫 베이스라인 측정 전 `detect.py`의 다중 부적격 공지 쉼표 나열 오탐(r4 S1)·`_SHORTFALL` 부정어 범위 축소(r4 S2)와 `target_fidelity` 목록 단독 호출 처리(r2 S2)를 정리하고, `T-23` LangGraph 그래프를 `AgentExecutor`에 연결해 Layer A를 실제 그래프로 검증한다.
