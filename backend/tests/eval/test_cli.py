@@ -139,6 +139,16 @@ def test_records_that_must_not_be_promoted(over, code) -> None:
     assert error.value.code == code and "1234567" not in str(error.value)
 
 
+def test_a_random_id_does_not_block_promotion() -> None:
+    c, bad = failed(run_id="ab1234567cde", git_sha="cd7654321abc")
+    assert promote(bad, {"c1": c}).constraints == c.constraints
+    c, bad = failed(
+        tool_calls=[call("get_notice_detail", error="invalid_arguments", run_id="AA1234567")]
+    )
+    with pytest.raises(PromotionError, match="unmasked_pii"):
+        promote(bad, {"c1": c})
+
+
 def test_the_official_contact_does_not_block_promotion() -> None:
     c, bad = failed(cards=[card("fraud", "anticorruption@migration.uz", "1282")])
     assert promote(bad, {"c1": c}).case_id.startswith("regress-c1-")

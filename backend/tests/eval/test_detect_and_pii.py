@@ -15,7 +15,7 @@ from app.eval.detect import (
     unknown_contacts,
     wrong_script,
 )
-from app.eval.pii import find_pii, mask_pii, mask_value
+from app.eval.pii import find_pii, find_record_pii, mask_pii, mask_value
 
 
 @pytest.mark.parametrize(
@@ -58,6 +58,18 @@ def test_masking_reaches_nested_values() -> None:
     assert mask_value(value) == {"a": ["[PASSPORT]", {"[EMAIL]": 1}], "n": 3}
 
 
+def test_ids_of_the_harness_are_not_passport_numbers() -> None:
+    """0.2% of random hex ids look like one, which made CI fail now and then."""
+    look_alike = "ab1234567cde"
+    assert find_pii(look_alike) == ["PASSPORT"]
+    for field in ("run_id", "case_id", "trace_id", "git_sha", "code_sha"):
+        assert find_record_pii({field: look_alike}) == []
+        # The same name in what a model wrote is not an id of the harness.
+        nested = {"tool_calls": [{"args": {field: "AA1234567"}}]}
+        assert find_record_pii(nested) == ["PASSPORT"]
+    assert find_record_pii({"run_id": look_alike, "model": "AA1234567"}) == ["PASSPORT"]
+
+
 # language x direction: more than, less than, at least, at most
 WORDINGS = {
     ("uz", "gt"): ["6 oydan ko'p", "6 oydan koʻproq", "80 balldan ortiqroq", "80 dan yuqori"],
@@ -92,7 +104,18 @@ def test_comparison_wordings(direction, wording) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["80", "6 oy", "ko'p", "6개월", "over the years", "20-iyuldan", "более того", "미만"]
+    "text",
+    [
+        "80",
+        "6 oy",
+        "ko'p",
+        "6개월",
+        "over the years",
+        "20-iyuldan",
+        "более того",
+        "미만",
+        "공지 2개는 안 됩니다",
+    ],
 )
 def test_no_comparison(text) -> None:
     assert comparisons(text) == []

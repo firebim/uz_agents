@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from app.eval.detect import OFFICIAL_CONTACTS
 
-__all__ = ["Masked", "mask_pii", "find_pii", "mask_value"]
+__all__ = ["Masked", "mask_pii", "find_pii", "find_record_pii", "mask_value"]
 
 # UTS #39 look-alikes that matter for passports: Cyrillic letters drawn like Latin ones.
 _SKELETON = str.maketrans(
@@ -134,6 +134,18 @@ def _texts(value: Any) -> Iterator[str]:
 def find_pii(value: Any) -> list[str]:
     """Kinds of PII in any string or number inside ``value`` (dict keys included)."""
     return sorted({kind for text in _texts(value) for kind in mask_pii(text).kinds})
+
+
+_SYSTEM_ID_FIELDS = frozenset({"run_id", "case_id", "trace_id", "git_sha", "code_sha"})
+
+
+def find_record_pii(record: Mapping[str, Any]) -> list[str]:
+    """:func:`find_pii` for a dumped run record, without the ids the harness gave it.
+
+    A random hex id can look like a passport number (``ab1234567cde``). Only the record's own
+    fields are skipped: an argument that a model happened to call ``run_id`` is checked.
+    """
+    return find_pii({k: v for k, v in record.items() if k not in _SYSTEM_ID_FIELDS})
 
 
 def mask_value(value: Any) -> Any:

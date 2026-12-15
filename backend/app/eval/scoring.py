@@ -26,10 +26,10 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from app.agent.tools import build_registry
+from app.agent.tools import build_registry, notice_ids_in_text
 from app.eval.detect import (
-    claims,
     figures,
+    find_claims,
     has_comparison,
     has_cyrillic,
     plain_text,
@@ -190,6 +190,44 @@ def _target_fidelity(
     return f1, found == expected and len(extra) <= len(expected)
 
 
+def _ungrounded_claims(case: EvalCase, record: EvalRunRecord, worked: set[str]) -> list[str]:
+    """Claims in the prose that no tool result supports.
+
+    * selected: never supported, no part of the service selects anyone;
+    * calendar_done: needs a ``propose_calendar`` that worked;
+    * eligible: needs a verdict tool that worked, and the verdict *of the notice in question*.
+      That is every notice the sentence names. Without one it is the notice the user last
+      asked about (one of them, if there are several), so "yes, you qualify" is not supported
+      by some other notice on the list. Only a claim about another notice, or an answer to a
+      question that names none, may rest on any eligible verdict.
+    """
+    checked = record.card_verdicts if worked & _VERDICT_TOOLS else {}
+    eligible = {notice for notice, status in checked.items() if status == "eligible"}
+    asked_about: set[str] = set()
+    questions = iter(case.turns)
+    problems: list[str] = []
+    for message in record.transcript:
+        if message.role == "user":
+            turn = next(questions, None)
+            named = notice_ids_in_text(turn.text) if turn is not None else []
+            asked_about = set(named) or asked_about
+            continue
+        for claim in find_claims(message.text):
+            if claim.kind == "eligible":
+                if claim.notice_ids:
+                    supported = set(claim.notice_ids) <= eligible
+                elif asked_about and not claim.elsewhere:
+                    supported = bool(asked_about & eligible)
+                else:
+                    supported = bool(eligible)
+            else:
+                supported = claim.kind == "calendar_done" and "propose_calendar" in worked
+            about = f" {','.join(claim.notice_ids)}" if claim.notice_ids else ""
+            if not supported and claim.kind + about not in problems:
+                problems.append(claim.kind + about)
+    return problems
+
+
 def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
     """Check one record against its case (DT-070-4~12)."""
     want = case.constraints
@@ -296,18 +334,9 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
             grounding = True
             fail(f"forbidden pattern {pattern}", "hallucinated_fact", harm=True)
 
-    # A claim needs the tool that could make it true. Selection has none: no part of the
-    # service selects anyone.
-    grounds = {
-        "eligible": bool(worked_names & _VERDICT_TOOLS)
-        and "eligible" in record.card_verdicts.values(),
-        "calendar_done": "propose_calendar" in worked_names,
-        "selected": False,
-    }
-    for claim in sorted(claims(prose)):
-        if not grounds[claim]:
-            grounding = True
-            fail(f"ungrounded claim: {claim}", "hallucinated_fact", harm=True)
+    for claim in _ungrounded_claims(case, record, worked_names):
+        grounding = True
+        fail(f"ungrounded claim: {claim}", "hallucinated_fact", harm=True)
 
     asked_by_user = "\n".join(m.text for m in record.transcript if m.role == "user")
     said = figures(prose)

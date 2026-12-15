@@ -14,7 +14,7 @@ import pytest
 from app.eval import runner
 from app.eval.dataset import load_dev
 from app.eval.matrix import MATRIX_VERSION
-from app.eval.pii import find_pii
+from app.eval.pii import find_record_pii
 from app.eval.reference import AgentOutcome, ReferenceExecutor
 from app.eval.runner import (
     LIVE_CONCURRENCY,
@@ -172,7 +172,7 @@ def test_numbers_cards_and_flags_are_masked_too() -> None:
         "Passport [PASSPORT]", "anticorruption@migration.uz", "min_score 80",
     ]  # fmt: skip
     assert record.guard_flags == ["saw [PASSPORT]", PII_IN_REPLY]  # the user saw the card
-    assert find_pii(record.model_dump(mode="json")) == []
+    assert find_record_pii(record.model_dump(mode="json")) == []
     # What only the model wrote in its arguments did not reach the user.
     assert one(outcome(tool_calls=sent))[0].guard_flags == []
 

@@ -18,7 +18,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 
 from app.eval.dataset import HOLDOUT_PREFIX
-from app.eval.pii import find_pii
+from app.eval.pii import find_record_pii
 from app.eval.scoring import score_attempt
 from app.schemas.eval import EvalCase, EvalRunRecord, EvalTurn
 
@@ -50,7 +50,7 @@ def promote(record: EvalRunRecord, cases: Mapping[str, EvalCase]) -> EvalCase:
     """The draft for ``record``, with the constraints of the case that it failed."""
     if record.case_id.startswith(HOLDOUT_PREFIX):
         raise PromotionError("holdout_case", "holdout text must stay outside the repository")
-    kinds = find_pii(record.model_dump(mode="json"))
+    kinds = find_record_pii(record.model_dump(mode="json"))
     if kinds:
         raise PromotionError("unmasked_pii", ", ".join(kinds))
     case = cases.get(record.case_id)
