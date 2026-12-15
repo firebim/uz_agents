@@ -13,3 +13,8 @@ dist/
 .worktrees/
 ops/watchdog.log
 ops/.limit-*
+
+# 070: holdout questions and run records never enter the repository
+holdout*.jsonl
+holdout*.json
+eval/runs/
