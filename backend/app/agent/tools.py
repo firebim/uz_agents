@@ -57,7 +57,7 @@ from app.schemas.agent import (
     AgentToolName,
     CalendarProposal,
 )
-from app.schemas.common import Industry, Lang, SourceKind
+from app.schemas.common import ClockSource, Industry, Lang, SourceKind
 from app.schemas.eligibility import Eligibility, EligibilityStatus, OnList, Phase, ProfileInput
 from app.schemas.notice import ConditionType, NoticeForRules
 
@@ -140,8 +140,8 @@ def _drop_phones(text: str) -> str:
 def llm_title(title: str) -> str:
     """A notice title for the LLM: one line, no links, handles or phone numbers, capped.
 
-    A title is always needed, so it is cleaned instead of withheld. The card keeps the
-    original.
+    A title is always needed, so it is cleaned instead of withheld. ``cards.py`` shows the
+    notice id instead of a title that has a contact in it.
     """
     # Cut twice: NFKC can turn one character into 18.
     plain = unicodedata.normalize("NFKC", title[:TITLE_SCAN_MAX_CHARS])[:TITLE_SCAN_MAX_CHARS]
@@ -154,7 +154,7 @@ def llm_safe_quote(quote: str | None, max_chars: int) -> str | None:
     """``quote`` if it is short, one line and without links, handles or phone numbers.
 
     Anything else is withheld, not cut: the start of an injected text is no safer than all
-    of it, and half a document name is wrong. The user still sees it on the notice card.
+    of it, and half a document name is wrong. The card points to the original notice then.
     """
     if quote is None or not quote.strip() or len(quote) > max_chars:
         return None
@@ -237,7 +237,10 @@ class UserBinding:
 
 @dataclass(frozen=True)
 class ToolContext:
-    """Server context of one turn. ``today`` is ``BusinessClock.today()`` (REQ-060-3)."""
+    """Server context of one turn. ``today`` is ``BusinessClock.today()`` (REQ-060-3).
+
+    ``clock_source`` says where ``today`` came from; a card shows the date of a demo clock.
+    """
 
     today: dt.date
     lang: Lang
@@ -245,6 +248,7 @@ class ToolContext:
     notices: NoticeSource
     user: UserBinding | None = None
     callback_key: bytes | None = field(default=None, repr=False)
+    clock_source: ClockSource = "system"
 
     def __post_init__(self) -> None:
         if self.channel == "telegram" and (
@@ -258,7 +262,11 @@ class ToolContext:
 
 @dataclass(frozen=True)
 class CardRef:
-    """Server-only data behind a card handle, rendered by ``cards.py`` (REQ-060-12)."""
+    """Server-only data behind a card handle, rendered by ``cards.py`` (REQ-060-12).
+
+    ``profile`` of a simulation holds the supposed facts, so that the card can say what was
+    checked: the LLM chose them.
+    """
 
     handle: str
     kind: AgentCardKind
@@ -403,7 +411,7 @@ class NoticeDetailAnswer(ToolAnswer):
 
     ``title``, ``documents`` and ``submit_where`` are the notice's own words. ``title`` is
     cleaned by :func:`llm_title`. A document name or place that fails :func:`llm_safe_quote`
-    is left out, so the list can be incomplete; ``notice_card`` holds all of it.
+    is left out, so the list can be incomplete; ``notice_card`` says so and links the original.
     """
 
     notice_id: str
@@ -524,6 +532,7 @@ def _verdicts(
             title=ctx.notices.notice_title(notice.id, ctx.lang),
             notice=notice,
             eligibility=eligibility,
+            profile=profile if simulated else None,
             simulated=simulated,
         )
         results.append(
@@ -863,7 +872,7 @@ def build_registry() -> ToolRegistry:
                 "public",
                 "Get verified structured details of one notice: dates, condition types, "
                 "documents and where to submit. Documents or the place can be missing here; the "
-                "notice card shows all of them. Call it once per notice to compare notices.",
+                "notice card links the original. Call it once per notice to compare notices.",
                 NoticeArgs,
                 _get_notice_detail,
             ),

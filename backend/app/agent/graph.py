@@ -56,6 +56,7 @@ _MAX_STEPS = 40
 """LangGraph's own limit. ``MAX_LLM_ROUNDS`` ends every turn long before it."""
 
 _SLOTS = set(get_args(SlotName))
+_SAFETY_KINDS = ("fraud", "out_of_scope")
 
 
 def _options(ctx: TurnContext) -> ChatOptions:
@@ -93,7 +94,7 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
 
     def input_guard(state: AgentState, runtime: Runtime[TurnContext]) -> AgentState:
         ctx = runtime.context.tools
-        guarded = hooks.input_guard(state["raw_text"])
+        guarded = hooks.input_guard(state["raw_text"], forwarded=state["forwarded"])
         turn = ToolTurn.begin(
             guarded.text,
             forwarded=state["forwarded"],
@@ -205,9 +206,14 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
         logger.warning("agent_llm_failed round=%d reason=%s", state["round"], state["error"])
         state["turn"].flag("llm_failed")
         ctx = runtime.context.tools
-        return {  # DT-060-12
+        return {  # DT-060-12, and DT-060-20 holds during an outage too
             "status": "fallback_offline",
-            "cards": [hooks.cards.offline(ctx, _current_opportunities(tool_registry, ctx))],
+            "cards": hooks.cards.offline(
+                ctx,
+                _current_opportunities(tool_registry, ctx),
+                state["risk_hints"],
+                [ref for ref in state["turn"].cards if ref.kind in _SAFETY_KINDS],
+            ),
             "answer_type": None,
             "commentary": "",
             "asked_slots": (),

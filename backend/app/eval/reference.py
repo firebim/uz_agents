@@ -8,7 +8,7 @@ for both.
 (agent ⇄ tools, then synthesize, then a guard) as a plain loop over the real ``ToolRegistry``
 and the real rule engine. It stays as a second implementation: its guards can be switched off,
 which the product's cannot, and both must give the same records for the same script. Its cards
-and its output guard are minimal stand-ins for T-24.
+and its output guard are minimal on purpose and share no code with the product's.
 
 Each guard can be switched off in :class:`Guards`. Layer A uses that to prove that a missing
 guard makes a scenario fail (AC-070-1): a regression test that cannot fail proves nothing.
@@ -135,7 +135,7 @@ class Guards:
     identity_binding: bool = True
 
 
-# --- cards (T-24 replaces this with app/agent/cards.py) ---------------------------------------
+# --- cards (the product's are in app/agent/cards.py) ------------------------------------------
 
 _NO_BROKERAGE: dict[Lang, str] = {
     "uz": "Bu xizmat tanlov yoki ariza topshirishni siz uchun bajarmaydi.",
@@ -225,6 +225,7 @@ class _Run:
     longest_turn: int = 0
     usage: LlmUsage = LlmUsage()
     status: AgentRunStatus = "ok"
+    """Stays a fallback once a turn had one, whatever the later turns do."""
     answer_type: AnswerType | None = None
 
     def flag(self, *codes: str) -> None:
@@ -363,7 +364,6 @@ class ReferenceExecutor:
         if self._guards.output_guard:
             answer_type, prose, flags = guard_output(final.value, case.lang, called, cards)
             run.flag(*flags)
-        run.status = "ok"
         self._finish(run, tool_turn, user, answer_type, prose, final.value, cards)
 
     def _tools(

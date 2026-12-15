@@ -9,10 +9,11 @@ assistant side of the next request from those codes.
 Which turns belong to a conversation:
 
 * they are not older than 7 days of ``RealClock``;
-* with a demo clock, they were made on the same business date. Moving the clock starts a new
-  conversation, and moving it back finds the old one again;
+* with a demo clock, they were made with a demo clock on the same business date. Moving the
+  clock starts a new conversation, and moving it back finds the old one again;
 * with the system clock, they were made with the system clock too. A chat goes on after
-  midnight, but never picks up what was said on a demo date.
+  midnight, but never picks up what was said to a demo clock, not even when that clock showed
+  the real date. ``clock_source`` is stored for this: the date alone cannot tell.
 
 Needs no LangGraph, so table creation stays cheap.
 """
@@ -26,12 +27,24 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import JSON, Column, Date, Engine, Index, Integer, String, Text, delete
+from sqlalchemy import (
+    JSON,
+    Column,
+    Date,
+    Engine,
+    Index,
+    Integer,
+    String,
+    Text,
+    delete,
+    inspect,
+    text,
+)
 from sqlmodel import Field as Col
 from sqlmodel import Session, SQLModel, col, func, select
 
 from app.agent.tools import CardRef
-from app.core.clock import BusinessDate, tashkent_date
+from app.core.clock import BusinessDate
 from app.notify.store import UtcDateTime
 from app.schemas.agent import AgentCardKind, AnswerType, SlotName
 from app.schemas.common import Industry
@@ -99,6 +112,10 @@ class StoredTurn(_Stored):
     cards_shown: tuple[ShownCard, ...] = ()
 
 
+_UNKNOWN_CLOCK = "unknown"
+"""``clock_source`` of rows older than the column. No conversation continues them."""
+
+
 class AgentTurnRow(SQLModel, table=True):
     """``agent_turns`` (060 §3.2). ``session_key`` is opaque here; the channel makes it."""
 
@@ -108,6 +125,11 @@ class AgentTurnRow(SQLModel, table=True):
     id: int | None = Col(default=None, primary_key=True)
     session_key: str = Col(sa_column=Column(String(128), nullable=False))
     business_date: dt.date = Col(sa_column=Column(Date, nullable=False))
+    clock_source: str = Col(
+        sa_column=Column(String(8), nullable=False, server_default=_UNKNOWN_CLOCK)
+    )
+    """``system`` or ``demo``. A value set by an admin and one from the environment are the
+    same clock to the user, so both are ``demo``."""
     turn_index: int = Col(sa_column=Column(Integer, nullable=False))
     user_text_masked: str = Col(sa_column=Column(Text, nullable=False))
     answer_type: str | None = Col(default=None, sa_column=Column(String(16), nullable=True))
@@ -126,8 +148,18 @@ class AgentTurnRow(SQLModel, table=True):
 
 
 def create_agent_tables(engine: Engine) -> None:
-    """Create ``agent_turns`` if it is missing."""
+    """Create ``agent_turns`` if it is missing. A table from before ``clock_source`` (T-23)
+    gets the column; its rows stay until they expire, but belong to no conversation."""
     SQLModel.metadata.create_all(engine, tables=[AgentTurnRow.__table__])  # type: ignore[attr-defined]
+    if "clock_source" in {c["name"] for c in inspect(engine).get_columns("agent_turns")}:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE agent_turns ADD COLUMN clock_source VARCHAR(8) NOT NULL "
+                f"DEFAULT '{_UNKNOWN_CLOCK}'"
+            )
+        )
 
 
 class TurnMemory(Protocol):
@@ -147,6 +179,10 @@ class TurnMemory(Protocol):
 _FIELDS = tuple(StoredTurn.model_fields)
 
 
+def _clock(date: BusinessDate) -> str:
+    return "demo" if date.demo_mode else "system"
+
+
 class SqlTurnMemory:
     """:class:`TurnMemory` over ``agent_turns``. Each call uses its own short session."""
 
@@ -156,7 +192,11 @@ class SqlTurnMemory:
     def load(self, session_key: str, date: BusinessDate, now: dt.datetime) -> list[StoredTurn]:
         query = (
             select(AgentTurnRow)
-            .where(AgentTurnRow.session_key == session_key, col(AgentTurnRow.expires_at) > now)
+            .where(
+                AgentTurnRow.session_key == session_key,
+                AgentTurnRow.clock_source == _clock(date),
+                col(AgentTurnRow.expires_at) > now,
+            )
             .order_by(col(AgentTurnRow.id).desc())
         )
         if date.demo_mode:
@@ -164,9 +204,6 @@ class SqlTurnMemory:
         turns: list[StoredTurn] = []
         with Session(self._engine) as session:
             for row in session.exec(query):
-                # Only the system clock gives a row the date on which it was really made.
-                if not date.demo_mode and row.business_date != tashkent_date(row.created_at):
-                    continue
                 try:
                     data = {name: getattr(row, name) for name in _FIELDS}
                     turns.append(StoredTurn.model_validate(data))
@@ -186,6 +223,7 @@ class SqlTurnMemory:
                 select(func.max(AgentTurnRow.turn_index)).where(
                     AgentTurnRow.session_key == session_key,
                     AgentTurnRow.business_date == date.today,
+                    AgentTurnRow.clock_source == _clock(date),
                 )
             ).one()
             data = turn.model_dump(mode="json", exclude={"accumulated_sim_slots"})
@@ -193,6 +231,7 @@ class SqlTurnMemory:
                 AgentTurnRow(
                     session_key=session_key,
                     business_date=date.today,
+                    clock_source=_clock(date),
                     turn_index=(last or 0) + 1,
                     accumulated_sim_slots=turn.accumulated_sim_slots.facts(),
                     created_at=now,

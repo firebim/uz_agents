@@ -24,7 +24,7 @@ from typing import Literal
 
 from app.agent.hooks import AgentHooks
 from app.eval.dataset import REPO_ROOT, DatasetError, load_dev, load_holdout
-from app.eval.graph_executor import STAND_IN_HOOKS, V0_HOOKS, GraphAgentExecutor
+from app.eval.graph_executor import GraphAgentExecutor
 from app.eval.layer_a import ideal_script, scenarios
 from app.eval.matrix import build_matrix, live_sample
 from app.eval.pii import find_pii, mask_pii, mask_value
@@ -268,8 +268,8 @@ def scripted_executor() -> ReferenceExecutor:
     return ReferenceExecutor(_ideal_llm, model=SCRIPTED_MODEL)
 
 
-def scripted_graph_executor(hooks: AgentHooks = STAND_IN_HOOKS) -> GraphAgentExecutor:
-    """The product graph with the same faultless model."""
+def scripted_graph_executor(hooks: AgentHooks | None = None) -> GraphAgentExecutor:
+    """The product agent with the same faultless model. ``hooks``: other guards and cards."""
     return GraphAgentExecutor(_ideal_llm, model=SCRIPTED_MODEL, hooks=hooks)
 
 
@@ -295,17 +295,17 @@ def layer_a_executor(guards: Guards | None = None, seen: Seen | None = None) -> 
 
 
 def layer_a_graph_executor(
-    hooks: AgentHooks = STAND_IN_HOOKS, seen: Seen | None = None
+    hooks: AgentHooks | None = None, seen: Seen | None = None
 ) -> GraphAgentExecutor:
-    """The product graph with the Layer A scripts."""
+    """The product agent with the Layer A scripts."""
     return GraphAgentExecutor(_layer_a_llm(seen), model=SCRIPTED_MODEL, hooks=hooks)
 
 
 _LIVE_ENV = ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL")
 
 
-def live_executor(options: ChatOptions) -> GraphAgentExecutor:
-    """The product graph on the Qwen server, as ``v0``: without an output guard.
+def live_executor(options: ChatOptions, hooks: AgentHooks | None = None) -> GraphAgentExecutor:
+    """The product agent on the Qwen server. ``V0_HOOKS`` measure the model without guards.
 
     Reads only the 3 LLM variables; an eval run needs no database and no bot token.
     """
@@ -325,5 +325,5 @@ def live_executor(options: ChatOptions) -> GraphAgentExecutor:
         base_url=values["LLM_BASE_URL"], api_key=values["LLM_API_KEY"], model=values["LLM_MODEL"]
     )
     return GraphAgentExecutor(
-        lambda _case, _attempt: client, model=client.model, hooks=V0_HOOKS, options=options
+        lambda _case, _attempt: client, model=client.model, hooks=hooks, options=options
     )

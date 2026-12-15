@@ -90,9 +90,9 @@ def remembered(llm: ScriptedLLM) -> list[str]:
 def test_the_table_has_no_place_for_the_llms_words() -> None:
     columns = {c["name"] for c in inspect(World().engine).get_columns("agent_turns")}
     assert columns == {
-        "id", "session_key", "business_date", "turn_index", "user_text_masked", "answer_type",
-        "asked_slots", "referenced_notice_ids", "accumulated_sim_slots", "cards_shown",
-        "created_at", "expires_at",
+        "id", "session_key", "business_date", "clock_source", "turn_index", "user_text_masked",
+        "answer_type", "asked_slots", "referenced_notice_ids", "accumulated_sim_slots",
+        "cards_shown", "created_at", "expires_at",
     }  # fmt: skip
     with pytest.raises(ValidationError):
         StoredTurn(user_text_masked="x", answer_type="general", commentary="y")  # type: ignore
@@ -326,6 +326,82 @@ def test_the_system_clock_keeps_a_chat_over_midnight_but_takes_nothing_from_a_de
     _, llm = world.say("ertalab")
     assert remembered(llm) == ["kechqurun"]
     assert [r.business_date for r in world.rows()][1:] == [EVAL_DATE, EVAL_DATE + DAY]
+
+
+@REQ3
+def test_a_demo_that_shows_the_real_date_is_still_a_demo() -> None:
+    """The dates are equal, so only ``clock_source`` can keep the two apart."""
+    world = World(demo_date=EVAL_DATE)
+    world.say("namoyish", tools(("simulate_eligibility", FACTS)), *DONE)
+    world.demo_date = None
+    _, llm = world.say("haqiqiy")
+    assert remembered(llm) == []
+    assert "2026-09" not in json.dumps(llm.requests)
+    world.demo_date = EVAL_DATE
+    _, llm = world.say("yana namoyish")
+    assert remembered(llm) == ["namoyish"]
+    world.demo_date = None
+    _, llm = world.say("yana haqiqiy")
+    assert remembered(llm) == ["haqiqiy"]
+    assert [(r.clock_source, r.business_date, r.turn_index) for r in world.rows()] == [
+        ("demo", EVAL_DATE, 1), ("system", EVAL_DATE, 1),
+        ("demo", EVAL_DATE, 2), ("system", EVAL_DATE, 2),
+    ]  # fmt: skip
+
+
+@REQ3
+def test_midnight_between_two_readings_of_the_clock() -> None:
+    """The date and ``created_at`` of a turn come from one reading of the system clock."""
+    before = dt.datetime(2027, 7, 4, 18, 59, 59, tzinfo=dt.UTC)  # 23:59:59 in Tashkent
+    after = before + dt.timedelta(seconds=2)
+    world = World(demo_date=None)
+
+    class Ticking(FixedRealClock):
+        readings = 0
+
+        def now(self) -> dt.datetime:
+            self.readings += 1
+            return before if self.readings == 1 else after
+
+    ticking = Ticking(before)
+    agent = ChatAgent(
+        GRAPH,
+        clock=BusinessClock(ticking),
+        real_clock=ticking,
+        memory=world.memory,
+        notices=EvalWorld(),
+    )
+    llm = ScriptedLLM(DONE)
+    agent.run_turn(TurnRequest(session_key="u1", text="a", lang="uz", channel="playground"), llm)
+    (row,) = world.rows()
+    assert row.business_date == EVAL_DATE and row.clock_source == "system"
+    assert row.created_at == before
+    assert "Today in Tashkent: 2027-07-04" in llm.requests[0][0]["content"]
+
+
+@REQ3
+def test_a_table_from_before_clock_source_gets_the_column() -> None:
+    engine = make_engine("sqlite://")
+    create_agent_tables(engine)
+    with engine.begin() as connection:
+        connection.execute(sql("ALTER TABLE agent_turns DROP COLUMN clock_source"))
+        connection.execute(
+            sql(
+                "INSERT INTO agent_turns (session_key, business_date, turn_index, "
+                "user_text_masked, asked_slots, referenced_notice_ids, accumulated_sim_slots, "
+                "cards_shown, created_at, expires_at) VALUES ('u1', '2027-07-04', 1, 'eski', "
+                "'[]', '[]', '{}', '[]', '2027-07-04 07:00:00', '2027-07-11 07:00:00')"
+            )
+        )
+    for _ in range(2):  # the second start finds nothing to do
+        create_agent_tables(engine)
+    memory = SqlTurnMemory(engine)
+    for source in ("system", "env"):  # an old row does not say whose it is
+        assert memory.load("u1", BusinessDate(EVAL_DATE, source), NOW) == []
+    new = StoredTurn(user_text_masked="b", answer_type="general")
+    memory.append("u1", BusinessDate(EVAL_DATE, "system"), NOW, new)
+    (turn,) = memory.load("u1", BusinessDate(EVAL_DATE, "system"), NOW)
+    assert turn.user_text_masked == "b"
 
 
 @REQ3
