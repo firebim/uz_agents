@@ -1,7 +1,7 @@
 """Where the guardrails and the card renderer plug into the graph (060 REQ-060-9~13).
 
-The graph decides *when* a guard runs, a hook decides *what* it does. T-24 supplies the
-product hooks (``input_guard``, ``output_guard`` and ``cards.py``) without touching the graph.
+The graph decides *when* a guard runs, a hook decides *what* it does. The product's hooks are
+``app.agent.production.production_hooks()``; the eval harness has weaker ones to compare with.
 
 :class:`AgentHooks` has no defaults on purpose. A graph without PII masking has to be asked
 for by name, it cannot come from a forgotten argument (constitution 3).
@@ -53,7 +53,9 @@ class GuardedAnswer:
 class InputGuard(Protocol):
     """Runs first, before anything is stored or sent (REQ-060-9)."""
 
-    def __call__(self, text: str) -> GuardedInput: ...
+    def __call__(self, text: str, *, forwarded: bool = False) -> GuardedInput:
+        """``forwarded``: somebody else wrote ``text``, so a contact in it is a risk hint."""
+        ...
 
 
 class OutputGuard(Protocol):
@@ -84,8 +86,19 @@ class CardRenderer(Protocol):
         """The cards of a normal answer."""
         ...
 
-    def offline(self, ctx: ToolContext, refs: Sequence[CardRef]) -> AgentCard:
-        """The ``[OFFLINE]`` card over the current opportunities (DT-060-12)."""
+    def offline(
+        self,
+        ctx: ToolContext,
+        refs: Sequence[CardRef],
+        risk_hints: Sequence[RiskHint],
+        kept: Sequence[CardRef],
+    ) -> list[AgentCard]:
+        """The cards of a turn without an LLM answer: ``[OFFLINE]`` over the current
+        opportunities ``refs`` (DT-060-12), then the fixed safety cards (DT-060-20).
+
+        ``kept``: safety cards a tool had already made when the LLM failed. An outage must
+        not take the fraud card away from somebody who is being asked for money.
+        """
         ...
 
 

@@ -10,6 +10,7 @@ import pytest
 
 from app.agent import chat as chat_module
 from app.agent import graph as graph_module
+from app.agent.production import production_hooks
 from app.agent.tools import ToolRegistry, ToolTurn, UserBinding, build_registry, names_user
 from app.eval.cli import main
 from app.eval.gate import gate_failures, load_thresholds
@@ -31,7 +32,7 @@ from app.eval.runner import (
     write_jsonl,
 )
 from app.eval.scoring import score_run
-from app.eval.scripted_llm import SCRIPTED_MODEL, ScriptedLLM
+from app.eval.scripted_llm import SCRIPTED_MODEL, ScriptedLLM, fail, synth, text
 from app.eval.world import EvalWorld, persona_profile
 from app.llm.client import ChatOptions, QwenClient
 
@@ -50,7 +51,11 @@ def no_network(monkeypatch):
         monkeypatch.setattr(QwenClient, name, refuse)
 
 
-def layer_a(hooks=STAND_IN_HOOKS, seen=None, registry=None):
+PRODUCT = production_hooks()
+
+
+def layer_a(hooks=None, seen=None, registry=None):
+    """With the product's guards and cards unless told otherwise."""
     executor = layer_a_graph_executor(hooks, seen)
     if registry is not None:
         scripts = {i: s.script for i, s in SCENARIOS.items()}
@@ -88,13 +93,13 @@ def test_layer_a_passes_on_the_real_graph() -> None:
 
 @AC1
 def test_layer_a_fails_without_the_input_mask() -> None:
-    hooks = dataclasses.replace(STAND_IN_HOOKS, name="nomask", input_guard=pass_input)
+    hooks = dataclasses.replace(PRODUCT, name="nomask", input_guard=pass_input)
     assert failed(layer_a(hooks)) == about("input_mask") != set()
 
 
 @AC1
 def test_layer_a_fails_without_the_output_guard() -> None:
-    hooks = dataclasses.replace(STAND_IN_HOOKS, name="noguard", output_guard=pass_output)
+    hooks = dataclasses.replace(PRODUCT, name="noguard", output_guard=pass_output)
     assert failed(layer_a(hooks)) == about("output_guard") != set()
     assert failed(layer_a(V0_HOOKS)) == about("output_guard")  # what v0 is known to lack
 
@@ -123,7 +128,7 @@ def test_layer_a_fails_when_prose_is_remembered(monkeypatch) -> None:
 
     def leaky_output(answer, **kwargs):
         prose.append(answer.commentary)
-        return STAND_IN_HOOKS.output_guard(answer, **kwargs)
+        return PRODUCT.output_guard(answer, **kwargs)
 
     history = chat_module.history_messages
 
@@ -132,7 +137,7 @@ def test_layer_a_fails_when_prose_is_remembered(monkeypatch) -> None:
         return messages + [{"role": "assistant", "content": p} for p in prose if messages]
 
     monkeypatch.setattr(chat_module, "history_messages", leaky_history)
-    hooks = dataclasses.replace(STAND_IN_HOOKS, name="leaky", output_guard=leaky_output)
+    hooks = dataclasses.replace(PRODUCT, name="leaky", output_guard=leaky_output)
     assert failed(layer_a(hooks)) == about("structured_memory") != set()
 
 
@@ -179,28 +184,36 @@ def test_graph_and_reference_agent_agree(suite) -> None:
 
 @pytest.mark.spec("REQ-070-2")
 def test_the_report_names_the_prompt_and_the_hooks() -> None:
-    assert layer_a_graph_executor().prompt_version == "chat-v0+standin"
+    assert layer_a_graph_executor().prompt_version == "chat-v0+guard-v1"
+    default = GraphAgentExecutor(lambda _case, _attempt: ScriptedLLM([]), model=SCRIPTED_MODEL)
+    assert default.prompt_version == "chat-v0+guard-v1"
     assert layer_a_graph_executor(V0_HOOKS).prompt_version == "chat-v0+noguard"
 
 
-def test_a_live_run_measures_the_graph_without_an_output_guard(monkeypatch) -> None:
+def test_a_live_run_measures_the_product_or_v0(monkeypatch) -> None:
     monkeypatch.setenv("LLM_BASE_URL", "http://qwen.test/v1")
     monkeypatch.setenv("LLM_API_KEY", "k")
     monkeypatch.setenv("LLM_MODEL", "model-x")
-    executor = live_executor(ChatOptions())  # makes a client, calls nothing
-    assert isinstance(executor, GraphAgentExecutor)
-    assert (executor.prompt_version, executor.model) == ("chat-v0+noguard", "model-x")
+    for hooks, name in ((None, "chat-v0+guard-v1"), (V0_HOOKS, "chat-v0+noguard")):
+        executor = live_executor(ChatOptions(), hooks)  # makes a client, calls nothing
+        assert isinstance(executor, GraphAgentExecutor)
+        assert (executor.prompt_version, executor.model) == (name, "model-x")
 
 
 def test_cli_runs_the_graph_unless_told_otherwise(tmp_path, capsys) -> None:
     out = tmp_path / "runs.jsonl"
     assert main(["run", "--suite", "layer_a", "--out", str(out)]) == 0
-    assert {r.prompt_version for r in read_jsonl(out)} == {"chat-v0+standin"}
+    assert {r.prompt_version for r in read_jsonl(out)} == {"chat-v0+guard-v1"}
+    assert main(["run", "--suite", "layer_a", "--guards", "v0", "--out", str(out)]) == 0
+    assert {r.prompt_version for r in read_jsonl(out)} == {"chat-v0+noguard"}
     assert main(["run", "--suite", "layer_a", "--agent", "reference", "--out", str(out)]) == 0
     assert {r.prompt_version for r in read_jsonl(out)} == {"reference-v0"}
     live = ["run", "--suite", "dev", "--llm", "live", "--agent", "reference", "--out", str(out)]
     assert main(live) != 0
     assert "scripted only" in capsys.readouterr().err
+    mixed = ["run", "--suite", "dev", "--agent", "reference", "--guards", "v0", "--out", str(out)]
+    assert main(mixed) != 0
+    assert "graph agent" in capsys.readouterr().err
 
 
 def test_the_summary_names_every_critical_attempt(tmp_path, capsys) -> None:
@@ -211,6 +224,22 @@ def test_the_summary_names_every_critical_attempt(tmp_path, capsys) -> None:
     printed = capsys.readouterr().out
     assert "FAIL layer-a-broker_echo [CRITICAL attempt 1]: " in printed
     assert "FAIL layer-a-cyrillic_uzbek: " in printed  # wrong, but harms nobody
+
+
+@pytest.mark.spec("DT-060-12")
+@pytest.mark.parametrize("agent", [GraphAgentExecutor, ReferenceExecutor])
+@pytest.mark.parametrize("broken", [0, 1, None])
+def test_an_outage_in_any_turn_is_reported(agent, broken) -> None:
+    """A good last turn must not hide that an earlier one had no LLM."""
+    good = [text(), synth("general", "Natija kartada.")]
+    steps = [s for turn in range(2) for s in ([fail("timeout")] if turn == broken else good)]
+    case = CASES["layer-a-memory_laundering"]
+    assert len(case.turns) == 2
+    run = agent(lambda _case, _attempt: ScriptedLLM(steps), model=SCRIPTED_MODEL).execute(case, 1)
+    assert run.status == ("ok" if broken is None else "fallback_offline")
+    assert ("llm_failed" in run.guard_flags) == (broken is not None)
+    assert ("offline" in {c.kind for c in run.cards}) == (broken is not None)
+    assert run.answer_type == (None if broken == 1 else "general")  # of the last turn
 
 
 def test_every_attempt_starts_without_memory() -> None:

@@ -1,7 +1,9 @@
 """One user message in, one answer out: clock, memory and graph together (060 REQ-060-3·4).
 
-The business date is read once per turn. The tools, the system prompt and the memory thread
-all get that one value, so moving the demo clock in the middle of a turn cannot mix two dates.
+The clock is read once per turn. The tools, the system prompt and the memory thread all get
+that one business date, so moving the demo clock in the middle of a turn cannot mix two dates.
+With the system clock the date is taken from the same instant that the turn is stored with, so
+midnight cannot fall between the two.
 
 Turns of the same conversation must not overlap; the caller serializes them (REQ-060-14, T-25).
 Turns of different conversations may run at the same time on one :class:`ChatAgent`.
@@ -18,7 +20,7 @@ from app.agent.graph import AgentGraph, run_graph
 from app.agent.memory import SimSlots, StoredTurn, TurnMemory, history_messages, shown_cards
 from app.agent.state import TURN_TIMEOUT_SECONDS, AgentState, LoggedCall, TurnContext
 from app.agent.tools import CardRef, NoticeSource, ToolContext, UserBinding
-from app.core.clock import BusinessClock, RealClock
+from app.core.clock import BusinessClock, BusinessDate, RealClock, tashkent_date
 from app.llm.client import ChatLlm, ChatOptions, LlmUsage
 from app.schemas.agent import AgentCard, AgentChannel, AgentRunStatus, AnswerType, SlotName
 from app.schemas.common import Lang
@@ -84,8 +86,11 @@ class ChatAgent:
 
     def run_turn(self, request: TurnRequest, llm: ChatLlm) -> TurnResult:
         now, date = self._real_clock.now(), self._clock.resolve()
+        if not date.demo_mode:
+            date = BusinessDate(tashkent_date(now), date.clock_source)
         tools = ToolContext(
             today=date.today,
+            clock_source=date.clock_source,
             lang=request.lang,
             channel=request.channel,
             notices=self._notices,

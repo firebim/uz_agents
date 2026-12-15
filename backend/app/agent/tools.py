@@ -47,7 +47,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.ingest.store import NoticeStore
-from app.rules.evaluate import evaluate, is_target
+from app.rules.evaluate import evaluate, is_target, passed_by_list
 from app.rules.expiry import ProfileError, validate_profile
 from app.rules.phase import days_left, notice_phase
 from app.schemas.agent import (
@@ -57,7 +57,7 @@ from app.schemas.agent import (
     AgentToolName,
     CalendarProposal,
 )
-from app.schemas.common import Industry, Lang, SourceKind
+from app.schemas.common import ClockSource, Industry, Lang, SourceKind
 from app.schemas.eligibility import Eligibility, EligibilityStatus, OnList, Phase, ProfileInput
 from app.schemas.notice import ConditionType, NoticeForRules
 
@@ -140,8 +140,8 @@ def _drop_phones(text: str) -> str:
 def llm_title(title: str) -> str:
     """A notice title for the LLM: one line, no links, handles or phone numbers, capped.
 
-    A title is always needed, so it is cleaned instead of withheld. The card keeps the
-    original.
+    A title is always needed, so it is cleaned instead of withheld. ``cards.py`` shows the
+    notice id instead of a title that has a contact in it.
     """
     # Cut twice: NFKC can turn one character into 18.
     plain = unicodedata.normalize("NFKC", title[:TITLE_SCAN_MAX_CHARS])[:TITLE_SCAN_MAX_CHARS]
@@ -154,7 +154,7 @@ def llm_safe_quote(quote: str | None, max_chars: int) -> str | None:
     """``quote`` if it is short, one line and without links, handles or phone numbers.
 
     Anything else is withheld, not cut: the start of an injected text is no safer than all
-    of it, and half a document name is wrong. The user still sees it on the notice card.
+    of it, and half a document name is wrong. The card points to the original notice then.
     """
     if quote is None or not quote.strip() or len(quote) > max_chars:
         return None
@@ -237,7 +237,10 @@ class UserBinding:
 
 @dataclass(frozen=True)
 class ToolContext:
-    """Server context of one turn. ``today`` is ``BusinessClock.today()`` (REQ-060-3)."""
+    """Server context of one turn. ``today`` is ``BusinessClock.today()`` (REQ-060-3).
+
+    ``clock_source`` says where ``today`` came from; a card shows the date of a demo clock.
+    """
 
     today: dt.date
     lang: Lang
@@ -245,6 +248,7 @@ class ToolContext:
     notices: NoticeSource
     user: UserBinding | None = None
     callback_key: bytes | None = field(default=None, repr=False)
+    clock_source: ClockSource = "system"
 
     def __post_init__(self) -> None:
         if self.channel == "telegram" and (
@@ -258,7 +262,12 @@ class ToolContext:
 
 @dataclass(frozen=True)
 class CardRef:
-    """Server-only data behind a card handle, rendered by ``cards.py`` (REQ-060-12)."""
+    """Server-only data behind a card handle, rendered by ``cards.py`` (REQ-060-12).
+
+    ``profile`` of a simulation holds the supposed facts, so that the card can say what was
+    checked: the LLM chose them. ``by_list`` are the conditions that only the user's "I am on
+    the list" meets (DT-020-33).
+    """
 
     handle: str
     kind: AgentCardKind
@@ -268,6 +277,7 @@ class CardRef:
     eligibility: Eligibility | None = field(default=None, repr=False)
     profile: ProfileInput | None = field(default=None, repr=False)
     simulated: bool = False
+    by_list: frozenset[str] = frozenset()
 
 
 # Id formats made by 010 (govuz, tme) and the demo fixtures. ASCII classes on purpose: a
@@ -403,7 +413,7 @@ class NoticeDetailAnswer(ToolAnswer):
 
     ``title``, ``documents`` and ``submit_where`` are the notice's own words. ``title`` is
     cleaned by :func:`llm_title`. A document name or place that fails :func:`llm_safe_quote`
-    is left out, so the list can be incomplete; ``notice_card`` holds all of it.
+    is left out, so the list can be incomplete; ``notice_card`` says so and links the original.
     """
 
     notice_id: str
@@ -515,7 +525,8 @@ def _verdicts(
     simulated: bool,
 ) -> VerdictList:
     """Evaluate with the rule engine. Nothing is stored (REQ-060-5: no implicit write)."""
-    judged = [(n, evaluate(profile, n, on_list(n.id), evaluated_on=ctx.today)) for n in notices]
+    reports = {n.id: on_list(n.id) for n in notices}
+    judged = [(n, evaluate(profile, n, reports[n.id], evaluated_on=ctx.today)) for n in notices]
     judged.sort(key=lambda pair: (_STATUS_ORDER[pair[1].status], _notice_order(ctx, pair[0])))
     results = []
     for notice, eligibility in judged[:MAX_RESULT_ITEMS]:
@@ -524,7 +535,9 @@ def _verdicts(
             title=ctx.notices.notice_title(notice.id, ctx.lang),
             notice=notice,
             eligibility=eligibility,
+            profile=profile if simulated else None,
             simulated=simulated,
+            by_list=passed_by_list(profile, notice, reports[notice.id]),
         )
         results.append(
             VerdictItem(
@@ -863,7 +876,7 @@ def build_registry() -> ToolRegistry:
                 "public",
                 "Get verified structured details of one notice: dates, condition types, "
                 "documents and where to submit. Documents or the place can be missing here; the "
-                "notice card shows all of them. Call it once per notice to compare notices.",
+                "notice card links the original. Call it once per notice to compare notices.",
                 NoticeArgs,
                 _get_notice_detail,
             ),

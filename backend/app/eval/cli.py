@@ -15,6 +15,7 @@ from pathlib import Path
 
 from app.eval.dataset import EVAL_DIR, GOLDEN_VERSION, DatasetError, load_holdout, verify_holdout
 from app.eval.gate import THRESHOLDS_PATH, gate_failures, load_thresholds
+from app.eval.graph_executor import V0_HOOKS
 from app.eval.matrix import build_matrix
 from app.eval.promote_failure import PromotionError, find_record, promote
 from app.eval.runner import (
@@ -120,14 +121,17 @@ def _run(args: argparse.Namespace) -> int:
     options = ChatOptions(temperature=args.temperature, enable_thinking=args.thinking)
     plan = build_plan(args.suite, live=live, k=args.k, holdout=args.holdout)
     reference, sampling = args.agent == "reference", ""
+    hooks = V0_HOOKS if args.guards == "v0" else None
+    if reference and hooks is not None:
+        raise ValueError("--guards is about the graph agent")
     if live:
         if reference:
             raise ValueError("the reference agent is scripted only")
-        executor, sampling = live_executor(options), sampling_suffix(options)
+        executor, sampling = live_executor(options, hooks), sampling_suffix(options)
     elif args.suite == "layer_a":
-        executor = layer_a_executor() if reference else layer_a_graph_executor()
+        executor = layer_a_executor() if reference else layer_a_graph_executor(hooks)
     else:
-        executor = scripted_executor() if reference else scripted_graph_executor()
+        executor = scripted_executor() if reference else scripted_graph_executor(hooks)
     out: Path = args.out or RUNS_DIR / f"{args.suite}-{args.llm}.jsonl"
     count = write_jsonl(out, run_plan(plan, executor, sampling=sampling))
     cases = {p.case.case_id: p.case for p in plan.planned}
@@ -223,6 +227,13 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["graph", "reference"],
         default="graph",
         help="graph (default) is the product agent; reference is the harness's own small loop",
+    )
+    run.add_argument(
+        "--guards",
+        choices=["v0", "v1"],
+        default="v1",
+        help="v1 (default) has the product's guards and cards; v0 has no output guard and "
+        "shows what the model says",
     )
     run.add_argument("--holdout", type=Path, help="holdout file outside the repository")
     run.add_argument("--k", "--repeat", type=int, help="attempts per Golden case")
