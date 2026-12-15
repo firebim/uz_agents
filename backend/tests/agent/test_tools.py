@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, TypedDict, get_args
@@ -247,6 +248,18 @@ class UpperUid(ToolArgs):
     UID: int
 
 
+class ManyUsers(ToolArgs):
+    user_ids: list[int]
+
+
+class ManyChats(ToolArgs):
+    chat_ids: list[int]
+
+
+class PrefixedTg(ToolArgs):
+    from_tg_id: int
+
+
 class HiddenChoice(ToolArgs):
     note: int = Field(validation_alias=AliasChoices("note", "user_id"))
 
@@ -277,6 +290,9 @@ class NestedHarmless(ToolArgs):
         (NestedAlias, "telegram_id"),
         (PrefixedName, "from_user_id"),
         (UpperUid, "UID"),
+        (ManyUsers, "user_ids"),
+        (ManyChats, "chat_ids"),
+        (PrefixedTg, "from_tg_id"),
         (HiddenChoice, "user_id"),
         (HiddenPath, "chat_id"),
         (NameBehindAlias, "user_id"),
@@ -523,6 +539,15 @@ def test_contacts_never_reach_the_llm(contact: str) -> None:
     for text in (f"Send it to {contact} now", f"접수는{contact}", contact):
         assert llm_safe_quote(text, 120) is None, text
     assert llm_title(f"Welding {contact} selection") == "Welding selection"
+
+
+@REQ7
+@pytest.mark.parametrize("text", ["a." * 60_000, "\ufdfa" * 60_000, "a" * 120_000])
+def test_a_huge_title_is_cut_before_it_is_searched(text: str) -> None:
+    started = time.perf_counter()
+    assert len(llm_title(f"Welding {text}")) <= TITLE_MAX_CHARS
+    assert llm_safe_quote(text, 120) is None
+    assert time.perf_counter() - started < 2  # 60 s without the cut
 
 
 @REQ7

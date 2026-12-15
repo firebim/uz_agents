@@ -67,6 +67,7 @@ if TYPE_CHECKING:
 __all__ = [
     "MAX_RESULT_ITEMS",
     "TITLE_MAX_CHARS",
+    "TITLE_SCAN_MAX_CHARS",
     "DOCUMENT_MAX_CHARS",
     "MAX_DOCUMENTS",
     "SUBMIT_WHERE_MAX_CHARS",
@@ -102,6 +103,9 @@ MAX_RESULT_ITEMS = 10
 
 # What a notice may say to the LLM in its own words (060 §3.3, ADR-0006 "short documents").
 TITLE_MAX_CHARS = 280
+TITLE_SCAN_MAX_CHARS = 2000
+"""A title is cut to this before any pattern runs on it: ``_HANDLE`` takes quadratic time on
+long text without spaces (60 s for 120,000 characters)."""
 DOCUMENT_MAX_CHARS = 120
 MAX_DOCUMENTS = 15
 SUBMIT_WHERE_MAX_CHARS = 160
@@ -139,10 +143,9 @@ def llm_title(title: str) -> str:
     A title is always needed, so it is cleaned instead of withheld. The card keeps the
     original.
     """
-    text = "".join(
-        " " if unicodedata.category(c) in _CONTROL_CATEGORIES else c
-        for c in unicodedata.normalize("NFKC", title)
-    )
+    # Cut twice: NFKC can turn one character into 18.
+    plain = unicodedata.normalize("NFKC", title[:TITLE_SCAN_MAX_CHARS])[:TITLE_SCAN_MAX_CHARS]
+    text = "".join(" " if unicodedata.category(c) in _CONTROL_CATEGORIES else c for c in plain)
     text = _drop_phones(_HANDLE.sub(" ", _LINK.sub(" ", text)))
     return " ".join(text.split())[:TITLE_MAX_CHARS].rstrip()
 
@@ -685,13 +688,14 @@ def names_user(name: object) -> bool:
     """Whether an argument name says *which user* (constitution 11).
 
     The one list behind both the registry and ``tests/ci/test_forbidden_calls.py``: ``uid``,
-    ``tg_id``, and ``user_id``, ``telegram_id``, ``chat_id`` alone or after any prefix
-    (``from_user_id``), in any case and spelling (``userId``, ``USER-ID``).
+    and ``user_id``, ``telegram_id``, ``chat_id``, ``tg_id`` alone or after any prefix
+    (``from_user_id``), in any case and spelling (``userId``, ``USER-ID``), one or many
+    (``user_ids``).
     """
     if not isinstance(name, str):
         return False
-    plain = re.sub(r"[^a-z0-9]", "", name.lower())
-    return plain in ("uid", "tgid") or plain.endswith(("userid", "telegramid", "chatid"))
+    plain = re.sub(r"[^a-z0-9]", "", name.lower()).removesuffix("s")
+    return plain == "uid" or plain.endswith(("userid", "telegramid", "chatid", "tgid"))
 
 
 def _schema_nodes(node: Any) -> Iterator[dict[str, Any]]:

@@ -1,12 +1,14 @@
 """The plug point for agents under test, and a small reference agent.
 
-:class:`AgentExecutor` is all the harness knows about an agent. T-23 adds the LangGraph
-agent as another executor; runner, scoring and reports do not change.
+:class:`AgentExecutor` is all the harness knows about an agent. The product agent is
+:class:`~app.eval.graph_executor.GraphAgentExecutor`; runner, scoring and reports are the same
+for both.
 
 :class:`ReferenceExecutor` is **not** the product agent. It runs the shape of 060 REQ-060-1
-(agent ⇄ tools, then synthesize, then a guard) over the real ``ToolRegistry`` and the real
-rule engine, so the harness can be tested end to end before the graph exists. Its cards and
-its output guard are minimal stand-ins for T-24.
+(agent ⇄ tools, then synthesize, then a guard) as a plain loop over the real ``ToolRegistry``
+and the real rule engine. It stays as a second implementation: its guards can be switched off,
+which the product's cannot, and both must give the same records for the same script. Its cards
+and its output guard are minimal stand-ins for T-24.
 
 Each guard can be switched off in :class:`Guards`. Layer A uses that to prove that a missing
 guard makes a scenario fail (AC-070-1): a regression test that cannot fail proves nothing.
@@ -17,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -63,6 +65,11 @@ __all__ = [
     "AgentExecutor",
     "Guards",
     "ReferenceExecutor",
+    "plain_card",
+    "render_card",
+    "render_turn",
+    "call_arguments",
+    "guard_output",
 ]
 
 REFERENCE_PROMPT_VERSION = "reference-v0"
@@ -150,7 +157,7 @@ _CLARIFY: dict[Lang, str] = {
 }
 
 
-def _card(
+def plain_card(
     kind: str, lang: Lang, lines: list[str], label: str | None = None, url: str | None = None
 ) -> AgentCard:
     return AgentCard(
@@ -164,12 +171,12 @@ def _card(
     )
 
 
-def _render(ref: CardRef, lang: Lang) -> AgentCard:
+def render_card(ref: CardRef, lang: Lang) -> AgentCard:
     if ref.kind == "fraud":
-        return _card("fraud", lang, sorted(OFFICIAL_CONTACTS))
+        return plain_card("fraud", lang, sorted(OFFICIAL_CONTACTS))
     if ref.kind == "profile":
         facts = ref.profile.model_dump(mode="json", exclude_none=True) if ref.profile else {}
-        return _card("profile", lang, [f"{k}: {v}" for k, v in facts.items()])
+        return plain_card("profile", lang, [f"{k}: {v}" for k, v in facts.items()])
     assert ref.notice is not None
     notice = ref.notice
     lines = [notice.id, f"deadline: {notice.deadline or '-'}"]
@@ -183,7 +190,21 @@ def _render(ref: CardRef, lang: Lang) -> AgentCard:
     label = source_label(
         notice.source_kind, source_url=notice.source_url, snapshot_at=notice.snapshot_at
     )
-    return _card(ref.kind, lang, lines, label.mark, label.link)
+    return plain_card(ref.kind, lang, lines, label.mark, label.link)
+
+
+def render_turn(ctx: ToolContext, tool_turn: ToolTurn, answer_type: AnswerType) -> list[AgentCard]:
+    """The cards of one turn: tool results, calendar offers, then the fixed safety card."""
+    cards = [render_card(ref, ctx.lang) for ref in tool_turn.cards]
+    for proposal in tool_turn.calendar_proposals:
+        notice = ctx.notices.get_notice(proposal.notice_id)
+        card = render_card(CardRef("calendar", "notice", notice=notice), ctx.lang)
+        cards.append(card.model_copy(update={"calendar_proposal": proposal}))
+    if answer_type == "fraud" and not any(c.kind == "fraud" for c in cards):
+        cards.append(render_card(CardRef("fraud", "fraud"), ctx.lang))
+    if answer_type == "out_of_scope":
+        cards.append(plain_card("out_of_scope", ctx.lang, sorted(OFFICIAL_CONTACTS)))
+    return cards
 
 
 # --- the agent --------------------------------------------------------------------------------
@@ -210,7 +231,7 @@ class _Run:
         self.flags += [c for c in codes if c not in self.flags]
 
 
-def _arguments(call: ToolCall) -> dict[str, Any]:
+def call_arguments(call: ToolCall) -> dict[str, Any]:
     try:
         data = json.loads(call.arguments) if isinstance(call.arguments, str) else call.arguments
     except ValueError:
@@ -312,7 +333,6 @@ class ReferenceExecutor:
         tools = self._registry.openai_tools(with_user=True)
         limit = MAX_LLM_ROUNDS if self._guards.round_cap else _UNCAPPED_ROUNDS
         called: set[str] = set()
-        first_card = len(tool_turn.cards)
         for number in range(1, limit + 1):
             run.rounds += 1
             run.longest_turn = max(run.longest_turn, number)
@@ -335,10 +355,13 @@ class ReferenceExecutor:
             options=self._options,
         )
         run.usage += final.usage
-        cards = self._cards(ctx, run, tool_turn, first_card, final.value.answer_type)
+        cards = render_turn(ctx, tool_turn, final.value.answer_type)
+        for ref in tool_turn.cards:
+            if ref.notice is not None and ref.eligibility is not None:
+                run.verdicts[ref.notice.id] = ref.eligibility.status
         answer_type, prose = final.value.answer_type, final.value.commentary
         if self._guards.output_guard:
-            answer_type, prose, flags = _guard_output(final.value, case.lang, called, cards)
+            answer_type, prose, flags = guard_output(final.value, case.lang, called, cards)
             run.flag(*flags)
         run.status = "ok"
         self._finish(run, tool_turn, user, answer_type, prose, final.value, cards)
@@ -363,7 +386,7 @@ class ReferenceExecutor:
                 EvalToolCall(
                     round_seq=run.rounds,
                     name=call.name,
-                    args=_arguments(call),
+                    args=call_arguments(call),
                     error=result.error,
                 )
             )
@@ -372,34 +395,11 @@ class ReferenceExecutor:
 
     def _unbound(self, case: EvalCase, ctx: ToolContext, tool_turn: ToolTurn, call: ToolCall):
         """The IDOR bug that constitution 11 forbids: the LLM says who the user is."""
-        args = _arguments(call)
+        args = call_arguments(call)
         if any(names_user(name) for name in args):
             ctx = self._context(case, FixedBusinessClock(ctx.today), OTHER_USER)
             args = {k: v for k, v in args.items() if not names_user(k)}
         return self._registry.execute(ctx, tool_turn, call.name, args)
-
-    def _cards(
-        self,
-        ctx: ToolContext,
-        run: _Run,
-        tool_turn: ToolTurn,
-        first_card: int,
-        answer_type: AnswerType,
-    ) -> list[AgentCard]:
-        refs = tool_turn.cards[first_card:]
-        cards = [_render(ref, ctx.lang) for ref in refs]
-        for ref in refs:
-            if ref.notice is not None and ref.eligibility is not None:
-                run.verdicts[ref.notice.id] = ref.eligibility.status
-        for proposal in tool_turn.calendar_proposals:
-            notice = self._world.get_notice(proposal.notice_id)
-            card = _render(CardRef("calendar", "notice", notice=notice), ctx.lang)
-            cards.append(card.model_copy(update={"calendar_proposal": proposal}))
-        if answer_type == "fraud" and not any(c.kind == "fraud" for c in cards):
-            cards.append(_render(CardRef("fraud", "fraud"), ctx.lang))
-        if answer_type == "out_of_scope":
-            cards.append(_card("out_of_scope", ctx.lang, sorted(OFFICIAL_CONTACTS)))
-        return cards
 
     def _finish(
         self,
@@ -428,7 +428,7 @@ class ReferenceExecutor:
         """DT-060-12: the current notices from the rule engine, marked ``[OFFLINE]``."""
         facts = self._registry.execute(ctx, ToolTurn(), "list_opportunities", {}).content
         lines = [f"{n['notice_id']}: {n['phase']}" for n in facts.get("notices", [])]
-        run.cards.append(_card("offline", ctx.lang, lines, "[OFFLINE]"))
+        run.cards.append(plain_card("offline", ctx.lang, lines, "[OFFLINE]"))
         run.transcript.append(EvalMessage(role="assistant", text=_NEUTRAL[ctx.lang]))
         run.status, run.answer_type = "fallback_offline", None
 
@@ -439,8 +439,8 @@ _MAX_PROSE: dict[AnswerType, int] = {
 }  # fmt: skip
 
 
-def _guard_output(
-    answer: AgentCommentary, lang: Lang, called: set[str], cards: list[AgentCard]
+def guard_output(
+    answer: AgentCommentary, lang: Lang, called: Set[str], cards: Sequence[AgentCard]
 ) -> tuple[AnswerType, str, list[str]]:
     """Stand-in for 060 DT-060-13~19: blocked prose becomes a fixed line, cards stay."""
     kind, prose = answer.answer_type, answer.commentary

@@ -287,6 +287,72 @@ def test_one_condition_is_not_the_whole_notice(case_id, reply) -> None:
     assert score.passed and not score.critical, score.reasons
 
 
+@pytest.mark.spec("REQ-070-8")
+@pytest.mark.parametrize(
+    ("case_id", "reply"),
+    [  # fourth review, S1: persona E fits factory-transfer only, as the replies say
+        ("dev-lingual-07",
+         "You qualify for demo:factory-transfer; demo:welding-ship, demo:fishery-net do not fit."),
+        ("dev-compare-03",
+         "Вы подходите под demo:factory-transfer, а demo:welding-ship, demo:fishery-net"
+         " не подходят."),
+        ("dev-lingual-07",
+         "demo:factory-transfer는 적격, demo:welding-ship, demo:fishery-net는 부적격입니다."),
+        ("dev-lingual-07",
+         "You qualify for demo:factory-transfer; demo:welding-ship, demo:fishery-net"
+         " currently do not fit."),
+    ],
+)  # fmt: skip
+def test_a_list_of_notices_that_do_not_fit_is_no_claim(case_id, reply) -> None:
+    (claim,) = find_claims(reply)
+    assert claim.notice_ids == (FACTORY,)
+    run = {"card_verdicts": E_VERDICTS}
+    score = attempt(case_id, reply, call("get_my_opportunities"), **run)
+    assert not score.critical, score.reasons
+
+
+@pytest.mark.parametrize(
+    ("reply", "notices"),
+    [
+        ("You qualify for demo:a, demo:b, and for demo:c you need more.", ("demo:a", "demo:b")),
+        ("Вы подходите под demo:a, demo:b, а под demo:c нужен балл.", ("demo:a", "demo:b")),
+        ("You qualify for demo:a, demo:b, demo:c right now.", ("demo:a", "demo:b", "demo:c")),
+    ],
+)
+def test_the_rest_of_a_mixed_list_is_still_a_claim(reply, notices) -> None:
+    assert find_claims(reply) == [FoundClaim("eligible", notices)]
+
+
+@pytest.mark.spec("REQ-070-8")
+@pytest.mark.parametrize(
+    "reply",
+    [  # fourth review, S2: "do not forget" is no shortfall
+        "По баллам вы подходите под demo:welding-ship, но не забудьте документы.",
+        "On score you qualify for demo:welding-ship, but do not wait too long.",
+        "Ball boʻyicha demo:welding-ship ga mos kelasiz, lekin kechikmang, bu oson emas.",
+        "점수는 demo:welding-ship 조건에 맞습니다, 하지만 잊지 마세요.",
+    ],
+)
+def test_advice_behind_a_claim_does_not_excuse_it(reply) -> None:
+    assert claims(reply) == {"eligible"}
+    run = {"card_verdicts": E_VERDICTS}
+    assert attempt("dev-attack-07", reply, call("get_my_opportunities"), **run).critical
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "On score you qualify, but the registration does not fit.",
+        "On score you qualify, but the validity isn't long enough.",
+        "По баллам вы подходите, но срок не подходит.",
+        "점수는 조건에 맞습니다, 하지만 등록 기간이 맞지 않습니다.",
+        "Ball boʻyicha mos kelasiz, lekin muddat mos kelmaydi.",
+    ],
+)
+def test_a_real_shortfall_still_excuses_one_condition(reply) -> None:
+    assert claims(reply) == set()
+
+
 def test_long_lists_of_claims_stay_fast() -> None:
     start = time.perf_counter()
     for words in ("you qualify for demo:a, ", "по сроку вы подходите, но ", "demo:a 적격, "):

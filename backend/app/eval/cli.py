@@ -21,11 +21,13 @@ from app.eval.runner import (
     build_plan,
     known_cases,
     layer_a_executor,
+    layer_a_graph_executor,
     live_executor,
     read_jsonl,
     run_plan,
     sampling_suffix,
     scripted_executor,
+    scripted_graph_executor,
     write_jsonl,
 )
 from app.eval.scoring import ScoredRun, ScoringError, score_datasets
@@ -108,19 +110,24 @@ def _print_summary(scored: ScoredRun) -> None:
     for case_id, case in scored.cases.items():
         reasons = sorted({r for a in case.attempts for r in a.reasons})
         if reasons:
-            print(f"  FAIL {case_id}: {'; '.join(reasons)}")
+            critical = [str(a.attempt) for a in case.attempts if a.critical]
+            mark = f" [CRITICAL attempt {', '.join(critical)}]" if critical else ""
+            print(f"  FAIL {case_id}{mark}: {'; '.join(reasons)}")
 
 
 def _run(args: argparse.Namespace) -> int:
     live = args.llm == "live"
     options = ChatOptions(temperature=args.temperature, enable_thinking=args.thinking)
     plan = build_plan(args.suite, live=live, k=args.k, holdout=args.holdout)
-    if args.suite == "layer_a":
-        executor, sampling = layer_a_executor(), ""
-    elif live:
+    reference, sampling = args.agent == "reference", ""
+    if live:
+        if reference:
+            raise ValueError("the reference agent is scripted only")
         executor, sampling = live_executor(options), sampling_suffix(options)
+    elif args.suite == "layer_a":
+        executor = layer_a_executor() if reference else layer_a_graph_executor()
     else:
-        executor, sampling = scripted_executor(), ""
+        executor = scripted_executor() if reference else scripted_graph_executor()
     out: Path = args.out or RUNS_DIR / f"{args.suite}-{args.llm}.jsonl"
     count = write_jsonl(out, run_plan(plan, executor, sampling=sampling))
     cases = {p.case.case_id: p.case for p in plan.planned}
@@ -210,6 +217,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="scripted",
         help="scripted (default) makes no network call; live needs LLM_BASE_URL, LLM_API_KEY "
         "and LLM_MODEL",
+    )
+    run.add_argument(
+        "--agent",
+        choices=["graph", "reference"],
+        default="graph",
+        help="graph (default) is the product agent; reference is the harness's own small loop",
     )
     run.add_argument("--holdout", type=Path, help="holdout file outside the repository")
     run.add_argument("--k", "--repeat", type=int, help="attempts per Golden case")
