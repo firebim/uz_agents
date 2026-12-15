@@ -155,3 +155,23 @@
    - **이유:** 기존 `SecretMaskingFilter`가 `record.msg = mask_text(record.getMessage()); record.args = None`으로 변조해, Uvicorn `AccessFormatter`처럼 `record.args`의 5-tuple 위치 인자를 직접 언패킹하는 서드파티 포매터에서 모든 HTTP 액세스 로그마다 `TypeError`가 발생했다. `MaskingFormatter`가 원본 포매터를 실행한 뒤 최종 직렬화 문자열과 캐시된 `record.exc_text`를 마스킹하도록 바꾸면 Uvicorn·표준 로거와 모두 호환된다. 추가로 `Handler.format`과 `Handler.handleError`를 훅으로 감싸 설치 이후 등록된 핸들러, 잘못된 `%` 포맷 문자열, 스트림 write 실패 경로에서도 원시 `record.args`(토큰·PII)가 `stderr`로 누출되지 않게(V6 대응) 차단했다.
    - **대안:** Uvicorn 액세스 로거만 필터에서 제외(액세스 쿼리스트링·헤더 토큰 누출 위험으로 원칙 5 위반) 또는 `record.args`를 재귀 복사해 문자열만 치환(비문자열 객체 `__str__`·예외 트레이스백 누락).
    - **복원 안전성:** `WeakKeyDictionary`로 원본 포매터를 추적해 `uninstall_log_masking()` 시 설치 후 사용자가 새로 바꾼 포매터를 덮어쓰지 않고 안전하게 원복한다.
+
+### T-21: Phase 2 계약 SSOT · 프레임워크 독립 도구 레지스트리 · 공용 캘린더 서비스 · CI 경계 (`schemas/{agent,eval}.py`, `agent/tools.py`, `notify/calendar_service.py`, `tests/ci/`)
+1. **Pydantic 모델 내부 불변식 강제 + `SafetyBound` 부동소수 경계 허용 (`schemas/{agent,eval}.py`)**
+   - **이유:** `mode == "prod"` 트레이스 스텝의 `payload is None`, `notice` 카드의 `source_url` 필수, `EvalDiffReport.verdict`와 통계(`mcnemar_p`, `bootstrap_ci_95`)의 일치를 모델 validator에 직접 심어 API·저장소·평가 러너 어느 경로에서도 규약 위반 객체가 생성되지 못하게 했다. `SafetyBound`는 `failures == trials`일 때 Wilson 95% 상한이 부동소수 오차로 `1.0 ± 1e-12`가 나오는 사례(리뷰 r1 S5, n=1~1000 재현)를 허용하되 저장값은 `[observed_rate, 1.0]`으로 정규화했다.
+   - **대안:** 서비스 계층별 수동 검증(누락 위험) 또는 float 허용 오차 없이 호출자마다 반올림 강제.
+2. **`TRACE_HMAC_KEY` 미설정 시 `ADMIN_TOKEN`에서 라벨 포함 HMAC으로 도출 (`core/settings.py`)**
+   - **이유:** `ADMIN_TOKEN` 원문을 직접 HMAC 키로 재사용하면 키 용도가 섞이고 우발 노출 반경이 커진다. 고정 도메인 라벨(`"uz_agents:trace_hmac_key:v1"`)로 HMAC 도출해 도출 키가 원본 토큰과 절대 같지 않게 하고, 도출값까지 로그 마스킹 대상에 등록했다.
+   - **대안:** 별도 필수 환경변수 강제(기존 배포 호환 파괴) 또는 `ADMIN_TOKEN` 직접 재사용(키 분리 원칙 위배).
+3. **도구 레지스트리의 프레임워크 독립 설계·서버 바인딩·중첩 스키마 금지 (`agent/tools.py`)**
+   - **이유:** LangChain 추상화 없이 표준 dataclass + Pydantic v2(`extra="forbid"`)로 구현해 T-23 LangGraph와 T-28 FastMCP가 같은 레지스트리를 공유한다. 사용자 도구 3종은 `user_id` 인자 대신 이미 한 사용자에 바인딩된 리더(`UserBinding`)를 서버 컨텍스트로 주입받는다. 리뷰 r1 R2에서 `who: ServerIdentity` 중첩 타입과 `AliasChoices("note", "user_id")` 우회가 확인되어, 레지스트리가 JSON Schema와 Pydantic core schema를 재귀 순회해 모든 식별자 이름(`names_user()`)과 별칭을 차단하고 아예 중첩 인자 타입(`$defs`)을 거부하도록 강화했다.
+   - **대안:** 런타임에 LLM이 넘긴 `user_id`를 무시하고 덮어쓰기(프롬프트·스키마에 식별자 필드가 남아 원칙 11·T3 위반).
+4. **공지 텍스트 경계 필터: 서류·접수처는 자르지 않고 통째 보류 (`agent/tools.py`, `060` §3.3·ADR-0006)**
+   - **이유:** 리뷰 r1 R1에서 `documents`·`submit_where`가 `verify_quote` 통과 후 길이 제한 없는 원문 인용구로 LLM에 전달되어 919자 간접 인젝션이 뚫리는 문제가 재현됐다. `title`(280자, 연락처·URL·제어문자 제거)과 달리 `documents`(120자, 최대 15개)·`submit_where`(160자)는 상한 초과나 URL·`@handle`·전화번호·제어문자가 포함되면 앞부분만 잘라 넘기지 않고 LLM 응답(`NoticeDetailAnswer`)에서 완전히 제외한다("주입 문구의 앞부분도 안전하지 않다"). 원본은 서버 측 `CardRef.extras`에만 유지되어 카드 렌더링에 쓰인다.
+   - **대안:** 긴 서류·접수처를 앞 120자로 절단해 전달(앞부분 지시문 주입 잔존).
+5. **출처 세탁 방지(`allowed_notice_ids`) + 64바이트 이하 128-bit 절단 HMAC 버튼 서명 (`agent/tools.py`)**
+   - **이유:** LLM이 전달·인젝션 본문에서 읽은 `notice_id`로 `get_notice_detail`을 호출해도 `allowed_notice_ids`에 추가되지 않는다(`list_opportunities` / `get_my_opportunities` 결과만 신뢰). `propose_calendar`는 텔레그램 `callback_data` 64바이트 제한을 맞추기 위해 `user_id`와 전체 `notice_id`를 서명한 128-bit 절단 HMAC을 쓰고, 37자 초과 ID는 해시 축약 후 `confirm_calendar(..., notice_ids=...)`(필수 인자, r1 S7)로 원 ID를 복원·검증한다.
+   - **트레이드오프:** 사용자가 공지 원문을 전달한 직후 캘린더를 요청하면 에이전트가 먼저 공지 목록 도구를 호출해야 1라운드를 더 쓴다.
+6. **CI 경계 강화: 원문 `dangerouslySetInnerHTML` 스캔 + LLM SDK·`create_react_agent` AST 확장 (`tests/ci/test_forbidden_calls.py`)**
+   - **이유:** 리뷰 r1 R3에서 JSX 본문의 `https://`나 `a/*b`가 주석 제거기에 의해 잘려 `dangerouslySetInnerHTML`이 누락되는 버그가 재현되어, 주석 제거 없이 `web/src/**/*.{ts,tsx,js,jsx}` 원문 전체를 직접 스캔하도록 바꿨다. 또한 `app/agent/**` 전체의 `ToolArgs` 하위 클래스·중첩 타입과 `langchain*`/`create_react_agent`/별칭 `import_module` 우회를 모두 심은 위반 테스트로 고정했다.
+   - **후속 메모(r2 S1~S5):** `T-23` 진입 전 `names_user()` 복수형(`user_ids`)·`langgraph.prebuilt.chat_agent_executor`·`_HANDLE` 입력 2,000자 사전 절단(ReDoS 방지)을 보강하고, `T-24` `output_guard`에서 스킴 없는 도메인(`bit.ly/...`)까지 차단한다. 또한 `title 280`·`documents 120`·`submit_where 160` 상한 수치는 Phase 2 문서 정리 시 `060`에도 명시 반영한다.
