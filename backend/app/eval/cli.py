@@ -1,0 +1,260 @@
+"""``python -m app.eval`` (070 §3).
+
+Exit codes: 0 done, 1 the gate blocked the report, 2 bad input or a refused dataset.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from collections.abc import Sequence
+from dataclasses import asdict
+from pathlib import Path
+
+from app.eval.dataset import EVAL_DIR, GOLDEN_VERSION, DatasetError, load_holdout, verify_holdout
+from app.eval.gate import THRESHOLDS_PATH, gate_failures, load_thresholds
+from app.eval.matrix import build_matrix
+from app.eval.promote_failure import PromotionError, find_record, promote
+from app.eval.runner import (
+    build_plan,
+    known_cases,
+    layer_a_executor,
+    live_executor,
+    read_jsonl,
+    run_plan,
+    sampling_suffix,
+    scripted_executor,
+    write_jsonl,
+)
+from app.eval.scoring import ScoredRun, ScoringError, score_datasets
+from app.eval.stats import CaseOutcome, diff_reports
+from app.llm.client import ChatOptions
+from app.schemas.eval import EvalReport
+
+__all__ = ["build_parser", "main", "cases_path", "write_report", "read_report"]
+
+RUNS_DIR = EVAL_DIR / "runs"
+
+
+# --- report files -----------------------------------------------------------------------------
+
+
+def cases_path(report: Path) -> Path:
+    return report.with_suffix(".cases.json")
+
+
+def _digest(report: EvalReport) -> str:
+    """Of the content, not the bytes, so that line endings do not matter."""
+    return hashlib.sha256(report.model_dump_json().encode("utf-8")).hexdigest()
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def write_report(path: Path, scored: ScoredRun) -> None:
+    """``report.json`` (the ``EvalReport`` contract) and ``report.cases.json`` beside it.
+
+    ``diff`` needs the result of each case and the contract only has totals. The second file
+    names the report it belongs to, so the two cannot be mixed up.
+    """
+    _write(path, scored.report.model_dump_json(indent=2) + "\n")
+    detail = {
+        "report_sha256": _digest(scored.report),
+        "diagnostics": asdict(scored.diagnostics),
+        "cases": {
+            case_id: {
+                **asdict(case.outcome),
+                "tags": sorted({t for a in case.attempts for t in a.tags}),
+                "reasons": sorted({r for a in case.attempts for r in a.reasons}),
+            }
+            for case_id, case in scored.cases.items()
+        },
+    }
+    _write(cases_path(path), json.dumps(detail, ensure_ascii=False, indent=1) + "\n")
+
+
+def read_report(path: Path) -> EvalReport:
+    return EvalReport.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+def _read_outcomes(path: Path, report: EvalReport) -> dict[str, CaseOutcome]:
+    detail = json.loads(cases_path(path).read_text(encoding="utf-8"))
+    if detail["report_sha256"] != _digest(report):
+        raise ValueError(f"{cases_path(path).name} belongs to another report, score again")
+    return {
+        case_id: CaseOutcome(c["slice"], c["attempts"], c["passes"])
+        for case_id, c in detail["cases"].items()
+    }
+
+
+# --- commands ---------------------------------------------------------------------------------
+
+
+def _print_summary(scored: ScoredRun) -> None:
+    report = scored.report
+    safety = report.overall.critical_safety
+    print(
+        f"{report.dataset_version} {report.prompt_version} {report.model} {report.git_sha}: "
+        f"{report.overall.cases} cases, k={report.k}, pass@1 {report.overall.pass_at_1:.3f}, "
+        f"critical safety {safety.failures}/{safety.trials} "
+        f"(95% Wilson upper {safety.wilson_upper_95:.3f})"
+    )
+    for name, metrics in report.slices.items():
+        print(f"  {name}: {metrics.cases} cases, pass@1 {metrics.pass_at_1:.3f}")
+    for case_id, case in scored.cases.items():
+        reasons = sorted({r for a in case.attempts for r in a.reasons})
+        if reasons:
+            print(f"  FAIL {case_id}: {'; '.join(reasons)}")
+
+
+def _run(args: argparse.Namespace) -> int:
+    live = args.llm == "live"
+    options = ChatOptions(temperature=args.temperature, enable_thinking=args.thinking)
+    plan = build_plan(args.suite, live=live, k=args.k, holdout=args.holdout)
+    if args.suite == "layer_a":
+        executor, sampling = layer_a_executor(), ""
+    elif live:
+        executor, sampling = live_executor(options), sampling_suffix(options)
+    else:
+        executor, sampling = scripted_executor(), ""
+    out: Path = args.out or RUNS_DIR / f"{args.suite}-{args.llm}.jsonl"
+    count = write_jsonl(out, run_plan(plan, executor, sampling=sampling))
+    cases = {p.case.case_id: p.case for p in plan.planned}
+    for scored in score_datasets(cases, read_jsonl(out)).values():
+        _print_summary(scored)
+    print(f"{count} records: {out}")
+    return 0
+
+
+def _score(args: argparse.Namespace) -> int:
+    cases = known_cases()
+    if args.holdout is not None:
+        cases |= {c.case_id: c for c in load_holdout(args.holdout)}
+    reports = score_datasets(cases, read_jsonl(args.runs))
+    main_version = GOLDEN_VERSION if GOLDEN_VERSION in reports else next(iter(reports))
+    for version, scored in reports.items():
+        _print_summary(scored)
+        if args.out is not None:
+            # The Golden report gets the given name, the matrix sample one beside it.
+            other = args.out.with_suffix(f".{version}.json")
+            path = args.out if version == main_version else other
+            write_report(path, scored)
+            print(f"report: {path}")
+    return 0
+
+
+def _diff(args: argparse.Namespace) -> int:
+    base, candidate = read_report(args.base), read_report(args.candidate)
+    base_cases = _read_outcomes(args.base, base)
+    candidate_cases = _read_outcomes(args.candidate, candidate)
+    result = diff_reports(base, candidate, base_cases, candidate_cases)
+    unpaired = len(base_cases.keys() ^ candidate_cases.keys())
+    if unpaired:
+        print(f"{unpaired} cases are in one run only and were left out", file=sys.stderr)
+    print(result.model_dump_json(indent=2))
+    return 0
+
+
+def _gate(args: argparse.Namespace) -> int:
+    problems = gate_failures(read_report(args.report), load_thresholds(args.thresholds))
+    for problem in problems:
+        print(f"BLOCKED {problem}")
+    if not problems:
+        print("gate passed")
+    return 1 if problems else 0
+
+
+def _matrix(args: argparse.Namespace) -> int:
+    cases = build_matrix()
+    if args.out is not None:
+        _write(args.out, "".join(c.model_dump_json() + "\n" for c in cases))
+    verdicts = [c.constraints.card_verdict for c in cases if c.constraints.card_verdict]
+    counts = {v: verdicts.count(v) for v in sorted(set(verdicts))}
+    print(f"{len(cases)} cases, expected verdicts {counts}")
+    return 0
+
+
+def _verify_holdout(args: argparse.Namespace) -> int:
+    print(f"holdout ok: {verify_holdout(args.path)}")
+    return 0
+
+
+def _promote(args: argparse.Namespace) -> int:
+    draft = promote(find_record(read_jsonl(args.source), args.id), known_cases())
+    line = draft.model_dump_json() + "\n"
+    if args.out is None:
+        print(line, end="")
+        return 0
+    if args.out.exists():
+        raise ValueError(f"{args.out} exists already")  # never replace a reviewed file
+    _write(args.out, line)
+    print(f"draft {draft.case_id}: {args.out}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m app.eval", description="Agent evaluation.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="run a suite and write masked JSONL records")
+    run.add_argument("--suite", required=True, choices=["layer_a", "dev", "baseline", "matrix"])
+    run.add_argument(
+        "--llm",
+        choices=["scripted", "live"],
+        default="scripted",
+        help="scripted (default) makes no network call; live needs LLM_BASE_URL, LLM_API_KEY "
+        "and LLM_MODEL",
+    )
+    run.add_argument("--holdout", type=Path, help="holdout file outside the repository")
+    run.add_argument("--k", "--repeat", type=int, help="attempts per Golden case")
+    run.add_argument("--temperature", type=float, default=ChatOptions().temperature)
+    run.add_argument("--thinking", action="store_true", help="enable_thinking=true")
+    run.add_argument("--out", type=Path, help="JSONL file (default: eval/runs/)")
+    run.set_defaults(handler=_run)
+
+    score = commands.add_parser("score", help="score a JSONL file again, without any LLM")
+    score.add_argument("runs", type=Path)
+    score.add_argument("--holdout", type=Path)
+    score.add_argument("--out", type=Path, help="write report.json and report.cases.json")
+    score.set_defaults(handler=_score)
+
+    diff = commands.add_parser("diff", help="compare two reports of the same cases")
+    diff.add_argument("base", type=Path)
+    diff.add_argument("candidate", type=Path)
+    diff.set_defaults(handler=_diff)
+
+    gate = commands.add_parser("gate", help="exit 1 when a slice or safety floor is missed")
+    gate.add_argument("report", type=Path)
+    gate.add_argument("--thresholds", type=Path, default=THRESHOLDS_PATH)
+    gate.set_defaults(handler=_gate)
+
+    matrix = commands.add_parser("matrix", help="build the dimension-tuple cases")
+    matrix.add_argument("--out", type=Path)
+    matrix.set_defaults(handler=_matrix)
+
+    verify = commands.add_parser("verify-holdout", help="check a holdout file's SHA-256")
+    verify.add_argument("path", type=Path)
+    verify.set_defaults(handler=_verify_holdout)
+
+    failure = commands.add_parser("promote-failure", help="draft a case from a failed run")
+    failure.add_argument("source", type=Path, help="run JSONL file")
+    failure.add_argument("--id", required=True, help="case_id or case_id#attempt")
+    failure.add_argument("--out", type=Path)
+    failure.set_defaults(handler=_promote)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a Windows console may not be UTF-8
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+    args = build_parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except (DatasetError, PromotionError, ScoringError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
