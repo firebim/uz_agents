@@ -187,3 +187,14 @@
 3. **엄격한 통계·게이트·오염 방지 (`app/eval/{stats,gate,contamination,dataset}.py`)**
    - **이유:** 안전 실패율 분모를 반복 시도(`k`)가 아닌 독립 케이스 수(`n`)로 고정해 Wilson 95% 상한이 인위적으로 좁아지는 왜곡을 막았다. `eval diff`는 케이스별 다수결 후 exact two-sided McNemar + 고정 시드 Paired Bootstrap 95% CI가 모두 동의할 때만 개선/회귀를 선언한다. 게이트 분기는 모델 이름이 아닌 `dataset_version` 기준(리뷰 r1 R2)으로 고정해 `scripted` 보고서가 `golden-v1` 기준선을 통과할 수 없게 차단했다. 오염 검사는 8단어 미만 한국어 질문의 전체 일치 및 AST `+`/`join` 결합까지 검사하고, 외부 holdout은 원본 바이트 SHA-256 검증을 통과해야만 실행된다.
    - **후속 메모(r4 S1~S6):** `T-23` 첫 베이스라인 측정 전 `detect.py`의 다중 부적격 공지 쉼표 나열 오탐(r4 S1)·`_SHORTFALL` 부정어 범위 축소(r4 S2)와 `target_fidelity` 목록 단독 호출 처리(r2 S2)를 정리하고, `T-23` LangGraph 그래프를 `AgentExecutor`에 연결해 Layer A를 실제 그래프로 검증한다.
+
+### T-23: LangGraph `StateGraph` · `agent_turns` 구조화 기억(V3) · `BusinessClock` 격리 · `v0` 오류 분석 (`app/agent/`, `app/eval/graph_executor.py`, `eval/error_analysis/v0-coding.md`)
+1. **수동 `StateGraph` + `AgentState` 전용 상태 + LangSmith 강제 비활성 (`app/agent/{graph,state,hooks,chat}.py`)**
+   - **이유:** `create_react_agent`·`langchain_openai`·LangGraph checkpointer를 배제하고 6개 노드(`input_guard → agent ⇄ tools → synthesize → output_guard → respond`)를 직접 연결했다. 턴 상태는 모두 `AgentState`에, LLM 클라이언트·리더·시계 값은 런타임 컨텍스트로 주입해 컴파일된 그래프 하나를 안전하게 공유(V4: 16스레드 × 32명 × 4턴 동시성 테스트 격리 0건 누출)한다. 턴당 단일 30초 예산을 남은 호출 타임아웃에서 차감하고, `LlmError`만 `[OFFLINE]`으로 강등해 일반 코드 버그가 숨지 않게 했다. 또한 `LANGSMITH_TRACING=true` 환경에서도 외부 전송이 0건이 되도록 강제 비활성화해 원칙 3을 지켰다.
+   - **트레이드오프:** `langgraph` 임포트 비용(메모리 수십 MB·초기 로딩)을 격리하기 위해 `graph.py`에만 임포트를 가두었고 `app.main`은 아직 임포트하지 않는다. `AgentHooks`는 기본값을 두지 않아 가드레일 없는 그래프를 실수로 프로덕션에 붙일 수 없게 했다.
+2. **기억 세탁(V3) 구조적 차단 및 시계·날짜 격리 (`app/agent/memory.py`)**
+   - **이유:** `agent_turns` 테이블에 LLM 자유 텍스트 `commentary` 컬럼 자체를 두지 않고, 마스킹된 사용자 질문·enum(`answer_type`, `asked_slots`)·존재 검증된 신뢰 `notice_id`·성공한 시뮬레이션 슬롯만 저장해 다음 턴 프롬프트에 서버 JSON 요약으로 재주입한다. 시연 시계(`demo_mode`)에서는 `business_date`별 대화를 완전 분리하고, 기억 테이블 장애 시 대화가 깨지지 않도록 무상태로 우아하게 강등한다.
+   - **대안:** LangGraph 내장 checkpointer에 메시지 이력 통째 저장(LLM 자유 텍스트가 다음 턴 지시문으로 세탁되는 V3 취약점 발생).
+3. **실제 그래프 기반 Layer A 회귀 + `v0` 오픈·축 코딩 (`app/eval/graph_executor.py`, `eval/error_analysis/v0-coding.md`)**
+   - **이유:** `GraphAgentExecutor`를 CLI 기본값으로 연결해 Layer A 13/13·`dev` 45/45·매트릭스 548/548을 실제 LangGraph `StateGraph`로 검증했다(가드 하나 제거 시 정확히 해당 시나리오만 실패). 라이브 Qwen 호출은 `.env`를 보유한 사용자 실행 몫으로 남기고, T-20 실측 실패 11건(O1~O11) 오픈·축 코딩과 라이브 `v0` 실행 시 공격 7건·치명 실패 전수 열람 체크리스트를 문서화했다.
+   - **후속 메모(r1 S1~S6):** `T-24`의 첫 작업으로 `offline` 훅에 `risk_hints`와 기생성 `fraud` 카드를 전달해 장애 중에도 사기 안내 카드가 유지되게(DT-060-12 + DT-060-20) 수정하고, `v0-coding.md` §4~§5의 언어 불일치(유형 E) 서술과 §6.5 `llm_failed` 점검 항목을 보완한다. 또한 `memory.py`의 `clock_source` 분리 및 `now`→`business_date` 단일 시각 도출(S6)을 함께 정리한다.
