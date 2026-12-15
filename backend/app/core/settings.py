@@ -8,6 +8,8 @@ Secrets are held as :class:`pydantic.SecretStr` so they do not show up in ``repr
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -70,9 +72,19 @@ SECRET_NAMES: tuple[str, ...] = (
     "ADMIN_TOKEN",
     "ADMIN_TELEGRAM_IDS",
     "DEMO_TELEGRAM_IDS",
+    "TRACE_HMAC_KEY",
 )
 
+PLAYGROUND_DAILY_LIMIT_DEFAULT = 300
+"""060 §3.5: live Playground turns a day for everyone together."""
+
+TRUSTED_PROXY_HOPS_DEFAULT = 1
+"""060 §3.5: Render puts one proxy in front of the service (060 Q1)."""
+
+_TRACE_KEY_LABEL = b"uz-agents/trace-hmac/v1"
+
 _POSITIVE_INT = re.compile(r"^[1-9][0-9]*$")
+_COUNT = re.compile(r"^[0-9]{1,9}$")
 
 
 class ConfigError(Exception):
@@ -110,6 +122,10 @@ class Settings:
     notifier_mode: str = "dm"
     telegram_channel_map: str = ""
     telegram_miniapp_link: str = ""
+    agent_enabled: bool = False
+    playground_daily_limit: int = PLAYGROUND_DAILY_LIMIT_DEFAULT
+    trace_hmac_key: SecretStr = field(default_factory=_empty_secret)
+    trusted_proxy_hops: int = TRUSTED_PROXY_HOPS_DEFAULT
     version: str = "dev"
 
     def secret_values(self) -> list[str]:
@@ -123,6 +139,7 @@ class Settings:
                 self.llm_base_url,
                 self.llm_api_key,
                 self.admin_token,
+                self.trace_hmac_key,
             )
         ]
         values += [str(i) for i in self.admin_telegram_ids | self.demo_telegram_ids]
@@ -145,6 +162,33 @@ def _parse_ids(value: str | None) -> frozenset[int] | None:
     if not all(_POSITIVE_INT.match(p) for p in parts):
         return None
     return frozenset(int(p) for p in parts)
+
+
+def _parse_bool(value: str | None) -> bool | None:
+    """``true`` / ``false`` in any case, unset = ``false``; ``None`` on a format error."""
+    if value is None:
+        return False
+    return {"true": True, "false": False}.get(value.lower())
+
+
+def _parse_count(value: str | None, *, default: int, minimum: int) -> int | None:
+    """Plain ASCII digits, at least ``minimum``; ``None`` on a format error."""
+    if value is None:
+        return default
+    if not _COUNT.match(value) or int(value) < minimum:
+        return None
+    return int(value)
+
+
+def _derive_trace_key(admin_token: str | None) -> str:
+    """060 §3.5: ``TRACE_HMAC_KEY`` falls back to a key made from ``ADMIN_TOKEN``.
+
+    The label keeps the two apart: the derived key does not reveal or equal the token.
+    Empty without ``ADMIN_TOKEN`` (the CLI, which writes no agent trace).
+    """
+    if not admin_token:
+        return ""
+    return hmac.new(admin_token.encode("utf-8"), _TRACE_KEY_LABEL, hashlib.sha256).hexdigest()
 
 
 def _parse_origins(value: str | None) -> tuple[str, ...] | None:
@@ -203,6 +247,20 @@ def load_settings(component: Component, environ: Mapping[str, str] | None = None
     if origins is None:
         bad.append("CORS_ORIGINS")
 
+    agent_enabled = _parse_bool(_get(env, "AGENT_ENABLED"))
+    if agent_enabled is None:
+        bad.append("AGENT_ENABLED")
+    playground_limit = _parse_count(
+        _get(env, "PLAYGROUND_DAILY_LIMIT"), default=PLAYGROUND_DAILY_LIMIT_DEFAULT, minimum=1
+    )
+    if playground_limit is None:
+        bad.append("PLAYGROUND_DAILY_LIMIT")
+    proxy_hops = _parse_count(
+        _get(env, "TRUSTED_PROXY_HOPS"), default=TRUSTED_PROXY_HOPS_DEFAULT, minimum=0
+    )
+    if proxy_hops is None:
+        bad.append("TRUSTED_PROXY_HOPS")
+
     if bad:
         error = ConfigError(bad)
         logger.error("config_error component=%s variables=%s", component, ",".join(error.names))
@@ -231,5 +289,11 @@ def load_settings(component: Component, environ: Mapping[str, str] | None = None
         notifier_mode=_get(env, "NOTIFIER_MODE") or "dm",
         telegram_channel_map=_get(env, "TELEGRAM_CHANNEL_MAP") or "",
         telegram_miniapp_link=_get(env, "TELEGRAM_MINIAPP_LINK") or "",
+        agent_enabled=bool(agent_enabled),
+        playground_daily_limit=playground_limit or PLAYGROUND_DAILY_LIMIT_DEFAULT,
+        trace_hmac_key=SecretStr(
+            _get(env, "TRACE_HMAC_KEY") or _derive_trace_key(_get(env, "ADMIN_TOKEN"))
+        ),
+        trusted_proxy_hops=TRUSTED_PROXY_HOPS_DEFAULT if proxy_hops is None else proxy_hops,
         version=_commit_version(env),
     )

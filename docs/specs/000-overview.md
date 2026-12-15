@@ -203,6 +203,10 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | `MINIAPP_URL` | ● | ● | | | 아니오 | 봇 메뉴 버튼·알림 링크 |
 | `API_BASE_URL` | ● | ○ | ● | | 아니오 | `/health` 호출, `.ics` URL·봇 웹훅 등록(030) |
 | `NOTIFIER_MODE`, `TELEGRAM_CHANNEL_MAP`, `TELEGRAM_MINIAPP_LINK` | ○ | ○ | | | 아니오 | 발송 모드(`dm`\|`channel`\|`log`)·채널 맵·직접 링크(030) |
+| `AGENT_ENABLED` | ○ | | | | 아니오 | `true` \| `false`(기본). 텔레그램 자유 대화 에이전트 켜기(060) |
+| `PLAYGROUND_DAILY_LIMIT` | ○ | | | | 아니오 | 1 이상 정수(기본 `300`). 공개 Playground 전역 일일 라이브 상한(060) |
+| `TRACE_HMAC_KEY` | ○ | | | | 예 | Trace `session_ref` HMAC 키. 없으면 `ADMIN_TOKEN`에서 도출(060) |
+| `TRUSTED_PROXY_HOPS` | ○ | | | | 아니오 | 0 이상 정수(기본 `1`). IP 제한에서 신뢰할 프록시 hop 수(060) |
 | `VITE_API_BASE_URL` | | | | ● | 아니오 | 번들에 공개됨 |
 | `VITE_ALLOW_MOCK_WEBAPP` | | | | ○ | 아니오 | `true` \| `false`(기본) |
 
@@ -286,3 +290,4 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | 2026-12-12 | Draft | r1 리뷰 반영 (coder(Claude)): 환경변수 이름을 `.env.example`(`LLM_*`, `CLOCK_TODAY`)에 맞춤, 프론트 경로 `web/`, 기준일 시작 검사 분리, cron 실행 경로 확정, 000 담당 응답·오류 코드, 작업 잠금, 구성요소별 필수 변수, 인증 경계 DT-000-16 추가 | REQ-000-4·5·7·9·10·12·13·14·16·17·19~24·26·27, DT-000-1·2·8~11·16, AC-000-1~5 |
 | 2026-12-13 | Approved | 사용자 결정 7건 반영(010~050 API·환경변수·`ingest/`·`job_runs` 역반영, `demo_mode` cron CLI 자동 스킵, 50키 한도에서 `admin.*` 제외, `[CACHED]` 유지, 용어집 반영) 및 승인 (agy) | REQ-000-17·23, §3.3·3.5·3.6 |
 | 2026-12-15 | Approved | ADR-0006 반영: REQ-000-28 LLM 경계 개정(`langchain_openai` 금지·마스킹 대화 허용), 060/070 구성요소·API·CI 검사 목록 추가 및 사용자 승인 (agy) | REQ-000-28, §3.1·3.3·3.5·3.6 |
+| 2026-12-15 | Approved | 060 §3.5에서 승인된 선택 API 환경변수 4종(`AGENT_ENABLED`·`PLAYGROUND_DAILY_LIMIT`·`TRACE_HMAC_KEY`·`TRUSTED_PROXY_HOPS`)을 §3.5 표에 동기화, 규칙 변경 없음 (Claude, T-21) | §3.5 |
