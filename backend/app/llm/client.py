@@ -77,11 +77,15 @@ LLM_ATTEMPTS = 2
 RECORDED_MODEL = "recorded"
 """``ExtractionRun.model`` when the answer came from ``llm.json`` (never a real model name)."""
 
-USER_AGENT = "uz_agents/0.1"
-"""Sent with the chat calls. No contact or personal data in it."""
+USER_AGENT = "uz-agents/0.1"
+"""Sent with the chat calls (ADR-0006 probe 5). No contact or personal data in it."""
 
 CHAT_TIMEOUT_SECONDS = 15.0
-"""One chat call (REQ-060-2)."""
+"""One chat call without thinking (REQ-060-2)."""
+
+THINKING_TIMEOUT_SECONDS = 90.0
+"""One chat call with thinking. 512 tokens took 7.96 s (T-20 probe 2), so
+``THINKING_MIN_TOKENS`` take about 64 s."""
 
 AGENT_MAX_TOKENS = 1024
 SYNTHESIZE_MAX_TOKENS = 512
@@ -127,7 +131,8 @@ class ChatOptions:
     enable_thinking: bool = False
     max_tokens: int | None = None
     """``None``: the limit of the call, or ``THINKING_MIN_TOKENS`` with thinking on."""
-    timeout: float = CHAT_TIMEOUT_SECONDS
+    timeout: float | None = None
+    """``None``: ``CHAT_TIMEOUT_SECONDS``, or ``THINKING_TIMEOUT_SECONDS`` with thinking on."""
 
     def __post_init__(self) -> None:
         if self.max_tokens is not None:
@@ -139,6 +144,12 @@ class ChatOptions:
         if self.max_tokens is not None:
             return self.max_tokens
         return THINKING_MIN_TOKENS if self.enable_thinking else default
+
+    @property
+    def time_limit(self) -> float:
+        if self.timeout is not None:
+            return self.timeout
+        return THINKING_TIMEOUT_SECONDS if self.enable_thinking else CHAT_TIMEOUT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -155,6 +166,8 @@ class ChatRequest:
         if self.tools and self.response_format:
             # The lab server: "Cannot use response_format or json_schema with tools."
             raise ValueError("tools and response_format cannot be sent in one LLM request")
+        if self.options.enable_thinking and self.max_tokens < THINKING_MIN_TOKENS:
+            raise ValueError(f"max_tokens must be at least {THINKING_MIN_TOKENS} with thinking")
 
     def payload(self) -> dict[str, Any]:
         """Request fields without the model. ``extra_body`` is merged into the JSON body."""
@@ -336,6 +349,17 @@ def _read_usage(response: Any, message: Any, latency_ms: int) -> LlmUsage:
     )
 
 
+def _read_tool_call(call: Any) -> LlmToolCall:
+    """One tool call. Without an id or a name it can neither run nor be answered, and
+    leaving it out would hide that the model asked for something."""
+    function = getattr(call, "function", None)
+    call_id, name = getattr(call, "id", None), getattr(function, "name", None)
+    arguments = getattr(function, "arguments", None) or ""
+    if not all(isinstance(v, str) for v in (call_id, name, arguments)) or not (call_id and name):
+        raise LlmError("invalid_tool_call")
+    return LlmToolCall(call_id, name, arguments)
+
+
 def extraction_json_schema() -> dict[str, Any]:
     """JSON Schema of ``LlmExtraction`` sent as structured output (no date fields)."""
     return LlmExtraction.model_json_schema()
@@ -422,7 +446,7 @@ class QwenClient:
         try:
             response = self._client.chat.completions.create(
                 model=self.model,
-                timeout=request.options.timeout,
+                timeout=request.options.time_limit,
                 extra_headers={"User-Agent": USER_AGENT},
                 **request.payload(),
             )
@@ -431,9 +455,12 @@ class QwenClient:
         latency_ms = max(0, round((self._timer() - started) * 1000))
         try:
             choice = response.choices[0]
-            usage = _read_usage(response, choice.message, latency_ms)
+            message = choice.message
         except (AttributeError, IndexError, TypeError):
             raise LlmError("empty_response") from None
+        if message is None:
+            raise LlmError("empty_response")
+        usage = _read_usage(response, message, latency_ms)
         return choice, usage
 
     def chat_with_tools(
@@ -446,13 +473,10 @@ class QwenClient:
     ) -> ToolChatResult:
         """One agent round. ``response_format`` exists only to be refused with ``tools``."""
         choice, usage = self._chat(tools_request(messages, tools, options, response_format))
-        calls = tuple(
-            LlmToolCall(call.id, call.function.name, call.function.arguments or "")
-            for call in choice.message.tool_calls or ()
-            if getattr(call, "function", None) is not None
-        )
-        if calls and choice.finish_reason == "length":  # the last arguments may be cut
+        sent = choice.message.tool_calls or ()
+        if sent and choice.finish_reason == "length":  # the last arguments may be cut
             raise LlmError("truncated")
+        calls = tuple(_read_tool_call(call) for call in sent)
         content = choice.message.content
         if not calls and not content:
             raise LlmError("truncated" if choice.finish_reason == "length" else "empty_response")

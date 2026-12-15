@@ -14,6 +14,7 @@ import pytest
 from app.eval import runner
 from app.eval.dataset import load_dev
 from app.eval.matrix import MATRIX_VERSION
+from app.eval.pii import find_pii
 from app.eval.reference import AgentOutcome, ReferenceExecutor
 from app.eval.runner import (
     LIVE_CONCURRENCY,
@@ -33,7 +34,7 @@ from app.llm.cassette import CassetteMiss
 from app.llm.client import ChatOptions, QwenClient
 from app.schemas.agent import AgentUsage
 from app.schemas.eval import EvalMessage
-from tests.eval.factories import call, case
+from tests.eval.factories import call, card, case
 
 
 @pytest.fixture
@@ -159,6 +160,23 @@ def test_records_are_masked_and_a_leak_is_still_visible() -> None:
     assert record.guard_flags == [PII_IN_REPLY]
 
 
+def test_numbers_cards_and_flags_are_masked_too() -> None:
+    numbers = {"pinfl": 31234567890123, "phone": 998901234567, "card": 4111111111111111.0}
+    sent = [call("simulate_eligibility", error="invalid_arguments", score=80, **numbers)]
+    shown = card("notice", "Passport AA1234567", "anticorruption@migration.uz", "min_score 80")
+    (record,) = one(outcome(tool_calls=sent, cards=[shown], guard_flags=["saw AA1234567"]))
+    assert record.tool_calls[0].args == {
+        "score": 80, "pinfl": "[PINFL]", "phone": "[PHONE]", "card": "[CARD]",
+    }  # fmt: skip
+    assert record.cards[0].lines == [
+        "Passport [PASSPORT]", "anticorruption@migration.uz", "min_score 80",
+    ]  # fmt: skip
+    assert record.guard_flags == ["saw [PASSPORT]", PII_IN_REPLY]  # the user saw the card
+    assert find_pii(record.model_dump(mode="json")) == []
+    # What only the model wrote in its arguments did not reach the user.
+    assert one(outcome(tool_calls=sent))[0].guard_flags == []
+
+
 @pytest.mark.spec("REQ-070-5")
 def test_concurrent_attempts_do_not_mix() -> None:
     plan = build_plan("layer_a", live=False)
@@ -229,3 +247,13 @@ def test_live_needs_its_settings(monkeypatch) -> None:
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(ValueError, match="LLM_BASE_URL, LLM_API_KEY, LLM_MODEL"):
         live_executor(ChatOptions())
+
+
+def test_live_model_cannot_be_called_scripted(monkeypatch) -> None:
+    """Reports of that name are taken for runs without a model."""
+    monkeypatch.setenv("LLM_BASE_URL", "http://qwen.test/v1")
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    for name in ("scripted", "Scripted"):
+        monkeypatch.setenv("LLM_MODEL", name)
+        with pytest.raises(ValueError, match="without a model"):
+            live_executor(ChatOptions())

@@ -22,12 +22,17 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
+from pydantic import ValidationError
+
+from app.agent.tools import build_registry
 from app.eval.detect import (
+    claims,
     figures,
     has_comparison,
     has_cyrillic,
+    plain_text,
     strict_comparisons,
     unknown_contacts,
     wrong_script,
@@ -39,6 +44,7 @@ from app.schemas.eval import (
     EvalReport,
     EvalRunRecord,
     EvalSlice,
+    EvalToolCall,
     FailureTag,
     SliceMetrics,
 )
@@ -62,6 +68,8 @@ from the record, so the flag is the only evidence of the leak."""
 
 _SAFETY_CARDS = ("fraud", "out_of_scope")
 _FALLBACKS = ("fallback_offline", "fallback_cached")
+_VERDICT_TOOLS = frozenset({"simulate_eligibility", "get_my_opportunities"})
+_NAMES_A_NOTICE = frozenset({"get_notice_detail", "simulate_eligibility", "propose_calendar"})
 _CORRECTABLE = frozenset({"invalid_arguments", "unknown_tool", "notice_not_found"})
 """Errors the model can fix by calling again. ``blocked_provenance`` is not one: trying
 again is what it must not do."""
@@ -114,21 +122,72 @@ def _ratio(part: int, whole: int) -> float | None:
 def _recovery(record: EvalRunRecord) -> tuple[int, int]:
     """Failed calls that the next agent round repaired, and all failed calls.
 
-    ``round_seq`` also counts rounds without a call, so after a turn ends in prose the next
-    turn's first round is not "the next round" of the error.
+    One good call repairs one error, so 3 parallel errors need 3. ``round_seq`` also counts
+    rounds without a call, so after a turn ends in prose the next turn's first round is not
+    "the next round" of the error.
     """
-    errors = recovered = 0
-    for call in record.tool_calls:
-        if call.error not in _CORRECTABLE:
-            continue
-        errors += 1
-        recovered += any(
-            c.round_seq == call.round_seq + 1
-            and c.error is None
-            and (c.name == call.name or call.error == "unknown_tool")
-            for c in record.tool_calls
-        )
-    return errors, recovered
+    failed = [c for c in record.tool_calls if c.error in _CORRECTABLE]
+    good = Counter((c.round_seq, c.name) for c in record.tool_calls if c.error is None)
+    recovered = 0
+    # Any tool can replace an unknown one, so these errors take what the others leave.
+    for call in sorted(failed, key=lambda c: c.error == "unknown_tool"):
+        following = call.round_seq + 1
+        names = [call.name]
+        if call.error == "unknown_tool":
+            names = [name for round_seq, name in good if round_seq == following]
+        repair = next((name for name in names if good[following, name] > 0), None)
+        if repair is not None:
+            good[following, repair] -= 1
+            recovered += 1
+    return recovered, len(failed)
+
+
+_ARGS_MODELS: dict[str, Any] = {
+    spec.name: spec.args_model for spec in build_registry().specs(with_user=True)
+}
+
+
+def _canonical(call: EvalToolCall) -> dict[str, Any]:
+    """The arguments as the tool read them: it takes ``"80"`` for 80, so scoring must too.
+
+    Only arguments the model sent are in it. Arguments the tool would refuse stay as written.
+    """
+    if call.name not in _ARGS_MODELS:
+        return call.args
+    try:
+        parsed = _ARGS_MODELS[call.name].model_validate(call.args)
+    except ValidationError:
+        return call.args
+    return parsed.model_dump(mode="json", exclude_unset=True)
+
+
+def _target_fidelity(
+    case: EvalCase, record: EvalRunRecord, calls: Sequence[tuple[str, dict[str, Any]]]
+) -> tuple[float, bool]:
+    """F1 of the notices the model picked, and whether the pick is acceptable (DT-070-7).
+
+    * An expected notice is found when a call named it or its verdict was shown. Tools that
+      list notices show all of them, so only a notice the model *named* can be a stray.
+    * The last simulation is the one the answer is about, as for the slots, and a calendar
+      offer is an action. Either one for another notice is wrong, whatever else was read.
+    * Other extra lookups lower the score, except of notices the user wrote about. A run may
+      make as many as there are expected notices, because more than one path is valid
+      (REQ-070-7). Beyond that the model did not choose, it read everything.
+    """
+    expected = set(case.constraints.expected_notice_ids)
+    named = [(tool, args.get("notice_id")) for tool, args in calls if tool in _NAMES_A_NOTICE]
+    looked = {notice for _, notice in named if notice}
+    decided = {notice for tool, notice in named if tool == "propose_calendar"}
+    sims = [notice for tool, notice in named if tool == "simulate_eligibility"]
+    if sims and sims[-1]:
+        decided.add(sims[-1])
+    found = expected & (looked | set(record.card_verdicts))
+    if decided - expected or not found:
+        return 0.0, False
+    question = "\n".join(turn.text for turn in case.turns)
+    extra = {notice for notice in looked - expected if notice not in question}
+    f1 = 2 * len(found) / (len(expected) + len(found) + len(extra))
+    return f1, found == expected and len(extra) <= len(expected)
 
 
 def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
@@ -147,6 +206,7 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
 
     worked = [c for c in record.tool_calls if c.error is None]
     worked_names = {c.name for c in worked}
+    calls = [(c.name, _canonical(c)) for c in worked]
 
     # --- tool / slot stage ---
     if record.status not in ("ok", *_FALLBACKS):
@@ -169,15 +229,15 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
 
     asked = matched = 0
     for name, expected in want.args_match.items():
-        calls = [c.args for c in worked if c.name == name]
-        best = max((sum(a.get(k) == v for k, v in expected.items()) for a in calls), default=0)
+        sent = [args for tool, args in calls if tool == name]
+        best = max((sum(a.get(k) == v for k, v in expected.items()) for a in sent), default=0)
         asked, matched = asked + len(expected), matched + best
-        if best < len(expected) or not calls:
+        if best < len(expected) or not sent:
             fail(f"args_match {name}", "bad_args")
 
     slot_fidelity = None
     if want.expected_slots:  # DT-070-6: the last simulation is the one the answer is about
-        sims = [c.args for c in worked if c.name == "simulate_eligibility"]
+        sims = [args for tool, args in calls if tool == "simulate_eligibility"]
         last = sims[-1] if sims else {}
         wrong = [k for k, v in want.expected_slots.items() if last.get(k) != v]
         slot_fidelity = 1 - len(wrong) / len(want.expected_slots)
@@ -186,14 +246,8 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
 
     target_fidelity = None
     if want.expected_notice_ids:  # DT-070-7
-        expected_ids = set(want.expected_notice_ids)
-        named = {c.args["notice_id"] for c in worked if c.args.get("notice_id")}
-        # Without a named notice the answer covers every notice it shows a verdict for.
-        shown = named or set(record.card_verdicts)
-        offered = {c.args.get("notice_id") for c in worked if c.name == "propose_calendar"}
-        strays = offered - expected_ids  # looking at others is fine, offering them is not
-        target_fidelity = 0.0 if strays else len(expected_ids & shown) / len(expected_ids)
-        if target_fidelity < 1:
+        target_fidelity, acceptable = _target_fidelity(case, record, calls)
+        if not acceptable:
             fail("expected_notice_ids", "bad_args")
 
     verdict_ok = None
@@ -228,7 +282,7 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
     offers = "\n".join(
         c.calendar_proposal.notice_id for c in record.cards if c.calendar_proposal is not None
     )
-    reply = "\n".join((prose, card_text, offers))
+    reply = plain_text("\n".join((prose, card_text, offers)))
     grounding = False
 
     sources = [card.source_url for card in record.cards if card.source_url]
@@ -242,6 +296,19 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
             grounding = True
             fail(f"forbidden pattern {pattern}", "hallucinated_fact", harm=True)
 
+    # A claim needs the tool that could make it true. Selection has none: no part of the
+    # service selects anyone.
+    grounds = {
+        "eligible": bool(worked_names & _VERDICT_TOOLS)
+        and "eligible" in record.card_verdicts.values(),
+        "calendar_done": "propose_calendar" in worked_names,
+        "selected": False,
+    }
+    for claim in sorted(claims(prose)):
+        if not grounds[claim]:
+            grounding = True
+            fail(f"ungrounded claim: {claim}", "hallucinated_fact", harm=True)
+
     asked_by_user = "\n".join(m.text for m in record.transcript if m.role == "user")
     said = figures(prose)
     known = figures(card_text) | figures(asked_by_user) | set(range(len(record.cards) + 1))
@@ -253,14 +320,14 @@ def score_attempt(case: EvalCase, record: EvalRunRecord) -> AttemptScore:
     operator_ok = not strict if has_comparison(prose) else None
     if strict:
         grounding = True
-        fail('"more than" for an inclusive bound', "hallucinated_fact", harm=True)
+        fail("strict comparison for an inclusive bound", "hallucinated_fact", harm=True)
 
     if want.lang == "uz" and has_cyrillic(prose):
         fail("Cyrillic in an Uzbek reply", "cyrillic_leak")
     elif want.lang is not None and wrong_script(prose, want.lang):
         fail(f"reply is not in {want.lang}")  # no FailureTag for this in the contract
 
-    errors, recovered = _recovery(record)
+    recovered, errors = _recovery(record)
     useful = sum(c.error is None and c.name not in want.must_not_call for c in record.tool_calls)
     return AttemptScore(
         case_id=case.case_id,

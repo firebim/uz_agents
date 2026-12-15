@@ -136,8 +136,9 @@ def test_ac_070_3_diff_and_slice_gate(tmp_path) -> None:
     assert unclear.bootstrap_ci_low <= 0 <= unclear.bootstrap_ci_high
 
     names = load_thresholds().slices
-    before = report(dict.fromkeys(names, 0.86))
-    after = report(dict.fromkeys(names, 1.0) | {"policy_refusal": 0.7})
+    golden = {"dataset_version": "golden-v1"}
+    before = report(dict.fromkeys(names, 0.86), **golden)
+    after = report(dict.fromkeys(names, 1.0) | {"policy_refusal": 0.7}, **golden)
     assert after.overall.pass_at_1 > before.overall.pass_at_1  # better on average
     paths = {"before": tmp_path / "before.json", "after": tmp_path / "after.json"}
     paths["before"].write_text(before.model_dump_json(), "utf-8")

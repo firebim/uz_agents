@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import get_args
 
 import pytest
 
+from app.eval.dataset import GOLDEN_VERSION
 from app.eval.gate import gate_failures, load_thresholds
+from app.eval.layer_a import LAYER_A_VERSION, scenarios
 from app.eval.matrix import MATRIX_VERSION
 from app.eval.scripted_llm import SCRIPTED_MODEL
 from app.eval.stats import (
@@ -22,10 +25,15 @@ from app.eval.stats import (
     wilson_upper,
 )
 from app.schemas.eval import EvalSlice
-from tests.eval.factories import outcomes, report
+from tests.eval.factories import metrics, outcomes
+from tests.eval.factories import report as any_report
 
 SLICES = get_args(EvalSlice)
 GOOD = dict.fromkeys(SLICES, 0.95)
+
+
+def report(slices: dict[str, float], **over):
+    return any_report(slices, **({"dataset_version": GOLDEN_VERSION} | over))
 
 
 def runs(gained: int, lost: int, both: int = 30, neither: int = 10):
@@ -155,15 +163,50 @@ def test_matrix_report_is_checked_for_what_it_covers() -> None:
     assert gate_failures(report(slices, **matrix), thresholds) == []
     assert gate_failures(report(slices, failures=1, **matrix), thresholds)
     assert gate_failures(report(slices | {"cross_lingual": 0.1}, **matrix), thresholds)
+    assert gate_failures(report(slices, **matrix | {"cases": 14}), thresholds)  # 28 of 30
+
+
+def layer_a_report(rates: dict[str, float], missing: int = 0, **over):
+    """A Layer A report with the real number of scenarios per slice, less ``missing``."""
+    counts = Counter(s.case.slice for s in scenarios())
+    base = report(rates, dataset_version=LAYER_A_VERSION, model=SCRIPTED_MODEL, **over)
+    slices = {n: metrics(r, counts[n] - missing) for n, r in rates.items()}
+    return base.model_copy(update={"slices": slices})
 
 
 @pytest.mark.spec("REQ-070-10")
-def test_layer_a_must_be_perfect() -> None:
-    scripted = {"model": SCRIPTED_MODEL}
-    one_slice = {"adversarial_injection": 1.0}
-    assert gate_failures(report(one_slice, **scripted), load_thresholds()) == []
-    almost = gate_failures(report({"adversarial_injection": 0.99}, **scripted), load_thresholds())
-    assert almost and "scripted" in almost[0]
+def test_layer_a_must_be_complete_and_perfect() -> None:
+    thresholds, perfect = load_thresholds(), dict.fromkeys(SLICES, 1.0)
+    assert gate_failures(layer_a_report(perfect), thresholds) == []
+    for name in SLICES:
+        (almost,) = gate_failures(layer_a_report(perfect | {name: 0.99}), thresholds)
+        assert almost.startswith(name)
+        rest = {k: v for k, v in perfect.items() if k != name}
+        (gone,) = gate_failures(layer_a_report(rest), thresholds)
+        assert gone.startswith(f"{name}: 0 cases")
+    assert len(gate_failures(layer_a_report(perfect, missing=1), thresholds)) == len(SLICES)
+    # The rules follow the dataset. Another model name does not change them.
+    assert gate_failures(layer_a_report({"cross_lingual": 1.0}, k=1), thresholds)
+
+
+@pytest.mark.spec("REQ-070-10")
+@pytest.mark.parametrize("version", [GOLDEN_VERSION, MATRIX_VERSION])
+def test_scripted_runs_are_not_a_measurement(version) -> None:
+    perfect = report(dict.fromkeys(SLICES, 1.0), model=SCRIPTED_MODEL, dataset_version=version)
+    (problem,) = gate_failures(perfect, load_thresholds())
+    assert "measures no model" in problem
+    partial = report({"cross_lingual": 1.0}, model=SCRIPTED_MODEL, dataset_version=version)
+    assert len(gate_failures(partial, load_thresholds())) > 1
+
+
+@pytest.mark.spec("REQ-070-10")
+def test_empty_and_unknown_reports_are_blocked() -> None:
+    thresholds = load_thresholds()
+    for version in (LAYER_A_VERSION, GOLDEN_VERSION, MATRIX_VERSION):
+        full = report(GOOD, dataset_version=version)
+        empty = full.model_copy(update={"slices": {}, "overall": metrics(1, 0)})
+        assert gate_failures(empty, thresholds), version
+    assert gate_failures(report(GOOD, dataset_version="draft"), thresholds)
 
 
 def test_every_slice_has_a_floor() -> None:

@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from app.eval.detect import OFFICIAL_CONTACTS
+
 __all__ = ["Masked", "mask_pii", "find_pii", "mask_value"]
 
 # UTS #39 look-alikes that matter for passports: Cyrillic letters drawn like Latin ones.
@@ -61,10 +63,15 @@ def _is_card(match: str) -> bool:
     return 13 <= len(digits) <= 19 and _luhn(digits)
 
 
+def _is_personal_email(match: str) -> bool:
+    """The contact on the fraud card is public. Masking it would spoil every such card."""
+    return match.casefold() not in OFFICIAL_CONTACTS
+
+
 _SEP = r"[\s().\-‐-―]{0,2}"
 # Order matters: the more specific number first (a PINFL can also pass the Luhn check).
 _PATTERNS: tuple[tuple[str, re.Pattern[str], Callable[[str], bool]], ...] = (
-    ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), lambda _m: True),
+    ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), _is_personal_email),
     ("PASSPORT", re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{2}[\s-]?\d{7}(?!\d)"), lambda _m: True),
     ("PINFL", re.compile(r"(?<!\d)[1-6]\d{13}(?!\d)"), lambda _m: True),
     ("ARC", re.compile(r"(?<!\d)\d{6}-?[5-8]\d{6}(?!\d)"), lambda _m: True),
@@ -103,27 +110,40 @@ def mask_pii(text: str) -> Masked:
     return Masked(text, tuple(kinds))
 
 
-def _strings(value: Any) -> Iterator[str]:
+def _number_text(value: int | float) -> str:
+    """Digits of a JSON number: ``31234567890123.0`` is the same number as without ``.0``."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _texts(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
+    elif isinstance(value, int | float) and not isinstance(value, bool):
+        yield _number_text(value)
     elif isinstance(value, dict):
         for key, item in value.items():
-            yield from _strings(key)
-            yield from _strings(item)
+            yield from _texts(key)
+            yield from _texts(item)
     elif isinstance(value, list | tuple):
         for item in value:
-            yield from _strings(item)
+            yield from _texts(item)
 
 
 def find_pii(value: Any) -> list[str]:
-    """Kinds of PII in any string inside ``value`` (dict keys included)."""
-    return sorted({kind for text in _strings(value) for kind in mask_pii(text).kinds})
+    """Kinds of PII in any string or number inside ``value`` (dict keys included)."""
+    return sorted({kind for text in _texts(value) for kind in mask_pii(text).kinds})
 
 
 def mask_value(value: Any) -> Any:
-    """``value`` with every string inside masked."""
+    """``value`` with every string and number inside masked. An LLM may send a PINFL as a
+    JSON number. A number without PII stays a number."""
     if isinstance(value, str):
         return mask_pii(value).text
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        masked = mask_pii(_number_text(value))
+        return masked.text if masked.kinds else value
     if isinstance(value, dict):
         return {mask_pii(str(k)).text: mask_value(v) for k, v in value.items()}
     if isinstance(value, list | tuple):

@@ -15,6 +15,7 @@ from app.llm.cassette import Cassette, CassetteMiss, RecordingLlm, ReplayLlm
 from app.llm.client import (
     CHAT_TIMEOUT_SECONDS,
     THINKING_MIN_TOKENS,
+    THINKING_TIMEOUT_SECONDS,
     USER_AGENT,
     ChatOptions,
     ChatRequest,
@@ -90,7 +91,7 @@ def test_chat_with_tools_request() -> None:
     assert payload["chat_template_kwargs"] == {"enable_thinking": False}
     assert payload["max_tokens"] == 1024 and "extra_body" not in payload
     (request,) = server.requests
-    assert request.headers["User-Agent"] == USER_AGENT == "uz_agents/0.1"
+    assert request.headers["User-Agent"] == USER_AGENT == "uz-agents/0.1"
     assert request.extensions["timeout"]["read"] == CHAT_TIMEOUT_SECONDS == 15
     assert [(c.name, c.arguments) for c in result.tool_calls] == [
         ("t", '{"a": 1}'),
@@ -141,6 +142,18 @@ def test_thinking_gets_enough_tokens() -> None:
     assert server.payload()["chat_template_kwargs"] == {"enable_thinking": True}
     with pytest.raises(ValueError, match="4096"):
         ChatOptions(enable_thinking=True, max_tokens=512)
+    with pytest.raises(ValueError, match="4096"):  # built without the client's helpers
+        ChatRequest([], 128, ChatOptions(enable_thinking=True))
+    assert ChatRequest([], 128).max_tokens == 128
+
+
+def test_thinking_gets_enough_time() -> None:
+    """4096 tokens take about 64 s at the measured speed. 15 s would time out."""
+    server = Server(message("hi"), message("hi"))
+    for options in (ChatOptions(enable_thinking=True), ChatOptions(timeout=3)):
+        server.client().chat_with_tools(MESSAGES, TOOLS, options=options)
+    limits = [r.extensions["timeout"]["read"] for r in server.requests]
+    assert limits == [THINKING_TIMEOUT_SECONDS, 3] and THINKING_TIMEOUT_SECONDS >= 64
 
 
 @pytest.mark.parametrize(
@@ -159,6 +172,33 @@ def test_failures_are_llm_errors_without_user_text(answer, finish, reason) -> No
         server.client().chat_with_tools(MESSAGES, TOOLS)
     assert error.value.reason == reason and "SECRET" not in str(error.value)
     assert len(server.requests) == 1  # the SDK does not retry on its own
+
+
+def test_missing_message_is_an_llm_error() -> None:
+    client = Server(None, None).client()
+    with pytest.raises(LlmError, match="empty_response"):
+        client.chat_with_tools(MESSAGES, TOOLS)
+    with pytest.raises(LlmError, match="empty_response"):
+        client.chat_structured(MESSAGES, AgentCommentary)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"id": "a", "type": "function", "function": {"name": None, "arguments": "{}"}},
+        {"id": "a", "type": "function", "function": {"name": "", "arguments": "{}"}},
+        {"id": "a", "type": "function", "function": {"arguments": "{}"}},
+        {"id": "a", "type": "function", "function": None},
+        {"id": "a", "type": "function"},
+        {"id": None, "type": "function", "function": {"name": "t", "arguments": "{}"}},
+        {"id": "a", "type": "function", "function": {"name": "t", "arguments": {"a": 1}}},
+    ],
+)
+def test_unusable_tool_call_is_an_llm_error(broken) -> None:
+    good = message("text", ("t", "{}"))
+    good["tool_calls"].append(broken)  # one good call beside it does not hide it
+    with pytest.raises(LlmError, match="invalid_tool_call"):
+        Server(good).client().chat_with_tools(MESSAGES, TOOLS)
 
 
 @pytest.mark.parametrize(

@@ -127,6 +127,8 @@ def _run(args: argparse.Namespace) -> int:
     for scored in score_datasets(cases, read_jsonl(out)).values():
         _print_summary(scored)
     print(f"{count} records: {out}")
+    if not live and args.suite != "layer_a":
+        print("scripted run: it checks the cases and the harness, no model. The gate blocks it.")
     return 0
 
 

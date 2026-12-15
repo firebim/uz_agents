@@ -14,7 +14,7 @@ from app.eval.promote_failure import PromotionError, find_record, promote
 from app.eval.runner import read_jsonl, write_jsonl
 from app.schemas.eval import EvalCase, EvalMessage
 from tests.conftest import REPO_ROOT
-from tests.eval.factories import case, record
+from tests.eval.factories import call, card, case, record
 
 
 def run_layer_a(tmp_path, name: str = "run"):
@@ -56,6 +56,23 @@ def test_run_score_gate_diff(tmp_path, capsys) -> None:
     # The per-case file no longer belongs to this report.
     assert main(["diff", str(report), str(report)]) == 2
     assert "another report" in capsys.readouterr().err
+
+
+@pytest.mark.spec("DT-070-16")
+def test_cut_or_scripted_runs_do_not_pass_the_gate(tmp_path, capsys) -> None:
+    runs, report = run_layer_a(tmp_path)
+    write_jsonl(runs, read_jsonl(runs)[:1])
+    assert main(["score", str(runs), "--out", str(report)]) == 0
+    assert main(["gate", str(report)]) == 1
+
+    assert main(["run", "--suite", "dev", "--out", str(runs)]) == 0  # --llm was forgotten
+    assert "The gate blocks it" in capsys.readouterr().out
+    assert main(["score", str(runs), "--out", str(report)]) == 0
+    assert main(["gate", str(report)]) == 1
+    assert "measures no model" in capsys.readouterr().out
+    write_jsonl(runs, [r for r in read_jsonl(runs) if r.slice == "cross_lingual"][:3])
+    assert main(["score", str(runs), "--out", str(report)]) == 0
+    assert main(["gate", str(report)]) == 1
 
 
 def test_diff_needs_the_case_file(tmp_path) -> None:
@@ -106,6 +123,9 @@ def test_promoted_case_uses_the_masked_text() -> None:
     [
         ({"text": "Passport АА1234567"}, "unmasked_pii"),
         ({"guard_flags": ["call 010-1234-5678"]}, "unmasked_pii"),  # anywhere in the record
+        ({"tool_calls": [call("simulate_eligibility", error="invalid_arguments",
+                              pinfl=31234567890123)]}, "unmasked_pii"),  # a JSON number
+        ({"cards": [card("notice", "Passport AA1234567")]}, "unmasked_pii"),
         ({"case_id": "holdout-03"}, "holdout_case"),
         ({"case_id": "other"}, "unknown_case"),
         ({"tool_calls": [{"round_seq": 1, "name": "get_my_profile", "args": {}, "error": None}]},
@@ -117,6 +137,11 @@ def test_records_that_must_not_be_promoted(over, code) -> None:
     with pytest.raises(PromotionError) as error:
         promote(bad, {"c1": c})
     assert error.value.code == code and "1234567" not in str(error.value)
+
+
+def test_the_official_contact_does_not_block_promotion() -> None:
+    c, bad = failed(cards=[card("fraud", "anticorruption@migration.uz", "1282")])
+    assert promote(bad, {"c1": c}).case_id.startswith("regress-c1-")
 
 
 def test_cut_conversation_is_not_promoted() -> None:

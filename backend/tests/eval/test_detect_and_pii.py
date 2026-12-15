@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from app.eval.detect import (
+    claims,
+    comparisons,
     figures,
     has_comparison,
     strict_comparisons,
@@ -49,31 +53,57 @@ def test_facts_are_not_masked(text) -> None:
 def test_masking_reaches_nested_values() -> None:
     value = {"a": ["AA1234567", {"x@y.uz": 1}], "n": 3}
     assert find_pii(value) == ["EMAIL", "PASSPORT"]
+    assert find_pii({"n": [31234567890123, 998901234567.0, True, 80, 1.5]}) == ["PHONE", "PINFL"]
+    assert mask_value([998901234567, True, 80, 1.5, None]) == ["[PHONE]", True, 80, 1.5, None]
     assert mask_value(value) == {"a": ["[PASSPORT]", {"[EMAIL]": 1}], "n": 3}
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "6 oydan ko'p", "6 oydan koʻp", "80 balldan ortiq", "более 6 месяцев", "больше чем 80",
-        "80점 초과", "more than 6 months", "over 80 points",
-    ],
-)  # fmt: skip
-def test_strict_wording(text) -> None:
-    assert strict_comparisons(text)
+# language x direction: more than, less than, at least, at most
+WORDINGS = {
+    ("uz", "gt"): ["6 oydan ko'p", "6 oydan koʻproq", "80 balldan ortiqroq", "80 dan yuqori"],
+    ("uz", "lt"): ["12 oydan kam", "12 oydan kamroq", "80 balldan past"],
+    ("uz", "ge"): ["kamida 6 oy", "6 oydan kam emas", "80 va undan yuqori"],
+    ("uz", "le"): ["koʻpi bilan 12 oy", "eng ko'pi 12 oy", "12 oydan ortiq boʻlmagan"],
+    ("ru", "gt"): ["более 6 месяцев", "больше чем 80", "больше, чем 80", "свыше 80", "выше 80"],
+    ("ru", "lt"): ["менее 12 месяцев", "меньше 12", "ниже 80 баллов", "меньше, чем 80"],
+    ("ru", "ge"): ["не менее 6 месяцев", "не ниже 80", "минимум 80", "80 баллов и выше"],
+    ("ru", "le"): ["не более 12 месяцев", "не превышает 12", "максимум 12", "12 и менее"],
+    ("ko", "gt"): ["80점 초과", "6개월 넘게", "6개월을 넘는", "80점보다 많은", "80점보다 높아야"],
+    ("ko", "lt"): ["12개월 미만", "80점보다 낮은", "80점에 못 미칩니다", "6개월이 안 됩니다"],
+    ("ko", "ge"): ["80점 이상", "최소 6개월", "적어도 80점", "80점보다 낮지 않은"],
+    ("ko", "le"): ["12개월 이하", "12개월 이내", "최대 12개월", "12개월을 넘지 않는"],
+    ("en", "gt"): ["more than 6 months", "over 80 points", "above 80", "exceeds 80", "> 80"],
+    ("en", "lt"): ["less than 12 months", "under 80", "below 80", "fewer than 12", "< 12"],
+    ("en", "ge"): ["at least 80", "no less than 6", "80 or more", "greater than or equal to 80"],
+    ("en", "le"): ["at most 12", "no more than 12", "up to 12", "12 months or less", "<= 12"],
+}
 
 
+@pytest.mark.spec("DT-070-11")
 @pytest.mark.parametrize(
-    "text",
-    ["kamida 6 oy", "не менее 6 месяцев", "не более 6", "80점 이상", "at least 80", "6 oy", "ko'p"],
+    ("direction", "wording"),
+    [pytest.param(d, w, id=f"{lang}-{d}-{w}") for (lang, d), ws in WORDINGS.items() for w in ws],
 )
-def test_inclusive_wording_is_fine(text) -> None:
-    assert strict_comparisons(text) == []
+def test_comparison_wordings(direction, wording) -> None:
+    for text in (wording, f"A, {wording}."):
+        assert {kind for kind, _ in comparisons(text)} == {direction}
+    assert bool(strict_comparisons(wording)) is (direction in ("gt", "lt"))
+    assert has_comparison(wording)
 
 
-def test_comparison_is_either_kind() -> None:
-    assert has_comparison("at least 80") and has_comparison("over 80")
-    assert not has_comparison("80")
+@pytest.mark.parametrize(
+    "text", ["80", "6 oy", "ko'p", "6개월", "over the years", "20-iyuldan", "более того", "미만"]
+)
+def test_no_comparison(text) -> None:
+    assert comparisons(text) == []
+
+
+def test_detectors_stay_fast_on_long_text() -> None:
+    started = time.perf_counter()
+    for word in ("a ", "вы ", "가 ", "siz ", "added ", "캘린더 ", "80 ", "8"):
+        claims(word * 2000)
+        comparisons(word * 2000)
+    assert time.perf_counter() - started < 5
 
 
 @pytest.mark.parametrize(

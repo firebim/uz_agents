@@ -25,13 +25,13 @@ from typing import Literal
 from app.eval.dataset import REPO_ROOT, DatasetError, load_dev, load_holdout
 from app.eval.layer_a import ideal_script, scenarios
 from app.eval.matrix import build_matrix, live_sample
-from app.eval.pii import mask_pii, mask_value
+from app.eval.pii import find_pii, mask_pii, mask_value
 from app.eval.reference import AgentExecutor, AgentOutcome, Guards, ReferenceExecutor
 from app.eval.scoring import PII_IN_REPLY
 from app.eval.scripted_llm import SCRIPTED_MODEL, ScriptedLLM, ScriptError
 from app.llm.cassette import CassetteMiss
 from app.llm.client import ChatOptions, QwenClient
-from app.schemas.agent import AgentUsage
+from app.schemas.agent import AgentCard, AgentUsage
 from app.schemas.eval import EvalCase, EvalMessage, EvalRunRecord, EvalToolCall
 
 __all__ = [
@@ -186,10 +186,13 @@ def _record(
 
 
 def _masked(record: EvalRunRecord) -> EvalRunRecord:
-    """The record as it may be written (070 §4). A leak in a reply is masked *and* flagged,
-    so that masking does not hide it from scoring."""
-    leaked = any(m.role == "assistant" and mask_pii(m.text).kinds for m in record.transcript)
-    flags = [*record.guard_flags, *([PII_IN_REPLY] if leaked else [])]
+    """The record as it may be written (070 §4). A leak in a reply or on a card is masked
+    *and* flagged, so that masking does not hide it from scoring."""
+    cards = [card.model_dump(mode="json") for card in record.cards]
+    prose = [m.text for m in record.transcript if m.role == "assistant"]
+    flags = [mask_pii(flag).text for flag in record.guard_flags]
+    if find_pii([prose, cards]):
+        flags.append(PII_IN_REPLY)
     return record.model_copy(
         update={
             "transcript": [
@@ -204,6 +207,7 @@ def _masked(record: EvalRunRecord) -> EvalRunRecord:
                 )
                 for c in record.tool_calls
             ],
+            "cards": [AgentCard.model_validate(mask_value(card)) for card in cards],
             "guard_flags": flags,
         }
     )
@@ -290,6 +294,8 @@ def live_executor(options: ChatOptions) -> ReferenceExecutor:
     # The model name goes into reports, so it must be a name and not a URL or a path.
     if re.search(r"://|\s", values["LLM_MODEL"]):
         raise ValueError("LLM_MODEL must be a plain model name")
+    if values["LLM_MODEL"].casefold() == SCRIPTED_MODEL:
+        raise ValueError(f"LLM_MODEL={SCRIPTED_MODEL} is the name of runs without a model")
     install_log_masking([values["LLM_BASE_URL"], values["LLM_API_KEY"]])
     client = QwenClient(
         base_url=values["LLM_BASE_URL"], api_key=values["LLM_API_KEY"], model=values["LLM_MODEL"]

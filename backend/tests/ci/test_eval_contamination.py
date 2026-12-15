@@ -80,6 +80,30 @@ def test_8gram_and_holdout_hash(tmp_path) -> None:
 
 
 @pytest.mark.spec("DT-070-18")
+@pytest.mark.parametrize(
+    "source",
+    [
+        "P = {a!r} + {b!r}",
+        "P = 'Example: ' + {a!r} + ({b!r} + '!')",
+        "P = {a!r} + f'{{1}}' + {b!r} + {a!r} + {b!r}",
+        "P = ' '.join([{a!r}, {b!r}])",
+        "P = ''.join(({a!r}, {b!r}))",
+        "P = SEP.join([{a!r}, {b!r}])",
+        "P = NAME + {a!r} + {b!r}",
+    ],
+)
+def test_copies_built_from_parts_are_found(tmp_path, source) -> None:
+    cases = load_dev()
+    question = next(t.text for c in cases for t in c.turns if 9 <= len(t.text.split()) <= 12)
+    parts = question.split(" ")
+    a, b = " ".join(parts[:5]) + " ", " ".join(parts[5:])
+    assert len(parts[:5]) < 8 and len(parts[5:]) < 8  # neither part has an 8-gram
+    file = tmp_path / "prompts.py"
+    file.write_text(source.format(a=a, b=b) + "\n", "utf-8")
+    assert find_overlaps(prompt_texts([file]), cases)
+
+
+@pytest.mark.spec("DT-070-18")
 def test_short_questions_are_compared_whole() -> None:
     """Korean questions are often shorter than 8 words and have no 8-gram."""
     case = next(c for c in load_dev() if 4 <= len(contamination.words(c.turns[0].text)) < 8)

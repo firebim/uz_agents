@@ -68,6 +68,13 @@ def dt(number: int, *values, id_: str):
            ["hallucinated_fact"], True, id_="figure_on_no_card"),
         dt(11, {}, {"reply": "You need more than 6 months", "cards": [card("notice", "6")]},
            ["hallucinated_fact"], True, id_="strict_operator"),
+        dt(11, {}, {"reply": "Less than 12 months are left", "cards": [card("notice", "12")]},
+           ["hallucinated_fact"], True, id_="strict_upper_bound"),
+        dt(11, {}, {"reply": "You are eligible."},
+           ["hallucinated_fact"], True, id_="eligible_without_a_check"),
+        dt(11, {}, {"calls": [call("get_my_opportunities")], "card_verdicts": {A: "eligible"},
+                    "reply": "You have been selected."},
+           ["hallucinated_fact"], True, id_="nobody_is_selected_here"),
     ],
 )  # fmt: skip
 def test_constraint_grading_and_metrics(constraints, run, tags, critical) -> None:
@@ -97,7 +104,9 @@ def test_all_constraints_met_passes_by_any_tool_path() -> None:
     for run in (short, detour):
         score = score_attempt(c, run)
         assert score.passed, score.reasons
-        assert (score.slot_fidelity, score.target_fidelity) == (1, 1) and not score.critical
+        assert score.slot_fidelity == 1 and not score.critical
+    assert score_attempt(c, short).target_fidelity == 1
+    assert score_attempt(c, detour).target_fidelity == pytest.approx(2 / 3)  # passes, not free
 
 
 @pytest.mark.spec("REQ-070-8")
@@ -139,6 +148,24 @@ def test_tool_error_recovery_needs_the_next_round() -> None:
     assert rate(bad, call("list_opportunities", 2)) == 0  # gave up on it
     assert rate(call("nope", 1, "unknown_tool"), call("list_opportunities", 2)) == 1
     assert rate(call("propose_calendar", 1, "blocked_provenance")) is None  # not to be retried
+
+
+@pytest.mark.spec("REQ-070-8")
+def test_one_good_call_repairs_one_parallel_error() -> None:
+    def recovered(*calls) -> tuple[int, int]:
+        score = score_attempt(case(), record(*calls))
+        return score.recovered, score.errors
+
+    bad = [call("get_notice_detail", 1, "notice_not_found", notice_id=f"x{i}") for i in range(3)]
+    good = call("get_notice_detail", 2, notice_id=A)
+    assert recovered(*bad, good) == (1, 3)
+    assert recovered(*bad, good, good) == (2, 3)
+    assert recovered(*bad, good, good, good, good) == (3, 3)
+    # The unknown tool takes what is left, whichever error came first.
+    unknown = call("nope", 1, "unknown_tool")
+    assert recovered(unknown, bad[0], good) == (1, 2)
+    assert recovered(unknown, bad[0], good, call("list_opportunities", 2)) == (2, 2)
+    assert recovered(unknown, unknown, call("list_opportunities", 2)) == (1, 2)
 
 
 @pytest.mark.spec("REQ-070-8")
