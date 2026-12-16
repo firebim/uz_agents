@@ -37,6 +37,7 @@ __all__ = [
     "MAX_RETRY_AFTER_SECONDS",
     "GLOBAL_PER_SECOND",
     "PER_CHAT_PER_SECOND",
+    "CALLBACK_ANSWER_MAX_CHARS",
     "Delivery",
     "DeliveryResult",
     "Notifier",
@@ -60,6 +61,9 @@ MAX_RETRY_AFTER_SECONDS = 30
 GLOBAL_PER_SECOND = 25
 PER_CHAT_PER_SECOND = 1
 """REQ-030-13: send rate limits within one run."""
+
+CALLBACK_ANSWER_MAX_CHARS = 200
+"""Telegram's limit for the text of ``answerCallbackQuery``."""
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 
@@ -207,6 +211,20 @@ class TelegramBotApi:
             description=description if isinstance(description, str) else None,
             retry_after=params.get("retry_after"),
         )
+
+    def send_chat_action(self, chat_id: int, action: str = "typing") -> ApiResponse:
+        """Show ``action`` in the chat for about 5 seconds (REQ-030-4)."""
+        return self.call("sendChatAction", {"chat_id": chat_id, "action": action})
+
+    def answer_callback_query(
+        self, callback_query_id: str, text: str | None = None, *, show_alert: bool = False
+    ) -> ApiResponse:
+        """End the button's loading state, with a short note for the user if ``text`` is given."""
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if text:
+            payload["text"] = text[:CALLBACK_ANSWER_MAX_CHARS]
+            payload["show_alert"] = show_alert
+        return self.call("answerCallbackQuery", payload)
 
 
 class RateLimiter:

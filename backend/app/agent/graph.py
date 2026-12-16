@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import logging
 import secrets
-from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any, Literal, get_args
 
@@ -31,14 +30,13 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langsmith import tracing_context
 
+from app.agent.fallback import current_opportunities
 from app.agent.hooks import AgentHooks
 from app.agent.prompts import synthesize_prompt, system_prompt, untrusted
 from app.agent.state import MAX_LLM_ROUNDS, AgentState, LoggedCall, TurnContext
 from app.agent.tools import (
-    CardRef,
     SimulateEligibilityArgs,
     ToolCall,
-    ToolContext,
     ToolRegistry,
     ToolTurn,
     build_registry,
@@ -73,19 +71,6 @@ def _simulated_facts(call: LlmToolCall) -> dict[str, Any]:
     """The facts of a simulation that worked, as the tool read them."""
     args = SimulateEligibilityArgs.model_validate(json.loads(call.arguments))
     return args.model_dump(mode="json", include=_SLOTS, exclude_none=True)
-
-
-def _current_opportunities(registry: ToolRegistry, ctx: ToolContext) -> Sequence[CardRef]:
-    """What the rule engine can say without an LLM: the user's verdicts, or the open notices
-    when there is no profile. The registry turns every failure into "nothing found"."""
-    turn = ToolTurn()
-    if registry.execute(ctx, turn, "get_my_opportunities", {}).error is None:
-        return turn.cards
-    turn = ToolTurn()
-    listed = registry.execute(ctx, turn, "list_opportunities", {}).content
-    for item in listed.get("notices", ()):
-        registry.execute(ctx, turn, "get_notice_detail", {"notice_id": item["notice_id"]})
-    return turn.cards
 
 
 def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -> AgentGraph:
@@ -210,7 +195,7 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
             "status": "fallback_offline",
             "cards": hooks.cards.offline(
                 ctx,
-                _current_opportunities(tool_registry, ctx),
+                current_opportunities(tool_registry, ctx),
                 state["risk_hints"],
                 [ref for ref in state["turn"].cards if ref.kind in _SAFETY_KINDS],
             ),

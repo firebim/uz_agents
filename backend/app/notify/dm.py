@@ -100,10 +100,21 @@ class TelegramDM:
         )
 
 
-def send_dm_message(api: TelegramBotApi, chat_id: int, message: OutgoingMessage) -> DeliveryResult:
-    """One private message outside a run (webhook replies). No retry wait."""
+def _no_wait(_seconds: float) -> None:
+    pass
+
+
+def send_dm_message(
+    api: TelegramBotApi,
+    chat_id: int,
+    message: OutgoingMessage,
+    *,
+    sleep: Callable[[float], None] = _no_wait,
+) -> DeliveryResult:
+    """One private message outside a run. No wait before the 429 retry, because a webhook
+    reply runs inside a request. A background sender passes a real ``sleep``."""
     return send_with_policy(
-        api, "sendMessage", message.payload(chat_id), to_channel=False, sleep=lambda _s: None
+        api, "sendMessage", message.payload(chat_id), to_channel=False, sleep=sleep
     )
 
 

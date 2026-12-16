@@ -72,7 +72,9 @@ class CalendarService:
     """Sends the ``.ics`` of one notice to one user's private chat.
 
     ``sent_at`` (last success per (user, notice)) and ``lock`` belong to the process and are
-    passed in, so instances are cheap and all share the same window.
+    passed in, so instances are cheap and all share the same window. A send that is under way
+    counts as well: a double press, or the button and the mini app at the same moment, gives
+    one file.
     """
 
     def __init__(
@@ -106,21 +108,36 @@ class CalendarService:
             raise CalendarError("write_access_required")  # DT-030-44
         key = (user_id, notice_id)
         now = self._real_clock.now()
-        with self._lock:
+        with self._lock:  # checked and taken in one step, so two presses cannot both pass
             last = self._sent_at.get(key)
-        if last is not None and now - last < CALENDAR_RESEND_WINDOW:
-            raise CalendarError("calendar_send_too_often")  # DT-030-45
+            if last is not None and now - last < CALENDAR_RESEND_WINDOW:
+                raise CalendarError("calendar_send_too_often")  # DT-030-45
+            self._sent_at[key] = now
+        sent = False
+        try:
+            result = self._deliver(user_id, notice, now)
+            sent = result.sent
+        finally:
+            with self._lock:
+                if sent:
+                    self._sent_at[key] = self._real_clock.now()
+                elif last is None:  # only a successful send counts (030 §2.2)
+                    self._sent_at.pop(key, None)
+                else:
+                    self._sent_at[key] = last
+        return result
+
+    def _deliver(self, user_id: int, notice: NoticeInfo, now: dt.datetime) -> CalendarSendResult:
+        """One ``sendDocument`` and its outcome (DT-030-46)."""
         lang = self._lang(user_id)
         result = send_dm_document(
             self._bot_api,
             user_id,
-            filename=ics_filename(notice_id),
+            filename=ics_filename(notice.id),
             content=build_ics(notice, lang, dtstamp=now),
             caption=render_plain("calendar.caption", lang, self._business()),
         )
-        if result.outcome == "sent":  # DT-030-46
-            with self._lock:
-                self._sent_at[key] = self._real_clock.now()
+        if result.outcome == "sent":
             return CalendarSendResult(sent=True)
         if result.outcome == "blocked":
             with Session(self._engine) as session:  # DT-030-7

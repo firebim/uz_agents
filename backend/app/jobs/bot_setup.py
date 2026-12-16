@@ -1,9 +1,9 @@
 """Bot setup CLI (spec 030 REQ-030-6): ``python -m app.jobs.bot_setup``.
 
 Calls, in order, ``setWebhook`` (``{API_BASE_URL}/telegram/webhook``, the webhook secret,
-``allowed_updates`` = message, my_chat_member), ``setChatMenuButton`` (default menu button
-opening ``MINIAPP_URL``) and ``setMyCommands`` (``/start``). Exit code 1 if any call fails.
-Running it again with the same settings gives the same result.
+``allowed_updates`` = message, my_chat_member, callback_query), ``setChatMenuButton`` (default
+menu button opening ``MINIAPP_URL``) and ``setMyCommands`` (``/start``). Exit code 1 if any
+call fails. Running it again with the same settings gives the same result.
 
 This is a one-off admin command, not a ``JobName`` job, so it takes no job lock and does not
 look at ``demo_mode``. It needs only its own four variables (030 §3.3).
@@ -29,7 +29,7 @@ __all__ = ["REQUIRED", "ALLOWED_UPDATES", "setup_calls", "run_bot_setup", "main"
 logger = logging.getLogger("app.jobs.bot_setup")
 
 REQUIRED = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "MINIAPP_URL", "API_BASE_URL")
-ALLOWED_UPDATES = ["message", "my_chat_member"]
+ALLOWED_UPDATES = ["message", "my_chat_member", "callback_query"]
 MENU_LANG = "uz"
 
 

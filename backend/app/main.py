@@ -14,7 +14,8 @@ business date (000 REQ-000-1).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -25,6 +26,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.inflight import create_inflight_table
 from app.agent.memory import create_agent_tables
 from app.api import admin as admin_api
 from app.api import calendar as calendar_api
@@ -47,6 +49,7 @@ from app.core.settings import Settings, load_settings
 from app.ingest.store import create_notice_tables
 from app.jobs import JobWiring, build_jobs, sql_notice_info
 from app.jobs.job_runs import create_job_run_tables
+from app.llm.client import ChatLlm
 from app.notify.notifier import TelegramBotApi
 from app.notify.store import create_notify_tables
 from app.rules.phase import notice_phase
@@ -79,6 +82,7 @@ def create_all_tables(engine: Engine) -> None:
     profile_store.create_profile_tables(engine)
     create_job_run_tables(engine)
     create_agent_tables(engine)
+    create_inflight_table(engine)
 
 
 # --- router wiring ----------------------------------------------------------------------------
@@ -137,7 +141,12 @@ def _calendar_url(
     return build
 
 
-def _wire_routers(app: FastAPI, services: AppServices, bot_api: TelegramBotApi | None) -> None:
+def _wire_routers(
+    app: FastAPI,
+    services: AppServices,
+    bot_api: TelegramBotApi | None,
+    agent_llm: Callable[[], ChatLlm] | None,
+) -> None:
     store = profile_store.SqlProfileStore(services.engine)
     telegram_api.configure_notify_api(
         app,
@@ -145,6 +154,7 @@ def _wire_routers(app: FastAPI, services: AppServices, bot_api: TelegramBotApi |
         profiles=store.get_profile,
         bot_api=bot_api,
         init_db=False,  # create_all_tables already ran
+        agent_llm=agent_llm,
     )
     overrides = app.dependency_overrides
     overrides[profile_store.get_profile_store] = _store
@@ -180,6 +190,16 @@ def _install_error_handlers(app: FastAPI) -> None:
         return _error(500, "internal_error")
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Chat turns outlive their webhook request, so they are picked up and waited for here
+    (REQ-060-14)."""
+    agent = app.state.notify.agent
+    await agent.start()
+    yield
+    await agent.stop()
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -190,11 +210,13 @@ def create_app(
     bot_api: TelegramBotApi | None = None,
     job_wiring: Mapping[str, object] | None = None,
     fixtures_dir: Path | None = None,
+    agent_llm: Callable[[], ChatLlm] | None = None,
 ) -> FastAPI:
     """Build the API. Arguments other than ``settings`` are for tests.
 
     ``bot_api`` replaces the Telegram client (fake HTTP in tests); ``job_wiring`` passes
-    extra ``JobWiring`` fields (e.g. ``llm_factory``) to the built-in ``pipeline``/``remind``.
+    extra ``JobWiring`` fields (e.g. ``llm_factory``) to the built-in ``pipeline``/``remind``;
+    ``agent_llm`` makes the LLM of the chat agent.
     """
     if settings is None:
         settings = load_settings("api")  # raises ConfigError (REQ-000-11·27)
@@ -222,7 +244,7 @@ def create_app(
         )
         jobs = build_jobs(wiring)
 
-    app = FastAPI(title="uz_agents API", version=settings.version)
+    app = FastAPI(title="uz_agents API", version=settings.version, lifespan=_lifespan)
     services = AppServices(
         settings=settings, engine=engine, real_clock=clock, jobs=jobs, fixtures_dir=fixtures
     )
@@ -237,7 +259,7 @@ def create_app(
     )
     _install_error_handlers(app)
 
-    _wire_routers(app, services, bot_api)
+    _wire_routers(app, services, bot_api, agent_llm)
 
     app.include_router(health_api.router)
     app.include_router(config_api.router)

@@ -5,6 +5,10 @@ that one business date, so moving the demo clock in the middle of a turn cannot 
 With the system clock the date is taken from the same instant that the turn is stored with, so
 midnight cannot fall between the two.
 
+If the LLM fails and the caller gave a ``fallback``, the same graph runs once more with it
+(DT-060-12). Both runs are one turn: one clock reading and one row of memory. Importing this
+module does not import LangGraph.
+
 Turns of the same conversation must not overlap; the caller serializes them (REQ-060-14, T-25).
 Turns of different conversations may run at the same time on one :class:`ChatAgent`.
 """
@@ -14,9 +18,9 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
-from app.agent.graph import AgentGraph, run_graph
 from app.agent.memory import SimSlots, StoredTurn, TurnMemory, history_messages, shown_cards
 from app.agent.state import TURN_TIMEOUT_SECONDS, AgentState, LoggedCall, TurnContext
 from app.agent.tools import CardRef, NoticeSource, ToolContext, UserBinding
@@ -24,6 +28,9 @@ from app.core.clock import BusinessClock, BusinessDate, RealClock, tashkent_date
 from app.llm.client import ChatLlm, ChatOptions, LlmUsage
 from app.schemas.agent import AgentCard, AgentChannel, AgentRunStatus, AnswerType, SlotName
 from app.schemas.common import Lang
+
+if TYPE_CHECKING:
+    from app.agent.graph import AgentGraph
 
 __all__ = ["TurnRequest", "TurnResult", "ChatAgent"]
 
@@ -47,7 +54,7 @@ class TurnRequest:
 class TurnResult:
     status: AgentRunStatus
     answer_type: AnswerType | None
-    """``None`` after an ``[OFFLINE]`` fallback."""
+    """``None`` after a ``fallback_offline``."""
     commentary: str
     asked_slots: tuple[SlotName, ...]
     cards: tuple[AgentCard, ...]
@@ -59,7 +66,36 @@ class TurnResult:
     """What the user wrote, masked."""
     calls: tuple[LoggedCall, ...] = field(repr=False)
     refs: tuple[CardRef, ...] = field(repr=False)
-    """Server data behind ``cards``. Empty after a fallback."""
+    """Server data behind ``cards``. Empty after a ``fallback_offline``."""
+
+
+def _answered(state: AgentState) -> bool:
+    """Whether the cards shown are those of the turn's tools, not the offline summary."""
+    return state["status"] != "fallback_offline"
+
+
+def _prefer_cached(failed: AgentState, second: AgentState) -> AgentState:
+    """The prepared answer if it found anything to show, else the offline summary."""
+    if second["status"] != "ok" or not second["cards"]:
+        return failed
+    for flag in failed["turn"].guard_flags:
+        second["turn"].flag(flag)
+    # A safety card that only the failed run had stays (DT-060-20).
+    shown = {card.kind for card in second["cards"]}
+    kept = [
+        card
+        for card in failed["cards"]
+        if card.kind in ("fraud", "out_of_scope") and card.kind not in shown
+    ]
+    return {
+        **second,
+        "status": "fallback_cached",
+        "cards": [*second["cards"], *kept],
+        "error": failed["error"],
+        "round": failed["round"],
+        "usage": failed["usage"],
+        "calls": (*failed["calls"], *second["calls"]),
+    }
 
 
 class ChatAgent:
@@ -84,7 +120,11 @@ class ChatAgent:
         self._options = options or ChatOptions()
         self._timer = timer
 
-    def run_turn(self, request: TurnRequest, llm: ChatLlm) -> TurnResult:
+    def run_turn(
+        self, request: TurnRequest, llm: ChatLlm, fallback: ChatLlm | None = None
+    ) -> TurnResult:
+        from app.agent.graph import run_graph  # slow, so only where a turn is run
+
         now, date = self._real_clock.now(), self._clock.resolve()
         if not date.demo_mode:
             date = BusinessDate(tashkent_date(now), date.clock_source)
@@ -119,6 +159,10 @@ class ChatAgent:
             "trusted_notice_ids": sorted({i for t in earlier for i in t.referenced_notice_ids}),
         }
         state = run_graph(self._graph, start, context)
+        if state["status"] == "fallback_offline" and fallback is not None:
+            # It answers at once, so the time that the failed LLM used up does not matter.
+            second = run_graph(self._graph, start, replace(context, llm=fallback, deadline=None))
+            state = _prefer_cached(state, second)
 
         try:
             self._memory.append(request.session_key, date, now, self._summary(state, earlier))
@@ -139,7 +183,7 @@ class ChatAgent:
             asked_slots=state["asked_slots"],
             referenced_notice_ids=tuple(sorted(trusted)),
             accumulated_sim_slots=before.merged(state["sim_slots"]),
-            cards_shown=shown_cards(turn.cards if state["status"] == "ok" else (), trusted),
+            cards_shown=shown_cards(turn.cards if _answered(state) else (), trusted),
         )
 
     @staticmethod
@@ -157,5 +201,5 @@ class ChatAgent:
             usage=state["usage"],
             user_text=state["masked_text"],
             calls=state["calls"],
-            refs=tuple(turn.cards) if state["status"] == "ok" else (),
+            refs=tuple(turn.cards) if _answered(state) else (),
         )

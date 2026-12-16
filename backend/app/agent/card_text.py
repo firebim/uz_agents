@@ -427,6 +427,68 @@ TEXT: dict[str, _Texts] = {
         "ko": "지금은 도우미가 답할 수 없습니다. 접수 중인 공지를 찾지 못했습니다.",
         "en": "The assistant cannot answer right now. No open notices were found.",
     },
+    "cached": {
+        "uz": "Yordamchi hozir javob bera olmayapti. Bu oldindan tayyorlangan javob: kartalardagi "
+        "maʼlumotlar hozir qoidalar boʻyicha tekshirildi.",
+        "ru": "Помощник сейчас не может ответить. Это заранее подготовленный ответ: данные на "
+        "карточках только что проверены по правилам.",
+        "ko": "지금은 도우미가 답할 수 없습니다. 미리 준비한 답변이며, 카드의 내용은 방금 규칙으로 "
+        "확인했습니다.",
+        "en": "The assistant cannot answer right now. This is a prepared answer; the details on "
+        "the cards were checked just now by fixed rules.",
+    },
+    # Telegram: the confirmation button, what pressing it answers (at most 200 characters),
+    # and the message after a turn was lost
+    "calendar_button": {
+        "uz": "📅 Taqvim faylini yuborish: {v}",
+        "ru": "📅 Прислать файл календаря: {v}",
+        "ko": "📅 캘린더 파일 받기: {v}",
+        "en": "📅 Send the calendar file: {v}",
+    },
+    "calendar_sent": {
+        "uz": "Taqvim fayli yuborildi.",
+        "ru": "Файл календаря отправлен.",
+        "ko": "캘린더 파일을 보냈습니다.",
+        "en": "The calendar file was sent.",
+    },
+    "calendar_send_too_often": {
+        "uz": "Fayl hozirgina yuborildi. Suhbatni tekshiring.",
+        "ru": "Файл только что отправлен. Проверьте чат.",
+        "ko": "방금 보낸 파일입니다. 대화창을 확인하세요.",
+        "en": "The file was sent a moment ago. Please check the chat.",
+    },
+    "calendar_unavailable": {
+        "uz": "Bu eʼlon uchun taqvim fayli endi mavjud emas.",
+        "ru": "Для этого объявления файла календаря больше нет.",
+        "ko": "이 공지는 이제 캘린더 파일을 만들 수 없습니다.",
+        "en": "There is no calendar file for this notice any more.",
+    },
+    "write_access_required": {
+        "uz": "Bot sizga yoza olmaydi. Avval /start ni yuboring, keyin tugmani qayta bosing.",
+        "ru": "Бот не может вам писать. Отправьте /start и нажмите кнопку ещё раз.",
+        "ko": "봇이 메시지를 보낼 수 없습니다. /start를 보낸 뒤 버튼을 다시 누르세요.",
+        "en": "The bot may not write to you. Send /start, then press the button again.",
+    },
+    "telegram_send_failed": {
+        "uz": "Faylni yuborib boʻlmadi. Birozdan keyin qayta bosing.",
+        "ru": "Не удалось отправить файл. Нажмите ещё раз чуть позже.",
+        "ko": "파일을 보내지 못했습니다. 잠시 뒤 다시 누르세요.",
+        "en": "The file could not be sent. Please press again a little later.",
+    },
+    "calendar_rejected": {
+        "uz": "Bu tugma sizga tegishli emas yoki eskirgan. Eʼlon haqida qayta soʻrang.",
+        "ru": "Эта кнопка не ваша или устарела. Спросите об объявлении ещё раз.",
+        "ko": "내 버튼이 아니거나 오래된 버튼입니다. 공지에 대해 다시 물어보세요.",
+        "en": "This button is not yours or is out of date. Please ask about the notice again.",
+    },
+    "ask_again": {
+        "uz": "Kechirasiz, oxirgi savolingizga javob yetib bormagan boʻlishi mumkin. Iltimos, uni "
+        "qayta yuboring.",
+        "ru": "Извините, ответ на ваш последний вопрос мог не дойти. Пожалуйста, отправьте его "
+        "ещё раз.",
+        "ko": "죄송합니다. 마지막 질문의 답이 전달되지 않았을 수 있습니다. 다시 보내 주세요.",
+        "en": "Sorry, the answer to your last question may not have arrived. Please send it again.",
+    },
     # fixed sentences instead of blocked prose
     "neutral": {
         "uz": "Tekshirilgan maʼlumotlar quyidagi kartalarda.",
