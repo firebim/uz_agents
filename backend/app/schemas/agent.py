@@ -305,6 +305,9 @@ class AgentMetricsResponse(ContractModel):
     p95_ms: int | None = Field(ge=0)
     guard_triggered_rate: float | None = Field(ge=0, le=1)
     offline_fallback_rate: float | None = Field(ge=0, le=1)
+    tokens_per_successful_task: float | None = Field(
+        ge=0, description="Tokens of all turns per turn that the LLM answered."
+    )
     playground_budget: PlaygroundBudget
     db_size_bytes: int | None = Field(ge=0, description="null when the DB cannot report it.")
     storage_warning: bool = Field(description="true above 70% of the free DB size.")

@@ -37,9 +37,10 @@ import hmac
 import json
 import logging
 import re
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -691,6 +692,8 @@ class ToolResult:
     name: str
     content: dict[str, Any]
     error: str | None = None
+    duration_ms: int = field(default=0, compare=False)
+    """Measured by :meth:`ToolRegistry.execute_round`."""
 
     def to_json(self) -> str:
         """The ``tool`` message content."""
@@ -790,6 +793,10 @@ class ToolRegistry:
         """Registration order, which keeps the LLM prompt prefix stable for its KV cache."""
         return [s for s in self._specs.values() if with_user or s.scope == "public"]
 
+    def knows(self, name: str) -> bool:
+        """Whether ``name`` is a tool. The LLM can write anything there."""
+        return name in self._specs
+
     def openai_tools(self, *, with_user: bool) -> list[dict[str, Any]]:
         """The ``tools`` parameter of an OpenAI-compatible chat completion."""
         return [
@@ -834,7 +841,13 @@ class ToolRegistry:
         card handles and the duplicate check deterministic.
         """
         turn.llm_rounds += 1
-        return [self.execute(ctx, turn, call.name, call.arguments) for call in calls]
+        results = []
+        for call in calls:
+            started = time.perf_counter()
+            result = self.execute(ctx, turn, call.name, call.arguments)
+            spent = round((time.perf_counter() - started) * 1000)
+            results.append(replace(result, duration_ms=spent))
+        return results
 
 
 def _parse_args(model: type[ToolArgs], arguments: str | Mapping[str, Any]) -> ToolArgs:

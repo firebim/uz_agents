@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from app.agent.memory import SimSlots, StoredTurn, TurnMemory, history_messages, shown_cards
 from app.agent.state import TURN_TIMEOUT_SECONDS, AgentState, LoggedCall, TurnContext
 from app.agent.tools import CardRef, NoticeSource, ToolContext, UserBinding
+from app.agent.tracing import NO_TRACE, TurnTrace
 from app.core.clock import BusinessClock, BusinessDate, RealClock, tashkent_date
 from app.llm.client import ChatLlm, ChatOptions, LlmUsage
 from app.schemas.agent import AgentCard, AgentChannel, AgentRunStatus, AnswerType, SlotName
@@ -48,6 +49,9 @@ class TurnRequest:
     forwarded: bool = False
     user: UserBinding | None = field(default=None, repr=False)
     callback_key: bytes | None = field(default=None, repr=False)
+    trace: TurnTrace | None = field(default=None, repr=False)
+    limit_key: str | None = field(default=None, repr=False)
+    """Whom the turn limits count. ``None``: the conversation."""
 
 
 @dataclass(frozen=True)
@@ -128,6 +132,8 @@ class ChatAgent:
         now, date = self._real_clock.now(), self._clock.resolve()
         if not date.demo_mode:
             date = BusinessDate(tashkent_date(now), date.clock_source)
+        if request.trace is not None:
+            request.trace.begin(date, now, llm.model)
         tools = ToolContext(
             today=date.today,
             clock_source=date.clock_source,
@@ -151,6 +157,7 @@ class ChatAgent:
             timer=self._timer,
             options=self._options,
             deadline=self._timer() + TURN_TIMEOUT_SECONDS if limited else None,
+            trace=request.trace or NO_TRACE,
         )
         start: AgentState = {
             "raw_text": request.text,
@@ -160,6 +167,8 @@ class ChatAgent:
         }
         state = run_graph(self._graph, start, context)
         if state["status"] == "fallback_offline" and fallback is not None:
+            if request.trace is not None:
+                request.trace.begin(date, now, fallback.model)
             # It answers at once, so the time that the failed LLM used up does not matter.
             second = run_graph(self._graph, start, replace(context, llm=fallback, deadline=None))
             state = _prefer_cached(state, second)

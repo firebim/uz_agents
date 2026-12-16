@@ -424,6 +424,19 @@
           ],
           "title": "Offline Fallback Rate"
         },
+        "tokens_per_successful_task": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Tokens of all turns per turn that the LLM answered.",
+          "title": "Tokens Per Successful Task"
+        },
         "playground_budget": {
           "$ref": "#/$defs/PlaygroundBudget"
         },
@@ -462,6 +475,7 @@
         "p95_ms",
         "guard_triggered_rate",
         "offline_fallback_rate",
+        "tokens_per_successful_task",
         "playground_budget",
         "db_size_bytes",
         "storage_warning",

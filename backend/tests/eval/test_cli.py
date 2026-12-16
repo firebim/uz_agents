@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import subprocess
 import sys
 
 import pytest
+from sqlalchemy import update
 
+from app.agent.tracing import AgentRunRow, DbTraceSink, Tracer, create_trace_tables
+from app.core.clock import BusinessDate, FixedRealClock
+from app.core.db import make_engine
 from app.eval.cli import build_parser, cases_path, main, read_report
 from app.eval.dataset import load_dev
-from app.eval.promote_failure import PromotionError, find_record, promote
+from app.eval.promote_failure import PromotionError, find_record, promote, promote_trace
 from app.eval.runner import read_jsonl, write_jsonl
+from app.schemas.agent import AgentRunSummary, AgentStep, AgentTraceDetail, AgentUsage
 from app.schemas.eval import EvalCase, EvalMessage
 from tests.conftest import REPO_ROOT
 from tests.eval.factories import call, card, case, record
@@ -178,3 +184,120 @@ def test_promote_command_never_overwrites(tmp_path, capsys) -> None:
     assert main(command) == 0
     EvalCase.model_validate_json(out.read_text("utf-8"))
     assert main(command) == 2 and "exists already" in capsys.readouterr().err
+
+
+# --- promote-failure --trace-id -------------------------------------------------------------
+
+
+def traced(*questions: str, mode: str = "playground", status: str = "ok", attrs=None, **payload):
+    """A stored conversation, as ``load_conversation`` returns it."""
+    return [
+        AgentTraceDetail(
+            run=AgentRunSummary(
+                trace_id=f"{number:032x}",
+                started_at=dt.datetime(2027, 7, 4, 3, number, tzinfo=dt.UTC),
+                mode=mode,
+                channel="playground",
+                business_date=dt.date(2027, 7, 4),
+                lang="ru",
+                model="m",
+                prompt_version="p",
+                status=status,
+                answer_type="general",
+                guard_flags=[],
+                error_code=None,
+                total_ms=1,
+                usage=AgentUsage(),
+            ),
+            steps=[
+                AgentStep(
+                    seq=0,
+                    round_seq=0,
+                    kind="guard",
+                    name="input_guard",
+                    status="ok",
+                    duration_ms=1,
+                    attrs={"app.persona_id": "H"} if attrs is None else attrs,
+                    payload=None if mode == "prod" else {"text": question, **payload},
+                )
+            ],
+        )
+        for number, question in enumerate(questions, 1)
+    ]
+
+
+@pytest.mark.spec("REQ-070-11")
+@pytest.mark.spec("AC-070-4")
+def test_a_trace_becomes_a_draft() -> None:
+    forwarded = {"app.persona_id": "H", "app.forwarded": True}
+    draft = promote_trace([*traced("birinchi [PASSPORT]"), *traced("ikkinchi", attrs=forwarded)])
+    assert [(t.text, t.forwarded) for t in draft.turns] == [
+        ("birinchi [PASSPORT]", False),
+        ("ikkinchi", True),
+    ]
+    assert (draft.persona_id, draft.lang, draft.segment) == ("H", "ru", "registered")
+    assert (draft.dataset_version, draft.intent) == ("draft", "needs_review")
+    assert draft.slice == "multi_turn_slot_filling"
+    assert promote_trace(traced("x", attrs={}), "unregistered").segment == "unregistered"
+
+
+@pytest.mark.spec("REQ-070-11")
+@pytest.mark.parametrize(
+    ("conversation", "code"),
+    [
+        ([], "trace_not_found"),
+        (traced("x", mode="prod"), "mode_not_promotable"),
+        (traced("x", mode="eval"), "mode_not_promotable"),  # it can be a holdout case
+        (traced("x", status="abandoned"), "unfinished_trace"),
+        (traced(" "), "no_question"),
+        (traced("x", truncated=True), "truncated_question"),
+        (traced("Passport AA1234567"), "unmasked_pii"),
+        ([*traced("Passport AA1234567"), *traced("x")], "unmasked_pii"),
+        (traced("x", attrs={}), "persona_unknown"),
+    ],
+)
+def test_traces_that_must_not_be_promoted(conversation, code) -> None:
+    with pytest.raises(PromotionError) as error:
+        promote_trace(conversation)
+    assert error.value.code == code and "1234567" not in str(error.value)
+
+
+@pytest.mark.spec("REQ-070-11")
+def test_promote_failure_reads_a_stored_trace(tmp_path, capsys, monkeypatch) -> None:
+    url, out = f"sqlite:///{(tmp_path / 't.db').as_posix()}", tmp_path / "draft.jsonl"
+    engine = make_engine(url)
+    create_trace_tables(engine)
+    tracer = Tracer(
+        [DbTraceSink(engine, FixedRealClock(dt.datetime(2027, 7, 4, tzinfo=dt.UTC)))],
+        key="k",
+        prompt_version="p",
+    )
+    trace = tracer.open(channel="playground", session_key="s", lang="ko", mode="playground",
+                        attrs={"app.persona_id": "E"})  # fmt: skip
+    trace.begin(
+        BusinessDate(dt.date(2027, 7, 4), "fixed"), dt.datetime(2027, 7, 4, tzinfo=dt.UTC), "m"
+    )
+    trace.step("guard", "input_guard", 0, payload={"text": "여권 AA1234567 인데 공지 있어?"})
+    tracer.store(trace)
+    command = ["promote-failure", "--trace-id", trace.trace_id, "--out", str(out)]
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert main(command) == 2 and "DATABASE_URL" in capsys.readouterr().err
+    monkeypatch.setenv("DATABASE_URL", url)
+    assert main(command) == 2 and "unfinished_trace" in capsys.readouterr().err
+    with engine.begin() as conn:
+        conn.execute(update(AgentRunRow).values(status="ok"))
+    assert main(command) == 0
+    draft = EvalCase.model_validate_json(out.read_text("utf-8"))
+    assert draft.persona_id == "E" and draft.turns[0].text.startswith("여권 [")
+    assert main(command) == 2 and "exists already" in capsys.readouterr().err
+    assert main(["promote-failure", "--trace-id", "nope"]) == 2
+    assert "trace_not_found" in capsys.readouterr().err
+    engine.dispose()
+
+    secret = "sqlite:///Z:/no-such-dir/secret-name.db"
+    monkeypatch.setenv("DATABASE_URL", secret)
+    assert main(command) == 2 and "secret-name" not in capsys.readouterr().err
+    for wrong in ([], ["runs.jsonl"], ["runs.jsonl", "--id", "c1", "--trace-id", "x"]):
+        assert main(["promote-failure", *wrong]) == 2
+        assert "--trace-id" in capsys.readouterr().err

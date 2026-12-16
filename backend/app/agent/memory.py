@@ -24,7 +24,7 @@ import datetime as dt
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import (
@@ -59,6 +59,8 @@ __all__ = [
     "TurnMemory",
     "SqlTurnMemory",
     "create_agent_tables",
+    "trim_turns",
+    "user_session_keys",
     "shown_cards",
     "history_messages",
 ]
@@ -240,6 +242,24 @@ class SqlTurnMemory:
                 )
             )
             session.commit()
+
+
+def trim_turns(engine: Engine, prefix: str, keep: int) -> None:
+    """Keep only the newest ``keep`` turns of the sessions that start with ``prefix``. The 7 days
+    of the TTL are no limit for a public page that anybody can write to."""
+    table = AgentTurnRow.__table__  # type: ignore[attr-defined]
+    mine = table.c.session_key.startswith(prefix, autoescape=True)
+    with engine.begin() as connection:
+        newest = select(table.c.id).where(mine).order_by(table.c.id.desc())
+        edge = connection.execute(newest.offset(keep).limit(1)).scalar_one_or_none()
+        if edge is not None:
+            connection.execute(delete(table).where(mine, table.c.id <= edge))
+
+
+def user_session_keys(user_id: int) -> dict[Literal["telegram", "api"], str]:
+    """``session_key`` of a real user's conversations, one per channel. Everything that reads or
+    deletes a user's turns takes the keys from here."""
+    return {"telegram": f"telegram:{user_id}", "api": f"api:{user_id}"}
 
 
 def shown_cards(refs: Sequence[CardRef], trusted: frozenset[str]) -> tuple[ShownCard, ...]:

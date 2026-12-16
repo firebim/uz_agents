@@ -35,9 +35,11 @@ from sqlmodel import Session
 from app.agent import inflight
 from app.agent.card_text import text
 from app.agent.chat import TurnRequest, TurnResult
+from app.agent.memory import user_session_keys
 from app.agent.service import AgentService, KeyedLocks
 from app.agent.telegram_html import render_answer, render_note
 from app.agent.tools import ServerIdentity, UserBinding, confirm_calendar
+from app.agent.tracing import Tracer, TurnTrace
 from app.api.deps import AppServices
 from app.notify.calendar_service import CalendarError, CalendarErrorCode, CalendarService
 from app.notify.dm import send_dm_message
@@ -174,6 +176,7 @@ class TelegramAgent:
         *,
         services: AppServices,
         agent: AgentService,
+        tracer: Tracer,
         bot_api: TelegramBotApi,
         calendar: CalendarService,
         callback_key: bytes,
@@ -184,6 +187,7 @@ class TelegramAgent:
     ) -> None:
         self._services = services
         self._agent = agent
+        self._tracer = tracer
         self._bot_api = bot_api
         self._calendar = calendar
         self._key = callback_key
@@ -269,9 +273,11 @@ class TelegramAgent:
     async def _turn(self, turn: IncomingTurn) -> None:
         async with self._turns.hold(turn.user_id):  # before anything else, see ``accept``
             flags: tuple[str, ...] = ()
+            trace: TurnTrace | None = None
             try:
                 async with self._typing(turn.user_id):
                     request = await asyncio.to_thread(self._request, turn)
+                    trace = request.trace
                     result = await self._agent.answer(request)
                 flags = result.guard_flags
                 settled = await self._deliver(turn.user_id, request.lang, result)
@@ -280,18 +286,23 @@ class TelegramAgent:
                     "agent_turn_lost update_id=%s error=%s", turn.update_id, type(exc).__name__
                 )
                 settled = await self._ask_again(turn.user_id)
-            # Not in ``finally``: a turn that shutdown cancels has to stay ``running``.
+            # Not in ``finally``: a turn that shutdown cancels has to stay ``running``, here and in
+            # its trace.
             await asyncio.to_thread(self._finish, turn.update_id, flags, settled)
+            await asyncio.to_thread(self._tracer.store, trace)
 
     def _request(self, turn: IncomingTurn) -> TurnRequest:
+        session_key, lang = user_session_keys(turn.user_id)["telegram"], self._lang_of(turn.user_id)
         return TurnRequest(
-            session_key=f"telegram:{turn.user_id}",
+            session_key=session_key,
             text=turn.text,
-            lang=self._lang_of(turn.user_id),
+            lang=lang,
             channel="telegram",
             forwarded=turn.forwarded,
             user=self._bind(ServerIdentity(turn.user_id)),
             callback_key=self._key,
+            trace=self._tracer.open(channel="telegram", session_key=session_key, lang=lang),
+            limit_key=f"user:{turn.user_id}",
         )
 
     async def _deliver(self, user_id: int, lang: Lang, result: TurnResult) -> bool:

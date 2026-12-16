@@ -24,6 +24,9 @@ from sqlalchemy import Connection, delete, func, select
 from sqlmodel import Session, col
 from sqlmodel import select as orm_select
 
+from app.agent.inflight import InflightRow
+from app.agent.memory import AgentTurnRow, user_session_keys
+from app.agent.tracing import AgentRunRow, AgentStepRow
 from app.api.profile_store import EligibilityRow, ProfileRow, SelfReportRow
 from app.ingest.store import (
     ExtractionRunRow,
@@ -52,6 +55,7 @@ from app.schemas.admin import (
     UserCounts,
     VersionTrace,
 )
+from app.schemas.agent import AgentMode
 from app.schemas.eligibility import Eligibility
 from app.schemas.extraction import LlmExtraction, VerificationIssue
 from app.schemas.notice import NoticeForRules
@@ -488,6 +492,9 @@ def build_notice_stats(
 
 # --- demo reset (REQ-050-18·19, DT-050-22) --------------------------------------------------
 
+_DEMO_MODES: tuple[AgentMode, ...] = ("demo", "playground", "eval")
+"""``agent_runs.mode`` of runs that a reset deletes (REQ-050-18 ③). ``prod`` stays."""
+
 _DEMO_POST_KEY = re.compile(r"^c:-?\d+:demo:")
 """``channel_posts.post_key`` of a ``[DEMO]`` notice: ``c:{chat_id}:demo:…`` (030 §3.3)."""
 
@@ -512,8 +519,9 @@ def _delete(conn: Connection, plan: ResetPlan, table: Any, where: Any) -> None:
 def demo_reset(conn: Connection, demo_user_ids: Iterable[int]) -> ResetPlan:
     """Delete ``[DEMO]`` notice data and the demo users' data inside ``conn``'s transaction.
 
-    Keeps real notices, other users, ``bot_contacts``, ``job_runs``, ``extraction_cache`` and
-    ``notice_summaries`` (REQ-050-19). The caller owns the transaction and the job locks.
+    The demo users' chat turns and all agent traces but ``prod`` ones go too. Keeps real notices,
+    other users, ``bot_contacts``, ``job_runs``, ``extraction_cache`` and ``notice_summaries``
+    (REQ-050-19). The caller owns the transaction and the job locks.
     """
     plan = ResetPlan()
     demo_users = sorted(set(demo_user_ids))
@@ -569,5 +577,13 @@ def demo_reset(conn: Connection, demo_user_ids: Iterable[int]) -> ResetPlan:
     if demo_users:
         for table in user_tables:
             _delete(conn, plan, table, table.c.user_id.in_(demo_users))  # type: ignore[attr-defined]
+        sessions = [key for user in demo_users for key in user_session_keys(user).values()]
+        turns, inflight = AgentTurnRow.__table__, InflightRow.__table__
+        _delete(conn, plan, turns, turns.c.session_key.in_(sessions))  # type: ignore[attr-defined]
+        _delete(conn, plan, inflight, inflight.c.user_id.in_(demo_users))  # type: ignore[attr-defined]
     plan.users_reset = len(touched)
+
+    # ③ the agent traces of every mode but ``prod``. The steps go first, they refer to the runs.
+    for table in (AgentStepRow.__table__, AgentRunRow.__table__):
+        _delete(conn, plan, table, table.c.mode.in_(_DEMO_MODES))  # type: ignore[attr-defined]
     return plan
