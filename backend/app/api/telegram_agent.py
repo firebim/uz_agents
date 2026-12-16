@@ -7,9 +7,13 @@ The webhook reads an update with :func:`read_update`, answers 200 and hands the 
 * a **button press**: the signature check, one calendar file, ``answerCallbackQuery``. It works
   with ``AGENT_ENABLED=false`` too, as no LLM takes part and old buttons stay in the chat.
 
+One user's messages are handled in the order in which they arrived, each from ``typing`` to the
+last message of its answer before the next one starts. Other users do not wait for them.
+
 A turn is in ``agent_inflight`` from before the 200 until its answer is out. ``stop`` (shutdown)
-waits for the tasks; what it has to cut off stays ``running`` there, and ``start`` of the next
-process asks those users to send their question again.
+waits for the tasks; what it has to cut off stays ``running`` there, and what Telegram did not
+take after some retries becomes ``undelivered``. ``start`` of the next process asks those users
+to send their question again.
 
 Who the user is comes from the update's sender only (constitution 11). Logs have ids of updates
 and class names of errors, never text.
@@ -20,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -37,13 +41,14 @@ from app.agent.tools import ServerIdentity, UserBinding, confirm_calendar
 from app.api.deps import AppServices
 from app.notify.calendar_service import CalendarError, CalendarErrorCode, CalendarService
 from app.notify.dm import send_dm_message
-from app.notify.notifier import DeliveryResult, TelegramBotApi
+from app.notify.notifier import DeliveryResult, Outcome, TelegramBotApi
 from app.notify.render import OutgoingMessage
 from app.notify.store import apply_dm_event
 from app.schemas.common import Lang
 
 __all__ = [
     "DRAIN_SECONDS",
+    "SEND_RETRY_SECONDS",
     "TYPING_SECONDS",
     "IncomingTurn",
     "ButtonPress",
@@ -59,6 +64,10 @@ DRAIN_SECONDS = 25.0
 
 TYPING_SECONDS = 4.0
 """Telegram shows ``typing`` for 5 s after each call."""
+
+SEND_RETRY_SECONDS = (1.0, 2.0, 4.0)
+"""Waits before a message is sent again that Telegram certainly did not take (no connection,
+5xx). Short enough to end before ``DRAIN_SECONDS``."""
 
 
 # --- reading an update ------------------------------------------------------------------------
@@ -182,6 +191,8 @@ class TelegramAgent:
         self._lang_of = lang_of
         self._notice_ids = notice_ids
         self._sleep = sleep
+        self._arrivals = KeyedLocks()
+        self._turns = KeyedLocks()
         self._presses = KeyedLocks()
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -202,7 +213,7 @@ class TelegramAgent:
             return
         if users and self._services.settings.agent_enabled:
             logger.warning("agent_turns_abandoned users=%d", len(users))
-            self._spawn(self._ask_again(users))
+            self._spawn(self._ask_lost_users(users))
 
     async def drain(self, timeout: float | None = None) -> None:
         """Wait until no task is left, or for ``timeout`` seconds."""
@@ -224,31 +235,53 @@ class TelegramAgent:
         self._tasks.add(task)  # the event loop itself keeps only a weak reference
         task.add_done_callback(self._tasks.discard)
 
-    async def _ask_again(self, users: list[int]) -> None:
-        for user_id in users:
-            await asyncio.to_thread(self._send_ask_again, user_id)
+    async def _ask_lost_users(self, users: dict[int, list[int]]) -> None:
+        for user_id, update_ids in users.items():
+            async with self._turns.hold(user_id):
+                if not await self._ask_again(user_id):
+                    await asyncio.to_thread(inflight.mark_undelivered, self._engine, update_ids)
 
     # --- work ---
 
+    @asynccontextmanager
+    async def arrival(self, update: Any) -> AsyncIterator[None]:
+        """Held by the webhook from the arrival of ``update`` to :meth:`accept`. The database
+        work in between runs in threads, where a later message could overtake an earlier one of
+        the same user. Only messages for the agent wait here."""
+        try:
+            work = read_update(update, agent_enabled=self._services.settings.agent_enabled)
+        except Exception:  # malformed: ``handle_update`` deals with it
+            work = None
+        if isinstance(work, IncomingTurn):
+            async with self._arrivals.hold(work.user_id):
+                yield
+        else:
+            yield
+
     def accept(self, work: IncomingTurn | ButtonPress) -> None:
-        """Start the work and return. For a turn, ``open_turn`` is already committed."""
+        """Start the work and return. For a turn, ``open_turn`` is already committed.
+
+        Tasks start in the order in which they are made, and a turn first of all queues for its
+        user. So the order of these calls is the order of the turns.
+        """
         self._spawn(self._turn(work) if isinstance(work, IncomingTurn) else self._press(work))
 
     async def _turn(self, turn: IncomingTurn) -> None:
-        flags: tuple[str, ...] = ()
-        try:
-            async with self._typing(turn.user_id):
-                request = await asyncio.to_thread(self._request, turn)
-                result = await self._agent.answer(request)
-            flags = result.guard_flags
-            await asyncio.to_thread(self._deliver, turn.user_id, request.lang, result)
-        except Exception as exc:
-            logger.error(
-                "agent_turn_lost update_id=%s error=%s", turn.update_id, type(exc).__name__
-            )
-            await asyncio.to_thread(self._send_ask_again, turn.user_id)
-        # Not in ``finally``: a turn that shutdown cancels has to stay ``running``.
-        await asyncio.to_thread(self._finish, turn.update_id, flags)
+        async with self._turns.hold(turn.user_id):  # before anything else, see ``accept``
+            flags: tuple[str, ...] = ()
+            try:
+                async with self._typing(turn.user_id):
+                    request = await asyncio.to_thread(self._request, turn)
+                    result = await self._agent.answer(request)
+                flags = result.guard_flags
+                settled = await self._deliver(turn.user_id, request.lang, result)
+            except Exception as exc:
+                logger.error(
+                    "agent_turn_lost update_id=%s error=%s", turn.update_id, type(exc).__name__
+                )
+                settled = await self._ask_again(turn.user_id)
+            # Not in ``finally``: a turn that shutdown cancels has to stay ``running``.
+            await asyncio.to_thread(self._finish, turn.update_id, flags, settled)
 
     def _request(self, turn: IncomingTurn) -> TurnRequest:
         return TurnRequest(
@@ -261,34 +294,68 @@ class TelegramAgent:
             callback_key=self._key,
         )
 
-    def _deliver(self, user_id: int, lang: Lang, result: TurnResult) -> None:
-        business = self._services.business_clock().resolve()
+    async def _deliver(self, user_id: int, lang: Lang, result: TurnResult) -> bool:
+        """Send the answer. ``False`` if the user is still owed an answer or a note."""
+        business = await asyncio.to_thread(self._services.business_clock().resolve)
         for message in render_answer(result, lang, business):
-            sent = self._send(user_id, message)
-            if sent.outcome not in ("sent", "unknown"):  # the rest would make no sense alone
-                logger.warning("agent_answer_not_sent outcome=%s", sent.outcome)
-                return
+            outcome = await self._send(user_id, message)
+            if outcome in ("sent", "unknown"):  # "unknown" may have arrived: never send it twice
+                continue
+            # The rest would make no sense without this part.
+            if outcome == "failed_permanent":  # the same text would be refused again
+                return await self._ask_again(user_id)
+            return outcome == "blocked"
+        return True
 
-    def _send(self, user_id: int, message: OutgoingMessage) -> DeliveryResult:
-        return send_and_track(self._services, self._bot_api, user_id, message, sleep=self._sleep)
+    async def _send(self, user_id: int, message: OutgoingMessage) -> Outcome:
+        """One message, sent again after a short wait if it certainly did not arrive."""
+        waits = iter(SEND_RETRY_SECONDS)
+        while True:
+            sent = await asyncio.to_thread(
+                send_and_track,
+                self._services,
+                self._bot_api,
+                user_id,
+                message,
+                sleep=self._sleep,
+            )
+            # A 429 has had its own wait and retry. More requests would prolong the limit.
+            retry = sent.outcome == "failed" and sent.error_code != "rate_limited"
+            wait = next(waits, None) if retry else None
+            if wait is None:
+                if sent.outcome != "sent":
+                    logger.warning("agent_message_not_sent outcome=%s", sent.outcome)
+                return sent.outcome
+            await asyncio.sleep(wait)
 
-    def _send_ask_again(self, user_id: int) -> None:
+    async def _ask_again(self, user_id: int) -> bool:
+        """Ask for the question once more. ``False`` if the note certainly did not arrive."""
         try:
-            business = self._services.business_clock().resolve()
-            self._send(user_id, render_note("ask_again", self._lang_of(user_id), business))
+            note = await asyncio.to_thread(self._ask_again_note, user_id)
+            return await self._send(user_id, note) in ("sent", "unknown", "blocked")
         except Exception as exc:
             logger.error("agent_ask_again_failed error=%s", type(exc).__name__)
+            return False
 
-    def _finish(self, update_id: int, flags: tuple[str, ...]) -> None:
+    def _ask_again_note(self, user_id: int) -> OutgoingMessage:
+        business = self._services.business_clock().resolve()
+        return render_note("ask_again", self._lang_of(user_id), business)
+
+    def _finish(self, update_id: int, flags: tuple[str, ...], settled: bool) -> None:
         if flags:
             logger.info("agent_guard update_id=%s flags=%s", update_id, ",".join(flags))
         try:
-            inflight.finish_turn(self._engine, update_id, self._services.real_clock.now(), flags)
-        except Exception as exc:  # the answer is out; the next start may ask once too often
+            if settled:
+                now = self._services.real_clock.now()
+                inflight.finish_turn(self._engine, update_id, now, flags)
+            else:
+                logger.error("agent_answer_undelivered update_id=%s", update_id)
+                inflight.mark_undelivered(self._engine, [update_id], flags)
+        except Exception as exc:  # stays ``running``: the next start may ask once too often
             logger.error("agent_finish_failed error=%s", type(exc).__name__)
 
     @asynccontextmanager
-    async def _typing(self, user_id: int):  # noqa: ANN202 - async context manager
+    async def _typing(self, user_id: int) -> AsyncIterator[None]:
         """Show ``typing`` now, and again while the block runs."""
         await asyncio.to_thread(self._bot_api.send_chat_action, user_id)
 

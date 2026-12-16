@@ -5,6 +5,9 @@ the process dies in between, only this table knows that somebody is waiting. A r
 in the same transaction that marks the update as seen. :func:`reclaim` turns what a dead
 process left behind into ``abandoned`` and says who should be asked to send the question again.
 
+A process that lives on can fail to deliver as well, when Telegram cannot be reached. Such a turn
+becomes ``undelivered``, and the next start takes it over in the same way.
+
 The table is about delivery, not about what happened inside a turn: the trace (``agent_runs``,
 T-26) is separate and neither needs the other. It holds no text. Finished rows keep their guard
 codes, also those of a refused calendar button (DT-060-24), and are deleted after 7 days.
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import JSON, BigInteger, Column, Engine, String, delete, update
 from sqlmodel import Field, Session, SQLModel, col, select
@@ -27,6 +31,7 @@ __all__ = [
     "create_inflight_table",
     "open_turn",
     "finish_turn",
+    "mark_undelivered",
     "record_refusal",
     "reclaim",
 ]
@@ -65,12 +70,28 @@ def open_turn(session: Session, update_id: int, user_id: int, now: dt.datetime) 
 def finish_turn(
     engine: Engine, update_id: int, now: dt.datetime, guard_flags: Sequence[str] = ()
 ) -> None:
-    """The answer was sent, or a failure was reported to the user."""
+    """Nothing more is owed: the answer or a note about the failure went out, or the user has
+    blocked the bot."""
     with Session(engine) as session:
         session.execute(
             update(InflightRow)
             .where(col(InflightRow.update_id) == update_id)
             .values(status="done", guard_flags=list(guard_flags), finished_at=now)
+        )
+        session.commit()
+
+
+def mark_undelivered(
+    engine: Engine, update_ids: Sequence[int], guard_flags: Sequence[str] | None = None
+) -> None:
+    """The user got no (whole) answer and no note about it. The next :func:`reclaim` finds the
+    rows again. ``guard_flags`` replaces the stored ones if given."""
+    values: dict[str, Any] = {"status": "undelivered", "finished_at": None}
+    if guard_flags is not None:
+        values["guard_flags"] = list(guard_flags)
+    with Session(engine) as session:
+        session.execute(
+            update(InflightRow).where(col(InflightRow.update_id).in_(update_ids)).values(**values)
         )
         session.commit()
 
@@ -93,22 +114,30 @@ def record_refusal(
         session.commit()
 
 
-def reclaim(engine: Engine, now: dt.datetime) -> list[int]:
-    """Close what the last process left ``running``. Returns the users to ask again, once each.
+def reclaim(engine: Engine, now: dt.datetime) -> dict[int, list[int]]:
+    """Close what the last process left ``running`` or ``undelivered``. Returns the users to ask
+    again, once each, with their updates.
 
     Call it before the first update is accepted: every ``running`` row is then somebody
     else's. It is committed before anyone is written to, so a crash in between costs a notice
-    and never repeats one.
+    and never repeats one. If a notice cannot be sent, give its updates to
+    :func:`mark_undelivered`.
     """
     with Session(engine) as session:
         session.execute(
             delete(InflightRow).where(col(InflightRow.finished_at) < now - KEEP_FINISHED)
         )
-        lost = session.exec(select(InflightRow).where(InflightRow.status == "running")).all()
-        users = [row.user_id for row in lost if now - row.started_at <= ASK_AGAIN_WITHIN]
+        lost = session.exec(
+            select(InflightRow)
+            .where(col(InflightRow.status).in_(("running", "undelivered")))
+            .order_by(col(InflightRow.started_at), col(InflightRow.update_id))
+        ).all()
+        users: dict[int, list[int]] = {}
         for row in lost:
+            if now - row.started_at <= ASK_AGAIN_WITHIN:
+                users.setdefault(row.user_id, []).append(row.update_id)
             row.status = "abandoned"
             row.finished_at = now
             session.add(row)
         session.commit()
-    return list(dict.fromkeys(users))
+    return users

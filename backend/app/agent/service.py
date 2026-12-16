@@ -2,13 +2,14 @@
 
 One process serves everybody (one Render instance), so order and load are kept in memory:
 
-* **One turn per conversation.** A second message waits for the first, else it would miss what
-  the first one stored (:class:`KeyedLocks`).
+* **One turn per conversation, in the order of the calls.** A second message waits for the
+  first, else it would miss what the first one stored (:class:`KeyedLocks`). That includes
+  turns that are refused below: they are stored too.
 * **Three turns at once**, and at most ten more waiting (:class:`TurnGate`). The next one is
-  answered at once without the LLM: an ``[OFFLINE]`` card now is better than an answer in two
-  minutes.
+  answered without waiting for the LLM: an ``[OFFLINE]`` card now is better than an answer in
+  two minutes.
 * **A limit per conversation** by minute and day, so that one person cannot use up the LLM
-  (:class:`TurnLimits`). A restart forgets the counts.
+  (:class:`TurnLimits`). A turn counts when it starts. A restart forgets the counts.
 
 :meth:`AgentService.answer` returns an answer in all of these cases and when the LLM or the
 graph fails; only a failure of the rule-engine fallback itself raises. Nothing here knows
@@ -55,8 +56,7 @@ MAX_WAITING = 10
 
 TURNS_PER_MINUTE = 6
 TURNS_PER_DAY = 100
-"""Per conversation. 060 asks for the limits and gives no numbers. The first one is lower than
-``MAX_WAITING``, so one person alone cannot fill the queue."""
+"""Per conversation. 060 asks for the limits and gives no numbers."""
 
 
 @dataclass
@@ -66,7 +66,8 @@ class _Entry:
 
 
 class KeyedLocks:
-    """An ``asyncio.Lock`` per key. A lock that nobody holds or waits for is dropped."""
+    """An ``asyncio.Lock`` per key, so whoever asks first is served first. A lock that nobody
+    holds or waits for is dropped."""
 
     def __init__(self) -> None:
         self._entries: dict[Hashable, _Entry] = {}
@@ -92,23 +93,22 @@ class Saturated(Exception):
 
 
 class TurnGate:
-    """Who may run now. The conversation's lock is taken before a slot: somebody who waits for
-    their own first answer must not keep a slot from others."""
+    """Who may use the LLM now. Enter it only when the conversation's own turn has come:
+    somebody who waits for their own first answer must not keep a place from others."""
 
     def __init__(self, running: int = MAX_RUNNING, waiting: int = MAX_WAITING) -> None:
         self._slots = asyncio.Semaphore(running)
         self._most = running + waiting
         self._inside = 0
-        self._locks = KeyedLocks()
 
     @asynccontextmanager
-    async def turn(self, key: Hashable) -> AsyncIterator[None]:
+    async def turn(self) -> AsyncIterator[None]:
         """Raises :class:`Saturated` at once instead of joining a full queue."""
         if self._inside >= self._most:
             raise Saturated
         self._inside += 1
         try:
-            async with self._locks.hold(key), self._slots:
+            async with self._slots:
                 yield
         finally:
             self._inside -= 1
@@ -171,18 +171,20 @@ class AgentService:
         self._notices = notices
         self._gate = gate or TurnGate()
         self._limits = limits or TurnLimits()
+        self._conversations = KeyedLocks()
         self._loading = threading.Lock()
         self._agent: ChatAgent | None = None
         self._llm: ChatLlm | None = None
 
     async def answer(self, request: TurnRequest) -> TurnResult:
-        if not self._limits.take(request.session_key, self._real_clock.now()):
-            return await asyncio.to_thread(self._refused, request, "rate_limited")
-        try:
-            async with self._gate.turn(request.session_key):
-                return await asyncio.to_thread(self._answer, request)
-        except Saturated:
-            return await asyncio.to_thread(self._refused, request, "saturated")
+        async with self._conversations.hold(request.session_key):
+            if not self._limits.take(request.session_key, self._real_clock.now()):
+                return await asyncio.to_thread(self._refused, request, "rate_limited")
+            try:
+                async with self._gate.turn():
+                    return await asyncio.to_thread(self._answer, request)
+            except Saturated:
+                return await asyncio.to_thread(self._refused, request, "saturated")
 
     def _answer(self, request: TurnRequest) -> TurnResult:
         try:

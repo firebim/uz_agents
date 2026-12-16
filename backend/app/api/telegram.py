@@ -267,9 +267,10 @@ async def telegram_webhook(
     except ValueError:
         logger.warning("webhook_bad_json")
         return {}
-    work = await run_in_threadpool(handle_update, update, services, notify)
-    if work is not None:
-        notify.agent.accept(work)  # runs after this answer (REQ-030-4)
+    async with notify.agent.arrival(update):
+        work = await run_in_threadpool(handle_update, update, services, notify)
+        if work is not None:
+            notify.agent.accept(work)  # runs after this answer (REQ-030-4)
     return {}
 
 

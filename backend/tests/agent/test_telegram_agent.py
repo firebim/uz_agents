@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -18,15 +19,16 @@ from sqlmodel import Session
 
 from app.agent import inflight
 from app.agent.card_text import TEXT
-from app.agent.service import AgentService
+from app.agent.service import TURNS_PER_MINUTE, AgentService
 from app.agent.tools import ServerIdentity, make_calendar_callback
-from app.api import telegram_agent
+from app.api import telegram, telegram_agent
 from app.api.profile_store import SqlProfileStore
 from app.api.telegram_agent import ButtonPress, IncomingTurn, read_update
 from app.core.clock import FixedRealClock
 from app.eval.scripted_llm import fail, synth, text, tools
 from app.eval.world import FISHERY, WELDING
 from app.notify.notifier import TelegramBotApi
+from app.notify.render import OutgoingMessage
 from app.notify.store import get_dm_status
 from app.schemas.common import LANGUAGES
 from tests.admin.world import REAL_NOW
@@ -41,7 +43,7 @@ from tests.agent.telegram_world import (
     buttons,
     wait_for,
 )
-from tests.notify.fakes import BOT_TOKEN, FakeTelegram, bot_api, error
+from tests.notify.fakes import BOT_TOKEN, ENV, FakeTelegram, bot_api, error
 
 CLOCK = {"CLOCK_TODAY": "2027-07-04"}
 DETAIL = ("get_notice_detail", {"notice_id": WELDING})
@@ -53,7 +55,8 @@ AC5 = pytest.mark.spec("AC-060-5")
 
 
 @pytest.fixture
-def open_world(tmp_path: Path) -> Iterator[Any]:
+def open_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    monkeypatch.setattr(telegram_agent, "SEND_RETRY_SECONDS", (0.0, 0.0, 0.0))
     worlds: list[ChatWorld] = []
 
     def make(llm: Any = None, **env: str) -> ChatWorld:
@@ -237,6 +240,21 @@ def test_a_user_who_blocked_the_bot_is_told_why(open_world: Any) -> None:
     assert w.toasts()[0]["text"] == TEXT["write_access_required"]["uz"]
 
 
+@pytest.mark.spec("REQ-030-1")
+def test_a_repeated_press_update_is_handled_once(open_world: Any) -> None:
+    w = open_world()
+    query = {
+        "id": "q",
+        "from": {"id": D},
+        "message": {"chat": {"id": D, "type": "private"}},
+        "data": button(D, FISHERY),
+    }
+    for _ in range(2):
+        w.post({"callback_query": query}, 4000)
+        w.settle()
+    assert w.fake.methods() == ["sendDocument", "answerCallbackQuery"]
+
+
 @pytest.mark.spec("DT-060-25")
 def test_old_buttons_work_with_the_agent_off(open_world: Any) -> None:
     w = open_world(AGENT_ENABLED="false")
@@ -312,11 +330,24 @@ def test_bad_prose_is_dropped_and_the_cards_stay(open_world: Any, prose: str) ->
     assert row.status == "done" and row.guard_flags
 
 
+@pytest.mark.spec("AC-060-4")
+@pytest.mark.spec("REQ-060-13")
+@pytest.mark.parametrize("name", ["LLM_API_KEY", "ADMIN_TOKEN", "TELEGRAM_WEBHOOK_SECRET"])
+def test_the_app_gives_its_secrets_to_the_output_guard(open_world: Any, name: str) -> None:
+    """These values have no digit or contact in them, so no other check would stop them."""
+    prose = f"Kalit: {ENV[name]}"
+    w = open_world(TurnLlm({"savol": [tools(DETAIL), text(), synth("general", prose)]}))
+    (message,) = w.say(D, "savol")
+    assert ENV[name] not in message["text"]
+    assert w.inflight()[0].guard_flags == ["secret_blocked"]
+
+
 FORWARDS = {
     "forward_origin": {"type": "hidden_user", "sender_user_name": "Broker", "date": 0},
     "forward_from": {"id": 5, "is_bot": False, "first_name": "Broker"},
     "forward_from_chat": {"id": -5, "type": "channel", "title": "Broker"},
     "forward_sender_name": "Broker",
+    "forward_date": 1,
 }
 
 
@@ -442,6 +473,285 @@ def test_shutdown_waits_for_a_running_turn(open_world: Any) -> None:
     w.client.portal.call(w.agent.stop)
     assert len(w.messages_to(D)) == 1
     assert [r.status for r in w.inflight()] == ["done"]
+
+
+@AC5
+@REQ14
+def test_the_end_of_the_app_waits_for_a_running_turn(tmp_path: Path) -> None:
+    """Through the lifespan of ``app.main``, as a deploy does it."""
+    llm = TurnLlm({"savol": DONE})
+    llm.gates["savol"] = threading.Event()
+    with ChatWorld(tmp_path, llm, **CLOCK) as w:
+        w.send(D, "savol")
+        wait_for(lambda: llm.entered)
+        assert w.messages_to(D) == []
+        threading.Timer(0.2, llm.gates["savol"].set).start()
+    assert len(w.messages_to(D)) == 1
+    assert [r.status for r in w.inflight()] == ["done"]
+
+
+# --- the order of one user's messages (REQ-060-14) --------------------------------------------
+
+
+def two_turns(open_world: Any) -> ChatWorld:
+    script = {
+        name: [tools(("get_notice_detail", {"notice_id": id_})), text(), synth("general")]
+        for name, id_ in (("savol-1", WELDING), ("savol-2", FISHERY))
+    }
+    return open_world(TurnLlm(script))
+
+
+def assert_in_order(w: ChatWorld) -> None:
+    assert [row.user_text_masked for row in w.turns()] == ["savol-1", "savol-2"]
+    assert "savol-1" in str(w.llm.turns["savol-2"].requests[0])  # it knows what came before
+    first, second = w.messages_to(D)[-2:]
+    assert WELDING in first["text"] and FISHERY in second["text"]
+
+
+@AC5
+@REQ14
+@pytest.mark.spec("AC-060-1")
+def test_a_slow_typing_call_does_not_let_the_next_message_pass(open_world: Any) -> None:
+    w = two_turns(open_world)
+    go = threading.Event()
+
+    def on_call(call: Any) -> None:
+        if len(w.fake.calls) == 1:
+            assert call.method == "sendChatAction" and go.wait(10)
+
+    w.fake.on_call = on_call
+    w.send(D, "savol-1")
+    w.send(D, "savol-2")
+    time.sleep(0.2)
+    before = w.fake.methods(), list(w.llm.entered)
+    go.set()
+    w.settle()
+    assert before == (["sendChatAction"], [])
+    assert_in_order(w)
+
+
+@AC5
+@REQ14
+def test_an_answer_that_waits_for_a_429_is_still_the_first(open_world: Any) -> None:
+    w = two_turns(open_world)
+    w.agent._sleep = lambda _seconds: time.sleep(0.3)
+    w.fake.queue("sendMessage", error(429, "Too Many Requests", retry_after=1))
+    w.send(D, "savol-1")
+    w.send(D, "savol-2")
+    w.settle()
+    assert len(w.messages_to(D)) == 3
+    assert_in_order(w)
+
+
+@AC5
+@REQ14
+def test_turns_over_the_limit_keep_their_place(open_world: Any) -> None:
+    names = [f"savol-{n}" for n in range(TURNS_PER_MINUTE + 4)]
+    llm = TurnLlm({name: DONE for name in names[:TURNS_PER_MINUTE]})
+    llm.gates[names[0]] = threading.Event()
+    w = open_world(llm)
+    for name in names:
+        w.send(D, name)
+    wait_for(lambda: llm.entered)
+    time.sleep(0.2)
+    assert w.turns() == [] and w.messages_to(D) == []
+    llm.gates[names[0]].set()
+    w.settle()
+    rows = w.turns()
+    assert [row.user_text_masked for row in rows] == names
+    assert [row.turn_index for row in rows] == sorted(row.turn_index for row in rows)
+    offline = ["[OFFLINE]" in m["text"] for m in w.messages_to(D)]
+    assert offline == [False] * TURNS_PER_MINUTE + [True] * 4
+
+
+@REQ14
+def test_a_slow_database_does_not_let_the_next_message_pass(
+    open_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two webhook requests at once: the one that arrived first stays first."""
+    w = two_turns(open_world)
+    real, entered, go = telegram.mark_update_seen, [], threading.Event()
+
+    def slow(session: Any, update_id: int, now: Any) -> bool:
+        entered.append(update_id)
+        if len(entered) == 1:
+            assert go.wait(10)
+        return real(session, update_id, now)
+
+    monkeypatch.setattr(telegram, "mark_update_seen", slow)
+    posts = [threading.Thread(target=w.send, args=(D, f"savol-{n}")) for n in (1, 2)]
+    posts[0].start()
+    wait_for(lambda: entered)
+    posts[1].start()
+    time.sleep(0.2)
+    before = len(entered)
+    go.set()
+    for post in posts:
+        post.join(10)
+    w.settle()
+    assert before == 1
+    assert_in_order(w)
+
+
+# --- answers that Telegram does not take (REQ-060-14·16) --------------------------------------
+
+DOWN: dict[str, Any] = {"connect": httpx.ConnectError, "502": error(502), "503": error(503)}
+ATTEMPTS = 4
+"""The first one and three retries."""
+
+
+def statuses(w: ChatWorld) -> list[str]:
+    return [row.status for row in w.inflight()]
+
+
+def assert_asked_after_restart(open_world: Any) -> None:
+    w = open_world()
+    w.settle()
+    (note,) = w.messages_to(D)
+    assert TEXT["ask_again"]["uz"] in note["text"]
+    assert statuses(w) == ["abandoned"]
+
+
+@AC5
+@REQ14
+@pytest.mark.parametrize("reply", DOWN.values(), ids=DOWN)
+def test_an_answer_that_did_not_leave_is_sent_again(open_world: Any, reply: Any) -> None:
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", reply, reply)
+    sent = w.say(D, "savol")
+    assert len(sent) == 3 and sent[0] == sent[1] == sent[2]
+    assert WELDING in sent[0]["text"]
+    assert statuses(w) == ["done"]
+
+
+@AC5
+@REQ14
+@pytest.mark.parametrize("reply", DOWN.values(), ids=DOWN)
+def test_an_answer_that_never_leaves_is_asked_for_after_a_restart(
+    open_world: Any, reply: Any
+) -> None:
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", *[reply] * ATTEMPTS)
+    assert len(w.say(D, "savol")) == ATTEMPTS
+    (row,) = w.inflight()
+    assert (row.status, row.finished_at) == ("undelivered", None)
+    assert_asked_after_restart(open_world)
+
+
+@REQ14
+def test_the_waits_between_retries_hold_no_thread(
+    open_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(telegram_agent, "SEND_RETRY_SECONDS", (0.01, 0.02))
+    w = open_world(TurnLlm({"savol": DONE}))
+    threads: list[float] = []
+    w.agent._sleep = threads.append
+    w.fake.queue("sendMessage", error(502), error(502), error(502))
+    assert len(w.say(D, "savol")) == 3
+    assert threads == [] and statuses(w) == ["undelivered"]
+
+
+@REQ14
+def test_a_refused_answer_is_replaced_by_the_fixed_note(open_world: Any) -> None:
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", error(400, "Bad Request: can't parse entities"))
+    answer, note = w.say(D, "savol")
+    assert WELDING in answer["text"] and WELDING not in note["text"]
+    assert TEXT["ask_again"]["uz"] in note["text"]
+    assert statuses(w) == ["done"]
+
+
+@REQ14
+@pytest.mark.parametrize(
+    ("replies", "attempts"),
+    [([error(400)], 2), ([httpx.ConnectError] * ATTEMPTS, 1 + ATTEMPTS)],
+    ids=["400", "connect"],
+)
+def test_a_refused_answer_without_a_note_is_not_done(
+    open_world: Any, replies: list[Any], attempts: int
+) -> None:
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", error(400), *replies)
+    assert len(w.say(D, "savol")) == attempts
+    assert statuses(w) == ["undelivered"]
+
+
+def three_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    parts = [OutgoingMessage(f"part {n}") for n in (1, 2, 3)]
+    monkeypatch.setattr(telegram_agent, "render_answer", lambda *_: parts)
+
+
+@REQ14
+@pytest.mark.parametrize("failures", [1, ATTEMPTS])
+def test_a_part_in_the_middle_that_fails(
+    open_world: Any, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    three_parts(monkeypatch)
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", (200, {}), *[error(503)] * failures)
+    sent = [m["text"] for m in w.say(D, "savol")]
+    if failures == 1:
+        assert sent == ["part 1", "part 2", "part 2", "part 3"]
+        assert statuses(w) == ["done"]
+    else:  # part 3 alone would make no sense
+        assert sent == ["part 1", *["part 2"] * ATTEMPTS]
+        assert statuses(w) == ["undelivered"]
+        assert_asked_after_restart(open_world)
+
+
+@REQ14
+def test_a_part_that_may_have_arrived_is_not_sent_twice(
+    open_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    three_parts(monkeypatch)
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", (200, {}), httpx.ReadTimeout)
+    assert [m["text"] for m in w.say(D, "savol")] == ["part 1", "part 2", "part 3"]
+    assert statuses(w) == ["done"]
+
+
+@REQ14
+def test_a_long_rate_limit_is_not_hammered(open_world: Any) -> None:
+    w = open_world(TurnLlm({"savol": DONE}))
+    w.fake.queue("sendMessage", error(429, retry_after=300))
+    assert len(w.say(D, "savol")) == 1
+    assert statuses(w) == ["undelivered"]
+
+
+@REQ14
+@pytest.mark.parametrize("failures", [1, ATTEMPTS])
+def test_the_note_about_a_broken_turn_is_retried_too(
+    open_world: Any, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    async def broken(self: Any, request: Any) -> Any:
+        raise RuntimeError
+
+    monkeypatch.setattr(AgentService, "answer", broken)
+    w = open_world()
+    w.fake.queue("sendMessage", *[httpx.ConnectError] * failures)
+    notes = w.say(D, "savol")
+    assert all(TEXT["ask_again"]["uz"] in m["text"] for m in notes)
+    if failures == 1:
+        assert len(notes) == 2 and statuses(w) == ["done"]
+    else:
+        assert len(notes) == ATTEMPTS and statuses(w) == ["undelivered"]
+        assert_asked_after_restart(open_world)
+
+
+@REQ14
+def test_a_note_after_a_restart_that_fails_is_left_for_the_next_one(
+    open_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = open_world()
+    with Session(first.engine) as session:
+        inflight.open_turn(session, 1, D, REAL_NOW)
+        session.commit()
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeTelegram, "handler", lambda *_: httpx.Response(502, json={}))
+        second = open_world()
+        second.settle()
+    assert statuses(second) == ["undelivered"]
+    assert_asked_after_restart(open_world)
 
 
 # --- which updates start a turn ---------------------------------------------------------------

@@ -116,48 +116,78 @@ def test_gate_runs_three_queues_ten_and_refuses_the_next() -> None:
     async def main() -> None:
         gate, opened, running, most = TurnGate(), asyncio.Event(), 0, 0
 
-        async def turn(key: int) -> None:
+        async def turn() -> None:
             nonlocal running, most
-            async with gate.turn(key):
+            async with gate.turn():
                 running += 1
                 most = max(most, running)
                 await opened.wait()
                 running -= 1
 
-        tasks = [asyncio.create_task(turn(n)) for n in range(13)]
+        tasks = [asyncio.create_task(turn()) for _ in range(13)]
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert running == 3
         with pytest.raises(Saturated):
-            async with gate.turn("one more"):
+            async with gate.turn():
                 pass
         opened.set()
         await asyncio.gather(*tasks)
         assert most == 3
-        async with gate.turn("later"):  # room again
+        async with gate.turn():  # room again
             pass
 
     asyncio.run(main())
 
 
 @REQ14
-def test_waiting_for_the_own_turn_takes_no_slot() -> None:
-    async def main() -> None:
-        gate, opened, got = TurnGate(running=2), asyncio.Event(), []
+def test_waiting_for_the_own_turn_takes_no_slot(tmp_path: Path) -> None:
+    llm = TurnLlm({"birinchi": DONE, "ikkinchi": DONE, "boshqa": DONE})
+    llm.gates["birinchi"] = threading.Event()
+    desk = Desk(tmp_path, llm, gate=TurnGate(running=2, waiting=0))
 
-        async def turn(key: str) -> None:
-            async with gate.turn(key):
-                got.append(key)
-                await opened.wait()
+    async def main() -> list[TurnResult]:
+        own = [asyncio.create_task(desk.ask(q, key="a")) for q in ("birinchi", "ikkinchi")]
+        while not llm.entered:
+            await asyncio.sleep(0.005)
+        other = await desk.ask("boshqa", key="b")
+        assert set(llm.entered) == {"birinchi", "boshqa"}
+        llm.gates["birinchi"].set()
+        return [*await asyncio.gather(*own), other]
 
-        tasks = [asyncio.create_task(turn(key)) for key in ("a", "a", "a", "b")]
-        for _ in range(5):
-            await asyncio.sleep(0)
-        assert got == ["a", "b"]
-        opened.set()
-        await asyncio.gather(*tasks)
+    assert [r.status for r in asyncio.run(main())] == ["ok"] * 3
 
-    asyncio.run(main())
+
+@REQ14
+def test_refused_turns_wait_for_their_conversation_too(tmp_path: Path) -> None:
+    """Over the limit, or with a full queue: stored after the turn that came before."""
+    for reason, options in (
+        ("rate_limited", {"limits": TurnLimits(per_minute=1)}),
+        ("saturated", {}),
+    ):
+        llm = TurnLlm({"birinchi": DONE})
+        llm.gates["birinchi"] = threading.Event()
+        (tmp_path / reason).mkdir()
+        desk = Desk(tmp_path / reason, llm, **options)
+
+        async def main(desk: Desk = desk, llm: TurnLlm = llm, reason: str = reason) -> Any:
+            first = asyncio.create_task(desk.ask("birinchi"))
+            while not llm.entered:
+                await asyncio.sleep(0.005)
+            if reason == "saturated":
+                desk.service._gate._most = 0  # others fill the queue
+            rest = [asyncio.create_task(desk.ask(f"keyingi {n}")) for n in range(4)]
+            await asyncio.sleep(0.1)
+            assert desk.rows() == [] and not any(task.done() for task in rest)
+            llm.gates["birinchi"].set()
+            return [await first, *await asyncio.gather(*rest)]
+
+        first, *rest = asyncio.run(main())
+        assert first.status == "ok" and {r.error for r in rest} == {reason}
+        assert [row.user_text_masked for row in desk.rows()] == [
+            "birinchi",
+            *(f"keyingi {n}" for n in range(4)),
+        ]
 
 
 @REQ14
@@ -514,11 +544,15 @@ def test_reclaim_closes_lost_turns_once_and_prunes_old_rows() -> None:
     inflight.finish_turn(engine, 4, NOW, ["pii_phone"])
     inflight.record_refusal(engine, 5, 7004, NOW - 8 * day, ["calendar_callback_rejected"])
 
-    assert inflight.reclaim(engine, NOW) == [7001]
+    assert inflight.reclaim(engine, NOW) == {7001: [1, 2]}
     with Session(engine) as session:
         rows = {r.update_id: r.status for r in session.exec(select(InflightRow))}
     assert rows == {1: "abandoned", 2: "abandoned", 3: "abandoned", 4: "done"}
-    assert inflight.reclaim(engine, NOW) == []
+    assert inflight.reclaim(engine, NOW) == {}
+    inflight.mark_undelivered(engine, [1, 2])  # the note did not arrive: ask at the next start
+    assert inflight.reclaim(engine, NOW) == {7001: [1, 2]}
+    inflight.mark_undelivered(engine, [1, 2])
+    assert inflight.reclaim(engine, NOW + 2 * day) == {}  # not for ever
 
 
 def test_in_flight_rows_hold_no_text() -> None:
