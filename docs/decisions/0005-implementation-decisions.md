@@ -211,3 +211,15 @@
    - **이유:** 060 §2 정책표(200/160/0/300자, 숫자·날짜·비교어 금지, 자격 도구 미호출 기각, `uz` 키릴 차단, 허용 목록 외 연락처 차단)를 강제하되 차단 시 검증된 카드는 그대로 유지하고 고정 안내문/결정론 질문으로 대체해 사용성 저하를 최소화했다. 리뷰 r1~r2를 거쳐 4개 언어 일상 수·기간·비교어(`삼 일`, `열이틀`, `девяносто`, `six more months`, `sakson` 등), 스킴 없는 도메인, 공백/가운뎃점 분리 도메인(`evil .com`, `t . me/x` 차단, `Notice A · Notice B` 허용), 구어 3자리 이상 연속 숫자(`일삼오공`, `one three five zero`)까지 차단 범위를 다듬었다.
    - **트레이드오프:** 엄격한 단어 목록 때문에 드문 무해 문장이 고정 안내문으로 대체될 수 있으나, 틀린 기준치·사기 연락처 노출 비용이 더 크므로 안전 쪽을 택했다. `agent_turns.clock_source` 컬럼과 도구 미호출 `compare`/`what_if` 주장·정도 표현 경계는 Phase 2 최종 스펙 정리 시 `060`에 반영/기록한다.
    - **후속 메모(T-25 필수):** 라이브 서비스 배선 시 `production_hooks(secrets=...)`에 서버 비밀값 목록을 반드시 전달하고, 카드 제목·인용구를 텔레그램 HTML로 보낼 때 반드시 HTML 이스케이프한다(r1 S8).
+
+### T-25: 비동기 텔레그램 웹훅 · `propose_calendar` 버튼 · 2단계 `[OFFLINE]` 폴백 (`api/telegram*.py`, `agent/{service,fallback,inflight,telegram_html}.py`)
+1. **웹훅 즉시 200 + 사용자별 도착순 FIFO 직렬화(`typing`→실행→발송) (`api/telegram_agent.py`, `agent/service.py`)**
+   - **이유:** `AGENT_ENABLED=false`(기본)일 때는 030 동작을 그대로 유지하고, `true`일 때만 시크릿 검증 후 즉시 HTTP 200을 반환해 백그라운드 태스크(강한 참조 세트 보관, lifespan 종료 시 최대 25초 drain)로 처리한다. 리뷰 r1 R1에서 `typing`·DB·발송이 락 밖에 있어 30쌍 중 11쌍이 역순 처리되던 문제가 재현되어, 웹훅 `accept()` 시점에 도착순 FIFO 자리를 선점해 `typing`·실행(`rate_limited`/`saturated` 포함)·최종 발송·마감까지 유지하되 대기 중에는 전역 LLM 세마포어(3)를 점유하지 않도록 고쳤다(수정 후 30/30쌍 0건 역전). `langgraph`는 첫 턴에 지연 임포트해 앱 기동 비용을 보존한다.
+2. **발송 실패 재시도 + `undelivered` 보존 및 재시작 회수 (`api/telegram_agent.py`, `agent/inflight.py`)**
+   - **이유:** 리뷰 r1 R2에서 `sendMessage` 연결 실패·5xx·400이 `done`으로 마감돼 사용자가 `typing`만 보고 답을 영영 잃는 문제가 드러났다. 확실히 미발송된 연결 오류·5xx는 `asyncio.sleep`(1·2·4초)으로 백그라운드 재시도하고, 400은 고정 안내문으로 대체 시도하며, 끝내 실패하면 `undelivered`로 남겨 다음 시작 시 `running`과 함께 회수·재시도 안내를 1회 발송한다. 이미 갔을 수 있는 응답 타임아웃(`unknown`)은 중복 발송하지 않고, `403 blocked`는 정상 종료한다.
+   - **트레이드오프:** `agent_inflight`는 본문 없이 상태만 기록해 T-26 `agent_runs`와 역할을 분리했다(T-26에서 `demo_reset` 연계 및 회수 책임 정합화).
+3. **2단계 폴백: 대표 질문 도구 호출 재생 + 규칙 엔진 `[OFFLINE]` 카드 (`agent/fallback.py`)**
+   - **이유:** 1단계(`fallback_cached`)는 미리 녹화한 자유 텍스트 대신 대표 질문에 대응하는 도구 호출을 실제 `RuleEngine`과 현재 `BusinessClock`으로 실행해, 장애 중에도 해당 사용자 프로필과 시연 날짜에 맞는 정확한 판정·마감일 카드를 돌려준다. 2단계는 규칙 엔진 요약 카드 + `[OFFLINE]`이며 두 단계 모두 `risk_hint` 사기/범위 카드를 유지한다.
+4. **`CalendarService` 60초 창 선점 + HTML 이스케이프·4096자 사전 분할 (`notify/calendar_service.py`, `agent/telegram_html.py`)**
+   - **이유:** 60초 쿨다운 창을 `sendDocument` 호출 전에 선점(실패 시 해제)해 버튼 10회 + 미니앱 API 10회 동시 요청에서도 1회만 발송되게(T-21 S8 해소) 고쳤다. 모든 텍스트는 HTML 이스케이프 전 4,096자 미만으로 분할해 엔티티/태그 잘림을 방지했고, `production_hooks(secrets=...)`에 모든 서버 비밀값을 주입해 숫자 없는 비밀값도 `secret_blocked`로 차단함을 변이 테스트로 고정했다.
+   - **후속 메모(r2 S1~S6):** 도착 시점 분당 제한(S1), 재시작 안내 중 장애 시 사용자별 `abandoned` 전이(S2), `agent_inflight`·`undelivered`·재시도 규칙의 060 명문화(S6)는 Phase 2 최종 스펙 정리 시 반영한다.
