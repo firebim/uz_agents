@@ -223,3 +223,20 @@
 4. **`CalendarService` 60초 창 선점 + HTML 이스케이프·4096자 사전 분할 (`notify/calendar_service.py`, `agent/telegram_html.py`)**
    - **이유:** 60초 쿨다운 창을 `sendDocument` 호출 전에 선점(실패 시 해제)해 버튼 10회 + 미니앱 API 10회 동시 요청에서도 1회만 발송되게(T-21 S8 해소) 고쳤다. 모든 텍스트는 HTML 이스케이프 전 4,096자 미만으로 분할해 엔티티/태그 잘림을 방지했고, `production_hooks(secrets=...)`에 모든 서버 비밀값을 주입해 숫자 없는 비밀값도 `secret_blocked`로 차단함을 변이 테스트로 고정했다.
    - **후속 메모(r2 S1~S6):** 도착 시점 분당 제한(S1), 재시작 안내 중 장애 시 사용자별 `abandoned` 전이(S2), `agent_inflight`·`undelivered`·재시도 규칙의 060 명문화(S6)는 Phase 2 최종 스펙 정리 시 반영한다.
+
+### T-26: OTel 정렬 Trace · Agent/Playground API · 공개 Web Playground (`/playground`) · `CORE_SPECS` 060 활성화 (`agent/{tracing,trace_metrics,budget}.py`, `api/{agent,playground,agent_runtime,admin*}.py`, `web/src/pages/playground/`)
+1. **DB 수준 `prod` 페이로드 차단(`CHECK` + 복합 FK + `none_as_null`) 및 실사용자 프라이버시 보호 (`agent/tracing.py`, `api/{telegram_agent,agent}.py`)**
+   - **이유:** `agent_steps`에 `mode` 컬럼을 중복 저장해 단일 테이블 `CHECK (mode <> 'prod' OR payload IS NULL)`을 실제 SQLite/PostgreSQL 제약으로 강제하고, `(trace_id, mode)` 복합 외래키로 `prod` run에 `demo` step을 매다는 우회를 원천 차단했다. SQLAlchemy `JSON(none_as_null=True)`을 써서 `None`이 JSON `null`이 아닌 SQL `NULL`로 저장되게 했다. 리뷰 r1 R1을 반영해 시연 시계가 켜져 있어도 `DEMO_TELEGRAM_IDS`에 속한 합성 페르소나일 때만 `mode="demo"`를 허용하고, 목록 외 모든 실제 사용자는 `mode="prod"`(`payload IS NULL`)로 강제해 `REQ-050-11`을 지켰다. `session_ref` HMAC 키에는 `business_date`와 실제 타슈켄트 날짜를 함께 넣어 시연 시계가 고정돼 있어도 일별 회전이 유지된다.
+   - **비차단·견고성(r1 S1·S6):** 응답 직후 단일 트랜잭션 bulk INSERT로 지연 영향을 제거하고, 쓰기 실패 시 카운터·클래스명 로그만 남겨 응답이 깨지지 않게 했다. `safe_payload`는 마스킹 후 2,000자 절단·재귀 깊이 8 상한·`NaN`/`Infinity` 문자열 변환을 수행해 10만 겹 중첩 JSON과 비유한 수에서도 PostgreSQL `DataError`가 나지 않는다. `synthesize` span payload는 `output_guard` 통과 후에만 초안을 기록하고 기각 시 `{"blocked": true, "flags": [...]}`로 치환하며, `tool_calls` 옆 미검증 문장은 글자 수(`content_dropped_chars`)만 남겨 공개 트레이스가 차단된 `@handle`을 재증폭하지 않는다.
+2. **DB 영속 원자 예산 카운터 · XFF 스푸핑 방어 · 실제 타슈켄트 날짜 기준 (`agent/budget.py`)**
+   - **이유:** 전역(기본 300/일)과 IP별(기본 15/일, IPv6 `/64` 단위, 일별 HMAC만 저장) 카운터를 단일 트랜잭션의 조건부 UPDATE로 차감해 재시작(V9)과 32스레드 동시 경합에서도 한도를 단 1건도 초과하지 않게 했다(PostgreSQL 16.2 실측: 전역 40 한도에 160요청 → 정확히 40, IP 32요청 → 정확히 15). `TRUSTED_PROXY_HOPS`는 `X-Forwarded-For` 오른쪽에서 N번째 홉을 취해 왼쪽 스푸핑(V8)을 차단하고, DB 장애 시에는 무제한 비용 대신 `[OFFLINE]`으로 안전 강등한다.
+   - **트레이드오프(r1 S8):** 예산 테이블의 PK 열 이름은 060 §3.2 계약대로 `business_date`를 유지하되, 실제 기록 값은 시연 시계가 아닌 **실제 타슈켄트 날짜**를 사용해 시연 시계 고정·이동으로 무료 예산이 영구/무한 초기화되는 허점을 막았다.
+3. **드리프트 경고 `prod` 분리 · `demo_reset` 확장 · `promote-failure --trace-id` (`agent/trace_metrics.py`, `api/admin_store.py`, `eval/promote_failure.py`)**
+   - **이유:** `AgentMetricsResponse`에 `tokens_per_successful_task`를 추가(계약 SSOT 재생성)하고, 리뷰 r1 S5를 반영해 `drift_warnings`는 공개 Playground의 예산 초과/테스트 트래픽에 오염되지 않도록 `mode='prod'` 기준(최소 10턴 이상, 직전 7개 창 비교)으로 판정한다. `demo_reset`은 기존 이중 advisory lock 트랜잭션 안에서 시연 사용자의 `agent_turns`·`agent_inflight`와 비-`prod` 트레이스만 지우고 `prod` 트레이스는 보존한다. `promote-failure --trace-id`는 `prod`(본문 없음)와 `eval`(holdout 오염 가능성)을 거부하고 `demo`/`playground` 트레이스만 Golden 초안으로 변환한다.
+4. **공개 Web Agent Playground (`/playground`) 격리 및 무조건적 URL Defang (`web/src/pages/playground/`)**
+   - **이유:** `/playground`를 17.1 kB 지연 청크로 분리하고 별도 문자열 모듈(`strings.ts`)을 두어 사용자 미니앱 번들과 43개 `UI_KEYS` 계약을 일절 건드리지 않았다. 백엔드 `POST /playground/chat`은 `2027-07-04` 합성 평가 세계만 주입받아 실제 사용자/공지 DB 리더 자체가 없다. 리뷰 r1 R2에서 따옴표·탭·슬래시 변형(`https://gov.uz'@evil`, `https:/evil`)으로 허용 목록 기반 defang 우회가 재현되어, Trace 텍스트 내 모든 `http:`/`https:` 스킴을 예외 없이 `hxxp`/`hxxps`로 치환하고 클릭 가능한 링크는 카드의 구조화된 `source_url`(`isAllowedUrl()`)에만 한정했다(467,350건 무작위 `new URL()` 대조 우회 0건).
+5. **CI 추적성 완성 (`tests/ci/test_spec_traceability.py`) 및 배포 전 확인 항목**
+   - `CORE_SPECS`를 `("010", "020", "030", "060", "070")`으로 확장해 5개 코어 spec의 모든 DT·AC가 CI로 강제된다.
+   - **후속 확인/사용자 결정 항목(r1~r2):** ① `backend/pyproject.toml`에 PostgreSQL 드라이버(`psycopg[binary]`) 추가 필요(Render/Supabase 배포 전 필수, T-26 범위 밖 기존 누락), ② `AGENT_ENABLED=false`일 때 `POST /agent/chat` 허용 여부(030 §4 vs 000 §3.5 정합화), ③ `/admin` 화면에 `/admin/agent/metrics`·경고 패널 UI 연결(현재 API 완료, UI는 별도 후속), ④ Playground 전용 `TurnGate` 상한 및 예산 소진 후 익명 IP 분당 DB 쓰기 상한(r1 S3·S4).
+
+*(2단계 P0 `T-19`, `T-21`~`T-26` 전체 구현 결정 누적 완료 — 2026-12-22)*
