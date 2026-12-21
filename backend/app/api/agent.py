@@ -45,7 +45,12 @@ async def post_agent_chat(
         raise ApiError(422, "invalid_request", "error.invalid_input")
     lang = body.lang or await run_in_threadpool(user_lang, services, notify, user.user_id)
     session_key = user_session_keys(user.user_id)["api"]
-    trace = runtime.tracer.open(channel="api", session_key=session_key, lang=lang)
+    trace = runtime.tracer.open(
+        channel="api",
+        session_key=session_key,
+        lang=lang,
+        synthetic_user=user.user_id in services.settings.demo_telegram_ids,
+    )
     turn = TurnRequest(
         session_key=session_key,
         text=body.message,

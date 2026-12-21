@@ -293,6 +293,12 @@ class TelegramAgent:
 
     def _request(self, turn: IncomingTurn) -> TurnRequest:
         session_key, lang = user_session_keys(turn.user_id)["telegram"], self._lang_of(turn.user_id)
+        trace = self._tracer.open(
+            channel="telegram",
+            session_key=session_key,
+            lang=lang,
+            synthetic_user=turn.user_id in self._services.settings.demo_telegram_ids,
+        )
         return TurnRequest(
             session_key=session_key,
             text=turn.text,
@@ -301,7 +307,7 @@ class TelegramAgent:
             forwarded=turn.forwarded,
             user=self._bind(ServerIdentity(turn.user_id)),
             callback_key=self._key,
-            trace=self._tracer.open(channel="telegram", session_key=session_key, lang=lang),
+            trace=trace,
             limit_key=f"user:{turn.user_id}",
         )
 

@@ -80,7 +80,7 @@ def _readable(arguments: str) -> Any:
     """Tool arguments for a trace payload: as data if they are JSON, else the text."""
     try:
         return json.loads(arguments)
-    except ValueError:
+    except (ValueError, RecursionError):  # the second one: thousands of brackets
         return arguments
 
 
@@ -190,7 +190,8 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
             started,
             usage=answer.usage,
             attrs={"app.tool_calls": len(asked)},
-            payload={"tool_calls": asked, "content_dropped": answer.content or ""},
+            # Text next to the calls is dropped unchecked, so not even the trace repeats it.
+            payload={"tool_calls": asked, "content_dropped_chars": len(answer.content or "")},
         )
         update: AgentState = {
             "round": number,
@@ -264,7 +265,7 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
             started,
             usage=final.usage,
             attrs={"gen_ai.output.type": "json", "app.answer_type": final.value.answer_type},
-            payload=final.value.model_dump(mode="json"),
+            # Without a payload for now: ``output_guard`` decides whether the draft may be shown.
         )
         return {"answer": final.value, "usage": state["usage"] + final.usage}
 
@@ -284,6 +285,13 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
         )
         for flag in guarded.flags:
             turn.flag(flag)
+        # What the guard keeps from the user must not reach the public trace viewer either.
+        trace.set_payload(
+            "synthesize",
+            {"blocked": True, "flags": list(guarded.flags)}
+            if guarded.flags
+            else answer.model_dump(mode="json"),
+        )
         trace.step(
             "guard",
             "output_guard",

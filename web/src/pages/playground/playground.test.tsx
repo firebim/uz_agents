@@ -157,8 +157,8 @@ describe("AC-060-6 playground trace viewer", () => {
 
 describe("AC-060-6 URL defang", () => {
   it.each([
-    ["AC-060-6 official", OFFICIAL, OFFICIAL],
-    ["AC-060-6 official subdomain", "https://my.migration.uz/a", "https://my.migration.uz/a"],
+    ["AC-060-6 official", OFFICIAL, "hxxps://gov.uz/oz/migration/news"],
+    ["AC-060-6 official subdomain", "https://my.migration.uz/a", "hxxps://my.migration.uz/a"],
     ["AC-060-6 other site", EVIL, "hxxps://evil.example/pay?x=1"],
     ["AC-060-6 http", "http://evil.example", "hxxp://evil.example"],
     ["AC-060-6 http of an official site", "http://gov.uz/", "hxxp://gov.uz/"],
@@ -168,11 +168,58 @@ describe("AC-060-6 URL defang", () => {
     ["AC-060-6 user part", "https://gov.uz@evil.example/", "hxxps://gov.uz@evil.example/"],
     ["AC-060-6 port", "https://gov.uz:8443/", "hxxps://gov.uz:8443/"],
     ["AC-060-6 look-alike letters", "https://gоv.uz/", "hxxps://gоv.uz/"],
-    ["AC-060-6 carried", "https://gov.uz/?to=https://evil.example", "https://gov.uz/?to=hxxps://evil.example"],
+    ["AC-060-6 carried", "https://gov.uz/?to=https://evil.example", "hxxps://gov.uz/?to=hxxps://evil.example"],
     ["AC-060-6 not a URL", "https://", "hxxps://"],
-    ["AC-060-6 in a sentence", `(${EVIL}), ${OFFICIAL}`, `(hxxps://evil.example/pay?x=1), ${OFFICIAL}`],
+    ["AC-060-6 in a sentence", `(${EVIL}), ${OFFICIAL}`, `(hxxps://evil.example/pay?x=1), hxxps://gov.uz/oz/migration/news`],
+    ["AC-060-6 no address after it", "http: https:", "hxxp: hxxps:"],
+    ["AC-060-6 other words", "http, httpd, HTTP 429", "http, httpd, HTTP 429"],
   ])("%s", (_name, text, expected) => {
     expect(defang(text)).toBe(expected);
+  });
+
+  // Where a browser goes with these is not where they seem to go. `host` proves it.
+  it.each([
+    ["AC-060-6 quote before @", "https://gov.uz'@evil.example/x", "evil.example"],
+    ["AC-060-6 double quote before @", 'https://gov.uz"@evil.example/x', "evil.example"],
+    ["AC-060-6 angle bracket before @", "https://gov.uz<@evil.example/x", "evil.example"],
+    ["AC-060-6 closing bracket before @", "https://gov.uz>@evil.example/x", "evil.example"],
+    ["AC-060-6 backtick before @", "https://gov.uz`@evil.example/x", "evil.example"],
+    ["AC-060-6 space before @", "https://gov.uz @evil.example/x", "evil.example"],
+    ["AC-060-6 tab in the host", "https://gov.uz\t.evil.example/x", "gov.uz.evil.example"],
+    ["AC-060-6 line feed in the host", "https://gov.uz\n.evil.example/x", "gov.uz.evil.example"],
+    ["AC-060-6 carriage return in the host", "https://gov.uz\r\n.evil.example/x", "gov.uz.evil.example"],
+    ["AC-060-6 one slash", "https:/evil.example/x", "evil.example"],
+    ["AC-060-6 no slash", "https:evil.example/x", "evil.example"],
+    ["AC-060-6 backslashes", "https:\\\\evil.example/x", "evil.example"],
+    ["AC-060-6 one backslash", "http:\\evil.example/x", "evil.example"],
+    ["AC-060-6 many slashes", "https:////evil.example/x", "evil.example"],
+    ["AC-060-6 tab in the scheme", "ht\ttps://evil.example/x", "evil.example"],
+    ["AC-060-6 line feed before the colon", "https\n://evil.example/x", "evil.example"],
+  ])("%s", (_name, text, host) => {
+    expect(new URL(text).hostname).toBe(host);
+    expect(isAllowedUrl(text)).toBe(false);
+    for (const shown of [defang(text), defang(`a ${text} b`), traceText(text)]) {
+      expect(shown).toMatch(/hx[\t\r\n]*xps?[\t\r\n]*:/);
+      expect(shown.replace(/[\t\r\n]/g, "")).not.toMatch(/https?:/i);
+    }
+    // In JSON a tab is a backslash and a `t`, which no browser skips.
+    expect(traceText({ [text]: [text] })).not.toMatch(/https?:/i);
+    // What is left is no web address, wherever it is pasted.
+    expect(new URL(defang(text)).protocol).toMatch(/^hxxps?:$/);
+  });
+
+  it.each([
+    ["AC-060-6 link to an official page", OFFICIAL, true],
+    ["AC-060-6 link to an official subdomain", "https://my.migration.uz/a", true],
+    ["AC-060-6 no link: http", "http://gov.uz/", false],
+    ["AC-060-6 no link: suffix", "https://gov.uz.evil.example/", false],
+    ["AC-060-6 no link: prefix", "https://notgov.uz/", false],
+    ["AC-060-6 no link: user part", "https://gov.uz@evil.example/", false],
+    ["AC-060-6 no link: port", "https://gov.uz:8443/", false],
+    ["AC-060-6 no link: look-alike letters", "https://gоv.uz/", false],
+    ["AC-060-6 no link: not a URL", "https://", false],
+  ])("%s", (_name, url, allowed) => {
+    expect(isAllowedUrl(url)).toBe(allowed);
   });
 
   it("REQ-060-19 values of any type become defanged text", () => {

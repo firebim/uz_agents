@@ -3,7 +3,10 @@ over finished turns, the size of the database, and which of them got worse.
 
 **Drift.** The window is compared with the 7 windows before it. A code appears if a number got
 clearly worse than in that time, or if it is bad in itself, which also works in the first days.
-Below :data:`MIN_TURNS` turns nothing is said: one outage in three turns is no trend.
+Below :data:`MIN_TURNS` turns nothing is said: one outage in three turns is no trend. Only ``prod``
+turns count for it. The Playground is open to everybody and answers ``[OFFLINE]`` over its budget
+on purpose, so its visitors could otherwise raise an alarm, or hide one, about the real service.
+The numbers next to the warnings are about the turns of all modes.
 
 The window is real time (``RealClock``): it is about the service, not about a business date.
 """
@@ -19,7 +22,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, select, text
 
 from app.agent.tracing import AgentRunRow, usage_from_row
-from app.schemas.agent import AgentMetricsResponse, PlaygroundBudget
+from app.schemas.agent import AgentMetricsResponse, AgentMode, PlaygroundBudget
 
 __all__ = [
     "FREE_DB_BYTES",
@@ -84,15 +87,19 @@ def _percentile(ordered: Sequence[int], q: float) -> int | None:
     return ordered[math.ceil(q * len(ordered)) - 1] if ordered else None
 
 
-def window_stats(engine: Engine, start: dt.datetime, end: dt.datetime) -> WindowStats:
-    """Turns that started in ``(start, end]`` and ended. ``running`` and ``abandoned`` ones have
-    no result to count."""
+def window_stats(
+    engine: Engine, start: dt.datetime, end: dt.datetime, *, mode: AgentMode | None = None
+) -> WindowStats:
+    """Turns that started in ``(start, end]`` and ended, of one ``mode`` or of all. ``running``
+    and ``abandoned`` ones have no result to count."""
     columns = (_RUNS.c.status, _RUNS.c.total_ms, _RUNS.c.guard_flags, _RUNS.c.usage)
     query = select(*columns).where(
         _RUNS.c.started_at > start,
         _RUNS.c.started_at <= end,
         _RUNS.c.status.not_in(("running", "abandoned")),
     )
+    if mode is not None:
+        query = query.where(_RUNS.c.mode == mode)
     with engine.connect() as conn:
         rows = conn.execute(query).all()
     if not rows:
@@ -157,7 +164,8 @@ def agent_metrics(
     window = dt.timedelta(hours=window_hours)
     start = now - window
     current = window_stats(engine, start, now)
-    baseline = window_stats(engine, start - BASELINE_WINDOWS * window, start)
+    service = window_stats(engine, start, now, mode="prod")
+    usual = window_stats(engine, start - BASELINE_WINDOWS * window, start, mode="prod")
     size = database_size(engine)
     return AgentMetricsResponse(
         window_hours=window_hours,
@@ -171,7 +179,7 @@ def agent_metrics(
         db_size_bytes=size,
         storage_warning=storage_warning(size),
         drift_warnings=[
-            *drift_codes(current, baseline),
+            *drift_codes(service, usual),
             *(["trace_write_failed"] if write_failures else []),
         ],
     )

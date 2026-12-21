@@ -43,6 +43,7 @@ from app.agent.trace_metrics import (
 )
 from app.agent.tracing import (
     PAYLOAD_MAX_CHARS,
+    PAYLOAD_MAX_DEPTH,
     AgentRunRow,
     AgentStepRow,
     DbTraceSink,
@@ -253,6 +254,44 @@ def test_a_payload_is_masked_before_it_is_cut() -> None:
     assert safe_payload(short, masker) == short
 
 
+def nested(levels: int) -> str:
+    return "[" * levels + "]" * levels
+
+
+@pytest.mark.spec("REQ-060-16")
+def test_a_payload_is_always_json_that_every_database_takes() -> None:
+    masker = SecretMasker([])
+    odd = json.loads('{"a": NaN, "b": [1e999, -1e999], "c": 1.5}')
+    assert safe_payload(odd, masker) == {"a": "NaN", "b": ["Infinity", "-Infinity"], "c": 1.5}
+
+    deep = safe_payload({"arguments": json.loads(nested(400)), "n": 1}, masker)
+    text_of_it = json.dumps(deep, ensure_ascii=False, allow_nan=False)
+    assert deep["n"] == 1 and "…" in text_of_it
+    assert text_of_it.count("[") == PAYLOAD_MAX_DEPTH - 1  # the payload itself is the first level
+    assert safe_payload({"text": "]" * 50, "list": [[["a"]]]}, masker)["list"] == [[["a"]]]
+
+
+@pytest.mark.spec("REQ-060-16")
+def test_a_span_that_cannot_be_recorded_does_not_stop_the_turn(engine: Any, caplog: Any) -> None:
+    class Bad:
+        def __str__(self) -> str:
+            raise RuntimeError("PRIVATE")
+
+    caplog.set_level(logging.ERROR)
+    tracer = db_tracer(engine)
+    trace = open_trace(tracer)
+    trace.step("guard", "first", 0)
+    trace.step("tool", "lost", 1, payload={Bad(): 1})  # type: ignore[dict-item]
+    trace.step("tool", "lost", 1, duration_ms=-1)
+    trace.set_payload("nobody", {"a": 1})
+    trace.step("respond", "last", 1)
+    trace.close(None)
+    tracer.store(trace)
+    assert [(s.seq, s.name) for s in rows(engine, STEPS)] == [(0, "first"), (1, "last")]
+    assert tracer.failures == 3  # and so the metrics say that something is missing
+    assert "RuntimeError" in caplog.text and "PRIVATE" not in caplog.text
+
+
 def test_the_contract_refuses_a_prod_payload_too(engine: Any) -> None:
     add(engine, RUNS, run_row("t", mode="prod"))
     add(engine, STEPS, step_row("t", mode="prod"))
@@ -443,6 +482,33 @@ def test_metrics_of_a_window(engine: Any) -> None:
     assert out.tokens_per_successful_task == pytest.approx(22 * 100 / 21)
     assert (out.playground_budget.live_count, out.playground_budget.used_ratio) == (1, 0.25)
     assert (out.db_size_bytes, out.storage_warning, out.drift_warnings) == (None, False, [])
+
+
+@pytest.mark.spec("REQ-060-18")
+def test_the_playground_raises_no_alarm_about_the_service(engine: Any) -> None:
+    """Over the budget its visitors get ``[OFFLINE]`` on purpose."""
+    offline = {"status": "fallback_offline", "guard_flags": ["rate_limited", "figure_blocked"]}
+    slow = {**offline, "total_ms": 60_000}
+    budget = DailyBudget(engine, FixedRealClock(REAL_NOW), daily_limit=300, key=KEY).today()
+
+    def warnings() -> list[str]:
+        out = agent_metrics(engine, REAL_NOW, window_hours=24, budget=budget)
+        assert out.turns == count(engine, RUNS, RUNS.c.started_at == REAL_NOW)
+        return out.drift_warnings
+
+    add(engine, RUNS, *(run_row(f"play{n}", **slow) for n in range(50)))
+    add(engine, RUNS, *(run_row(f"demo{n}", mode="demo", **slow) for n in range(20)))
+    assert warnings() == []
+    # Healthy real turns stay healthy next to them, few or many.
+    add(engine, RUNS, *(run_row(f"ok{n}", mode="prod") for n in range(20)))
+    assert warnings() == []
+    # A real outage is seen. A week in which the Playground was always offline does not hide it.
+    week = REAL_NOW - dt.timedelta(days=3)
+    add(engine, RUNS, *(run_row(f"old-play{n}", started_at=week, **slow) for n in range(90)))
+    add(engine, RUNS, *(run_row(f"old{n}", mode="prod", started_at=week) for n in range(20)))
+    down = {"mode": "prod", "status": "fallback_offline", "guard_flags": ["llm_failed"]}
+    add(engine, RUNS, *(run_row(f"down{n}", **down) for n in range(5)))
+    assert warnings() == ["fallback_rate_high"]
 
 
 @pytest.mark.spec("REQ-060-18")
@@ -702,6 +768,74 @@ def test_an_llm_failure_is_in_the_trace(tmp_path: Path) -> None:
     assert (failed.status, failed.attrs["error.type"]) == ("error", "api_timeout_error")
 
 
+@pytest.mark.spec("REQ-060-16")
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(f'{{"notice_id": {nested(400)}}}', id="400-levels"),
+        pytest.param(f'{{"notice_id": {nested(100_000)}}}', id="too-deep-for-the-parser"),
+        pytest.param('{"notice_id": NaN}', id="nan"),
+        pytest.param('{"notice_id": [1e999, -1e999]}', id="infinity"),
+    ],
+)
+def test_strange_tool_arguments_cost_neither_the_answer_nor_the_trace(
+    tmp_path: Path, arguments: str
+) -> None:
+    script = (tools(("get_notice_detail", arguments)), *DONE)
+    with ChatWorld(tmp_path, TurnLlm({"savol": script})) as w:
+        out = ask(w, "savol")
+        with w.engine.connect() as conn:  # as text: Python would read NaN back without a word
+            stored = conn.execute(text("SELECT payload FROM agent_steps")).scalars().all()
+        assert w.app.state.agent.tracer.failures == 0
+        assert load_trace(w.engine, out.reply.trace_id) == out.trace
+    assert (out.reply.status, out.trace.run.status) == ("ok", "ok")
+    call = next(s for s in out.trace.steps if s.kind == "tool")
+    assert (call.name, call.status) == ("get_notice_detail", "error")
+
+    def refuse(name: str) -> None:  # what PostgreSQL does with NaN and Infinity
+        raise AssertionError(name)
+
+    assert len(stored) == 7
+    for payload in filter(None, stored):
+        json.loads(payload, parse_constant=refuse)
+
+
+@pytest.mark.spec("REQ-060-19")
+@pytest.mark.spec("DT-060-19")
+@pytest.mark.parametrize(
+    ("draft", "hidden", "flag"),
+    [
+        ("Yozing: @fast_eps_broker", "fast_eps_broker", "contact_blocked"),
+        (f"Pasport {PASSPORT}", "Pasport", "pii_output_blocked"),
+        ("Siz tayyorsiz: 85 ball", "tayyorsiz", "figure_blocked"),
+    ],
+)
+def test_a_blocked_draft_is_not_in_the_public_trace(
+    tmp_path: Path, draft: str, hidden: str, flag: str
+) -> None:
+    # Some models write the same answer next to their tool calls first.
+    script = (tools(("get_my_profile", {}), content=draft), ready(draft), synth("general", draft))
+    with ChatWorld(tmp_path, TurnLlm({"savol": script})) as w:
+        out = ask(w, "savol")
+        assert hidden not in str(rows(w.engine, STEPS))
+    assert hidden not in out.model_dump_json()
+    assert flag in out.trace.run.guard_flags
+    step = {s.name: s for s in out.trace.steps}
+    assert step["synthesize"].payload is not None and step["output_guard"].status == "blocked"
+    assert step["synthesize"].payload["blocked"] is True
+    assert flag in step["synthesize"].payload["flags"]
+    first_round = next(s for s in out.trace.steps if s.name == "agent")
+    assert first_round.payload is not None
+    assert first_round.payload["content_dropped_chars"] == len(draft)
+
+
+def test_a_good_draft_is_in_the_trace(tmp_path: Path) -> None:
+    with ChatWorld(tmp_path, TurnLlm({"savol": DONE})) as w:
+        out = ask(w, "savol")
+    draft = next(s.payload for s in out.trace.steps if s.name == "synthesize")
+    assert draft == {"answer_type": "general", "commentary": "Natija kartada.", "asked_slots": []}
+
+
 def test_the_answer_survives_a_broken_trace_table(tmp_path: Path) -> None:
     with ChatWorld(tmp_path, TurnLlm({"savol": DONE})) as w:
         with w.engine.begin() as conn:
@@ -834,6 +968,52 @@ def test_a_telegram_turn_is_traced(tmp_path: Path, clock: str | None, mode: str)
     assert bool(payloads) == (mode == "demo")
     if mode == "demo":
         assert payloads[0]["text"].startswith("savol [")
+
+
+NAME = "mening ismim Alisher Karimov"
+
+
+@pytest.mark.spec("REQ-050-11")
+@pytest.mark.spec("REQ-060-17")
+@pytest.mark.spec("DT-060-27")
+@pytest.mark.parametrize("channel", ["telegram", "api"])
+@pytest.mark.parametrize(
+    ("clock", "user", "mode"),
+    [
+        ("2027-07-04", OTHER, "prod"),  # a real person who writes during the demo
+        ("2027-07-04", D, "demo"),
+        (None, OTHER, "prod"),
+        (None, D, "prod"),
+    ],
+)
+def test_only_a_demo_account_with_a_demo_clock_is_demo(
+    tmp_path: Path, clock: str | None, user: int, mode: str, channel: str
+) -> None:
+    with ChatWorld(tmp_path, TurnLlm({"savol": PROFILE})) as w:
+        w.allow_dm(OTHER)
+        w.set_clock(clock)
+        if channel == "telegram":
+            assert w.say(user, f"savol: {NAME}")
+        else:
+            assert post_agent(w, {"message": f"savol: {NAME}"}, user).status_code == 200
+        (run,) = rows(w.engine, RUNS)
+        steps = rows(w.engine, STEPS)
+        shown = w.client.get(f"/admin/agent/traces/{run.trace_id}", headers=w.admin()).text
+    assert (run.mode, run.channel, run.status) == (mode, channel, "ok")
+    assert run.business_date == TODAY
+    assert len(steps) == 7 and {s.mode for s in steps} == {mode}
+    if mode == "prod":
+        assert [s.payload for s in steps] == [None] * 7
+    assert (NAME in shown) == (mode == "demo")
+
+
+@pytest.mark.spec("REQ-050-11")
+def test_a_channel_that_says_nothing_about_the_user_gets_prod() -> None:
+    trace = make_tracer().open(channel="telegram", session_key="k", lang="uz")
+    trace.begin(BusinessDate(TODAY, "fixed"), REAL_NOW, "m")
+    trace.step("guard", "input_guard", 0, payload={"text": NAME})
+    trace.set_payload("input_guard", {"text": NAME})
+    assert trace.detail().run.mode == "prod" and trace.steps[0].payload is None
 
 
 # --- /admin/agent/* ---------------------------------------------------------------------------

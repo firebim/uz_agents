@@ -14,6 +14,9 @@ What must not be in a trace is kept out in layers:
   the database refuses it (``CHECK (mode <> 'prod' OR payload IS NULL)``). ``agent_steps`` repeats
   ``mode`` because a CHECK sees one table only. The foreign key covers ``(trace_id, mode)``, so a
   step cannot claim another mode than its run.
+* **Who is synthetic.** A user of the bot or the mini app is ``demo`` only if the channel says that
+  they are one of ``DEMO_TELEGRAM_IDS``. With a demo clock everybody else stays ``prod``: a name in
+  a message is nothing that the masking below would find (REQ-050-11).
 * **Personal numbers and secrets.** In the other modes a payload is masked first and then cut to
   2,000 characters, as a cut could leave half a number that no pattern recognises.
 
@@ -30,6 +33,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import time
@@ -81,6 +85,7 @@ __all__ = [
     "KEEP_PROD_RUNS",
     "KEEP_PROD_STEPS",
     "PAYLOAD_MAX_CHARS",
+    "PAYLOAD_MAX_DEPTH",
     "AgentRunRow",
     "AgentStepRow",
     "create_trace_tables",
@@ -113,6 +118,10 @@ KEEP_PROD_RUNS = dt.timedelta(days=90)
 
 PAYLOAD_MAX_CHARS = 2000
 """Of the payload's JSON text (DT-060-28)."""
+
+PAYLOAD_MAX_DEPTH = 8
+"""Objects and lists inside each other. An LLM can nest its arguments as deep as it likes, and a
+JSON encoder gives up at some depth. Our own payloads need 5."""
 
 _MODES: tuple[AgentMode, ...] = get_args(AgentMode)
 
@@ -205,20 +214,27 @@ def machine_code(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", snake).lstrip("_0123456789")[:40].rstrip("_") or "error"
 
 
-def _mask(value: Any, masker: SecretMasker) -> Any:
-    """``value`` with every string, number and key masked. An LLM can send a PINFL as a number."""
+def _mask(value: Any, masker: SecretMasker, depth: int = 0) -> Any:
+    """``value`` with every string, number and key masked. An LLM can send a PINFL as a number.
+
+    What comes out is always JSON: ``NaN`` and the infinities, which PostgreSQL refuses, become
+    text, and what is deeper than :data:`PAYLOAD_MAX_DEPTH` becomes ``"…"``."""
     if isinstance(value, str):
         return mask_pii(masker.mask(strip_invisible(value)))[0]
     if isinstance(value, bool) or value is None:
         return value
+    if isinstance(value, float) and not math.isfinite(value):
+        return "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, int | float):
         plain = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
         masked = mask_pii(masker.mask(plain))[0]
         return value if masked == plain else masked
+    if isinstance(value, Mapping | Iterable) and depth >= PAYLOAD_MAX_DEPTH:
+        return "…"
     if isinstance(value, Mapping):
-        return {_mask(str(k), masker): _mask(v, masker) for k, v in value.items()}
+        return {_mask(str(k), masker): _mask(v, masker, depth + 1) for k, v in value.items()}
     if isinstance(value, Iterable):
-        return [_mask(v, masker) for v in value]
+        return [_mask(v, masker, depth + 1) for v in value]
     return type(value).__name__
 
 
@@ -274,7 +290,12 @@ class StepRecorder:
         attrs: Mapping[str, Any] | None = None,
         payload: Mapping[str, Any] | None = None,
     ) -> None:
-        """Report a finished span, with ``started`` or with its measured ``duration_ms``."""
+        """Report a finished span, with ``started`` or with its measured ``duration_ms``. It never
+        raises."""
+
+    def set_payload(self, name: str, payload: Mapping[str, Any]) -> None:
+        """Give the last span called ``name`` its payload, if only a later span can tell whether
+        it may be shown. It never raises."""
 
 
 NO_TRACE = StepRecorder()
@@ -305,6 +326,7 @@ class TurnTrace(StepRecorder):
         session_key: str,
         lang: Lang,
         mode: AgentMode | None,
+        synthetic_user: bool,
         attrs: Mapping[str, Any],
     ) -> None:
         self.trace_id = secrets.token_hex(16)  # the size of an OTel trace id
@@ -313,6 +335,7 @@ class TurnTrace(StepRecorder):
         self._session_key = session_key
         self._lang = lang
         self._mode = mode
+        self._synthetic_user = synthetic_user
         self._attrs = dict(attrs)
         self._opened = tracer.timer()
         self._first_round = 0
@@ -333,7 +356,8 @@ class TurnTrace(StepRecorder):
             if self.steps:
                 self._first_round = max(step.round_seq for step in self.steps) + 1
             return
-        mode = self._mode or ("demo" if date.demo_mode else "prod")
+        demo = date.demo_mode and self._synthetic_user  # REQ-050-11
+        mode = self._mode or ("demo" if demo else "prod")
         # The real day is part of it too: a demo clock can stand on one date for weeks.
         purpose = f"session|{tashkent_date(now).isoformat()}"
         self.session_ref = daily_hmac(
@@ -369,23 +393,37 @@ class TurnTrace(StepRecorder):
         attrs: Mapping[str, Any] | None = None,
         payload: Mapping[str, Any] | None = None,
     ) -> None:
+        try:
+            if duration_ms is None:
+                duration_ms = self._since(started) if started is not None else 0
+            self.steps.append(
+                AgentStep(
+                    seq=len(self.steps),
+                    round_seq=self._first_round + round_seq,
+                    kind=kind,
+                    name=name,
+                    status=status,
+                    duration_ms=duration_ms,
+                    attrs={**(self._attrs if not self.steps else {}), **(attrs or {})},
+                    payload=self._payload(payload),
+                )
+            )
+        except Exception as exc:  # a trace without this span, but the user gets the answer
+            self._tracer.lost_span(exc)
+
+    def set_payload(self, name: str, payload: Mapping[str, Any]) -> None:
+        try:
+            step = next(step for step in reversed(self.steps) if step.name == name)
+            self.steps[step.seq] = step.model_copy(update={"payload": self._payload(payload)})
+        except Exception as exc:
+            self._tracer.lost_span(exc)
+
+    def _payload(self, payload: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if self.run is None:
             raise RuntimeError("a trace has to begin before its first step")
-        if duration_ms is None:
-            duration_ms = self._since(started) if started is not None else 0
-        keep = payload is not None and self.run.mode != "prod"  # DT-060-27·28
-        self.steps.append(
-            AgentStep(
-                seq=len(self.steps),
-                round_seq=self._first_round + round_seq,
-                kind=kind,
-                name=name,
-                status=status,
-                duration_ms=duration_ms,
-                attrs={**(self._attrs if not self.steps else {}), **(attrs or {})},
-                payload=safe_payload(payload, self._tracer.masker) if keep else None,
-            )
-        )
+        if payload is None or self.run.mode == "prod":  # DT-060-27·28
+            return None
+        return safe_payload(payload, self._tracer.masker)
 
     def close(self, result: TurnResult | None) -> None:
         """The answer is ready. ``None``: there is none, the turn failed with a bug."""
@@ -582,7 +620,7 @@ class Tracer:
         self.masker = SecretMasker(secret_values)
         self.timer = timer
         self.failures = 0
-        """Writes that failed since the start of the process."""
+        """Writes that failed and spans that were lost since the start of the process."""
 
     def open(
         self,
@@ -591,13 +629,28 @@ class Tracer:
         session_key: str,
         lang: Lang,
         mode: AgentMode | None = None,
+        synthetic_user: bool = False,
         attrs: Mapping[str, Any] | None = None,
     ) -> TurnTrace:
-        """A trace for the turn that came in now. ``mode=None``: ``demo`` with a demo clock, else
-        ``prod``. ``attrs`` go on the first span."""
+        """A trace for the turn that came in now. ``attrs`` go on the first span.
+
+        ``mode=None``: ``demo`` if the demo clock is on and ``synthetic_user`` says that nobody
+        real is writing (``DEMO_TELEGRAM_IDS``), else ``prod``. A caller that forgets to say it
+        gets ``prod``, the mode without texts."""
         return TurnTrace(
-            self, channel=channel, session_key=session_key, lang=lang, mode=mode, attrs=attrs or {}
+            self,
+            channel=channel,
+            session_key=session_key,
+            lang=lang,
+            mode=mode,
+            synthetic_user=synthetic_user,
+            attrs=attrs or {},
         )
+
+    def lost_span(self, exc: Exception) -> None:
+        """Count a span that could not be recorded. Class name only: it may repeat a payload."""
+        self.failures += 1
+        logger.error("agent_trace_span_lost error=%s", type(exc).__name__)
 
     def started(self, record: TraceRecord) -> None:
         self._each("start", record)
