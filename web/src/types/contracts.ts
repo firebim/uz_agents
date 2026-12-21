@@ -750,6 +750,8 @@ export interface AgentMetricsResponse {
   p95_ms: number | null;
   guard_triggered_rate: number | null;
   offline_fallback_rate: number | null;
+  /** Tokens of all turns per turn that the LLM answered. */
+  tokens_per_successful_task: number | null;
   playground_budget: PlaygroundBudget;
   /** null when the DB cannot report it. */
   db_size_bytes: number | null;

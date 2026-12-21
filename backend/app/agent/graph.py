@@ -41,8 +41,9 @@ from app.agent.tools import (
     ToolTurn,
     build_registry,
 )
+from app.agent.tracing import StepRecorder, machine_code
 from app.llm.client import ChatOptions, LlmError, LlmToolCall, LlmUsage
-from app.schemas.agent import AgentCommentary, SlotName
+from app.schemas.agent import AgentCard, AgentCommentary, SlotName
 
 __all__ = ["AgentGraph", "build_agent_graph", "run_graph"]
 
@@ -55,6 +56,8 @@ _MAX_STEPS = 40
 
 _SLOTS = set(get_args(SlotName))
 _SAFETY_KINDS = ("fraud", "out_of_scope")
+_REFUSED = ("blocked_provenance", "duplicate_call")
+"""Tool errors that are a guard's decision. The others are the model's or ours."""
 
 
 def _options(ctx: TurnContext) -> ChatOptions:
@@ -73,13 +76,73 @@ def _simulated_facts(call: LlmToolCall) -> dict[str, Any]:
     return args.model_dump(mode="json", include=_SLOTS, exclude_none=True)
 
 
+def _readable(arguments: str) -> Any:
+    """Tool arguments for a trace payload: as data if they are JSON, else the text."""
+    try:
+        return json.loads(arguments)
+    except (ValueError, RecursionError):  # the second one: thousands of brackets
+        return arguments
+
+
+def _trace_llm(
+    ctx: TurnContext,
+    name: str,
+    round_seq: int,
+    started: float,
+    *,
+    usage: LlmUsage | None = None,
+    error: LlmError | None = None,
+    attrs: dict[str, Any] | None = None,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    shared: dict[str, Any] = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": ctx.llm.model,
+    }
+    if usage is not None:
+        shared |= {
+            "gen_ai.usage.input_tokens": usage.prompt_tokens,
+            "gen_ai.usage.output_tokens": usage.completion_tokens,
+            "app.cached_tokens": usage.cached_tokens,
+            "app.reasoning_chars": usage.reasoning_chars,
+        }
+    if error is not None:
+        shared["error.type"] = machine_code(error.reason)
+    ctx.trace.step(
+        "llm",
+        name,
+        round_seq,
+        started=started,
+        status="ok" if error is None else "error",
+        attrs={**shared, **(attrs or {})},
+        payload=payload,
+    )
+
+
+def _trace_respond(
+    trace: StepRecorder, round_seq: int, started: float, status: str, cards: list[AgentCard]
+) -> None:
+    """Kinds of cards only. What is written on them can be a user's profile."""
+    attrs = {"app.status": status, "app.cards": [card.kind for card in cards]}
+    trace.step("respond", "respond", round_seq, started=started, attrs=attrs)
+
+
 def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -> AgentGraph:
     """Compile the graph. The result can be shared by all requests and threads."""
     tool_registry = registry or build_registry()
 
     def input_guard(state: AgentState, runtime: Runtime[TurnContext]) -> AgentState:
-        ctx = runtime.context.tools
+        ctx, trace = runtime.context.tools, runtime.context.trace
+        started = trace.clock()
         guarded = hooks.input_guard(state["raw_text"], forwarded=state["forwarded"])
+        trace.step(
+            "guard",
+            "input_guard",
+            0,
+            started=started,
+            attrs={"app.guard_flags": list(guarded.flags), "app.forwarded": state["forwarded"]},
+            payload={"text": guarded.text},
+        )
         turn = ToolTurn.begin(
             guarded.text,
             forwarded=state["forwarded"],
@@ -113,10 +176,23 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
     def agent(state: AgentState, runtime: Runtime[TurnContext]) -> AgentState:
         ctx, number = runtime.context, state["round"] + 1
         schemas = tool_registry.openai_tools(with_user=ctx.tools.user is not None)
+        started = ctx.trace.clock()
         try:
             answer = ctx.llm.chat_with_tools(state["messages"], schemas, options=_options(ctx))
         except LlmError as exc:
+            _trace_llm(ctx, "agent", number, started, error=exc)
             return {"round": number, "pending": (), "error": exc.reason}
+        asked = [{"name": c.name, "arguments": _readable(c.arguments)} for c in answer.tool_calls]
+        _trace_llm(
+            ctx,
+            "agent",
+            number,
+            started,
+            usage=answer.usage,
+            attrs={"app.tool_calls": len(asked)},
+            # Text next to the calls is dropped unchecked, so not even the trace repeats it.
+            payload={"tool_calls": asked, "content_dropped_chars": len(answer.content or "")},
+        )
         update: AgentState = {
             "round": number,
             "pending": (),
@@ -148,6 +224,24 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
         for call, result in zip(pending, results, strict=True):
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result.to_json()})
             calls.append(LoggedCall(state["round"], call.name, call.arguments, result.error))
+            name = call.name if tool_registry.knows(call.name) else "unknown_tool"
+            runtime.context.trace.step(
+                "tool",
+                name,
+                state["round"],
+                duration_ms=result.duration_ms,
+                status="ok"
+                if result.error is None
+                else "blocked"
+                if result.error in _REFUSED
+                else "error",
+                attrs={
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.name": name,
+                    **({"error.type": result.error} if result.error else {}),
+                },
+                payload={"arguments": _readable(call.arguments), "result": result.content},
+            )
             if call.name == "simulate_eligibility" and result.error is None:
                 slots |= _simulated_facts(call)
         return {"messages": messages, "calls": tuple(calls), "sim_slots": slots, "pending": ()}
@@ -158,10 +252,21 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
         # As a user message: some chat templates refuse a second system message, and another
         # first one would lose the server's prefix cache.
         messages = [*state["messages"], {"role": "user", "content": prompt}]
+        started = ctx.trace.clock()
         try:
             final = ctx.llm.chat_structured(messages, AgentCommentary, options=_options(ctx))
         except LlmError as exc:
+            _trace_llm(ctx, "synthesize", state["round"], started, error=exc)
             return {"error": exc.reason}
+        _trace_llm(
+            ctx,
+            "synthesize",
+            state["round"],
+            started,
+            usage=final.usage,
+            attrs={"gen_ai.output.type": "json", "app.answer_type": final.value.answer_type},
+            # Without a payload for now: ``output_guard`` decides whether the draft may be shown.
+        )
         return {"answer": final.value, "usage": state["usage"] + final.usage}
 
     def after_synthesize(state: AgentState) -> Literal["output_guard", "respond"]:
@@ -169,6 +274,8 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
 
     def output_guard(state: AgentState, runtime: Runtime[TurnContext]) -> AgentState:
         ctx, answer, turn = runtime.context.tools, state["answer"], state["turn"]
+        trace = runtime.context.trace
+        started = trace.clock()
         cards = hooks.cards.render(ctx, turn, answer.answer_type, state["risk_hints"])
         guarded = hooks.output_guard(
             answer,
@@ -178,6 +285,25 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
         )
         for flag in guarded.flags:
             turn.flag(flag)
+        # What the guard keeps from the user must not reach the public trace viewer either.
+        trace.set_payload(
+            "synthesize",
+            {"blocked": True, "flags": list(guarded.flags)}
+            if guarded.flags
+            else answer.model_dump(mode="json"),
+        )
+        trace.step(
+            "guard",
+            "output_guard",
+            state["round"],
+            started=started,
+            status="blocked" if guarded.flags else "ok",
+            attrs={
+                "app.guard_flags": list(guarded.flags),
+                "app.answer_type": guarded.answer_type,
+            },
+            payload={"commentary": guarded.commentary},
+        )
         return {
             "cards": cards,
             "answer_type": guarded.answer_type,
@@ -186,19 +312,24 @@ def build_agent_graph(hooks: AgentHooks, registry: ToolRegistry | None = None) -
         }
 
     def respond(state: AgentState, runtime: Runtime[TurnContext]) -> AgentState:
+        trace = runtime.context.trace
+        started = trace.clock()
         if state["error"] is None:
+            _trace_respond(trace, state["round"], started, "ok", state["cards"])
             return {"status": "ok"}
         logger.warning("agent_llm_failed round=%d reason=%s", state["round"], state["error"])
         state["turn"].flag("llm_failed")
         ctx = runtime.context.tools
+        cards = hooks.cards.offline(
+            ctx,
+            current_opportunities(tool_registry, ctx),
+            state["risk_hints"],
+            [ref for ref in state["turn"].cards if ref.kind in _SAFETY_KINDS],
+        )
+        _trace_respond(trace, state["round"], started, "fallback_offline", cards)
         return {  # DT-060-12, and DT-060-20 holds during an outage too
             "status": "fallback_offline",
-            "cards": hooks.cards.offline(
-                ctx,
-                current_opportunities(tool_registry, ctx),
-                state["risk_hints"],
-                [ref for ref in state["turn"].cards if ref.kind in _SAFETY_KINDS],
-            ),
+            "cards": cards,
             "answer_type": None,
             "commentary": "",
             "asked_slots": (),

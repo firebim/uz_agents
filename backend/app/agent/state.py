@@ -13,6 +13,7 @@ from typing import Any, TypedDict
 
 from app.agent.hooks import RiskHint
 from app.agent.tools import ToolContext, ToolTurn
+from app.agent.tracing import NO_TRACE, StepRecorder
 from app.llm.client import ChatLlm, ChatOptions, LlmToolCall, LlmUsage
 from app.schemas.agent import (
     AgentCard,
@@ -106,3 +107,5 @@ class TurnContext:
     options: ChatOptions = ChatOptions()
     deadline: float | None = None
     """``timer()`` value after which no LLM call starts. ``None``: no limit."""
+    trace: StepRecorder = NO_TRACE
+    """Where the nodes report their spans. They only write to it."""

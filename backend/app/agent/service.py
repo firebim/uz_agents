@@ -45,6 +45,7 @@ __all__ = [
     "Saturated",
     "TurnGate",
     "TurnLimits",
+    "TurnLimited",
     "AgentService",
 ]
 
@@ -146,6 +147,16 @@ class TurnLimits:
             del self._turns[key]
 
 
+class TurnLimited(Exception):
+    """The user is over a turn limit, and the channel says so itself (``strict``)."""
+
+
+class _Refused(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class AgentService:
     """Answers one message. One instance per process, used from one event loop."""
 
@@ -176,15 +187,48 @@ class AgentService:
         self._agent: ChatAgent | None = None
         self._llm: ChatLlm | None = None
 
-    async def answer(self, request: TurnRequest) -> TurnResult:
-        async with self._conversations.hold(request.session_key):
-            if not self._limits.take(request.session_key, self._real_clock.now()):
-                return await asyncio.to_thread(self._refused, request, "rate_limited")
-            try:
-                async with self._gate.turn():
-                    return await asyncio.to_thread(self._answer, request)
-            except Saturated:
-                return await asyncio.to_thread(self._refused, request, "saturated")
+    async def answer(
+        self,
+        request: TurnRequest,
+        *,
+        admit: Callable[[], str] | None = None,
+        strict: bool = False,
+    ) -> TurnResult:
+        """``admit`` is asked last, when a place is free: ``"live"`` lets the turn use the LLM,
+        anything else is the reason why it is answered without. So a budget counts only turns
+        that reach the LLM. ``strict``: raise :class:`TurnLimited` over a turn limit instead of
+        answering without the LLM.
+
+        ``request.trace`` is closed here, whatever happens. The caller stores it."""
+        result: TurnResult | None = None
+        try:
+            async with self._conversations.hold(request.session_key):
+                result = await self._in_turn(request, admit, strict)
+            return result
+        finally:
+            if request.trace is not None:
+                request.trace.close(result)
+
+    async def _in_turn(
+        self, request: TurnRequest, admit: Callable[[], str] | None, strict: bool
+    ) -> TurnResult:
+        limited = request.limit_key or request.session_key
+        if not self._limits.take(limited, self._real_clock.now()):
+            if strict:
+                raise TurnLimited
+            return await asyncio.to_thread(self._refused, request, "rate_limited")
+        try:
+            async with self._gate.turn():
+                if admit is not None:
+                    decision = await asyncio.to_thread(admit)
+                    if decision != "live":
+                        raise _Refused(decision)
+                return await asyncio.to_thread(self._answer, request)
+        except Saturated:
+            reason = "saturated"
+        except _Refused as exc:
+            reason = exc.reason
+        return await asyncio.to_thread(self._refused, request, reason)
 
     def _answer(self, request: TurnRequest) -> TurnResult:
         try:
@@ -196,7 +240,10 @@ class AgentService:
 
     def _refused(self, request: TurnRequest, reason: str) -> TurnResult:
         """The same turn without the LLM: guards, cards and memory work as always."""
-        return self._run(self._load_agent(), request, UnavailableLlm(reason))
+        result = self._run(self._load_agent(), request, UnavailableLlm(reason))
+        if reason == "rate_limited":  # DT-060-30
+            result = replace(result, guard_flags=(*result.guard_flags, reason))
+        return result
 
     def _run(self, agent: ChatAgent, request: TurnRequest, llm: ChatLlm) -> TurnResult:
         # A forwarded text is somebody else's question.

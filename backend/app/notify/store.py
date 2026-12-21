@@ -146,14 +146,17 @@ def create_notify_tables(engine: Engine) -> None:
     SQLModel.metadata.create_all(engine, tables=list(NOTIFY_TABLES))  # type: ignore[arg-type]
 
 
-def insert_ignore(conn: Connection | Session, table: Any, values: dict[str, Any], key: str) -> bool:
-    """``INSERT … ON CONFLICT (key) DO NOTHING``; ``True`` when the row was inserted."""
+def insert_ignore(
+    conn: Connection | Session, table: Any, values: dict[str, Any], *key: str
+) -> bool:
+    """``INSERT … ON CONFLICT (key) DO NOTHING``; ``True`` when the row was inserted. ``key``: the
+    columns of the unique key."""
     bind = conn.get_bind() if isinstance(conn, Session) else conn
     if bind.dialect.name == "postgresql":
         from sqlalchemy.dialects.postgresql import insert
     else:
         from sqlalchemy.dialects.sqlite import insert
-    stmt = insert(table).values(**values).on_conflict_do_nothing(index_elements=[key])
+    stmt = insert(table).values(**values).on_conflict_do_nothing(index_elements=list(key))
     return conn.execute(stmt).rowcount == 1
 
 

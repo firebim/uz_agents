@@ -5,7 +5,8 @@ and checks the environment; a bad configuration stops the start and logs only th
 variable names (REQ-000-27).
 
 ``create_app`` assembles every router: system (000), ``me``/``opportunities`` (020),
-``notices`` (010), ``telegram``/``calendar`` (030) and ``admin`` (050). The routers' storage
+``notices`` (010), ``telegram``/``calendar`` (030), ``admin`` (050) and ``agent``/``playground``
+(060, without importing LangGraph until the first turn). The routers' storage
 ports are wired here to the database (``SqlProfileStore``, ``SqlNoticeReader``), the
 initData user (000 REQ-000-8, with 030 REQ-030-8 on every authenticated request) and the
 business date (000 REQ-000-1).
@@ -13,6 +14,7 @@ business date (000 REQ-000-1).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -26,9 +28,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.budget import create_budget_tables
 from app.agent.inflight import create_inflight_table
 from app.agent.memory import create_agent_tables
+from app.agent.tracing import create_trace_tables
 from app.api import admin as admin_api
+from app.api import agent as agent_api
 from app.api import calendar as calendar_api
 from app.api import clock as clock_api
 from app.api import config as config_api
@@ -37,6 +42,7 @@ from app.api import jobs as jobs_api
 from app.api import me as me_api
 from app.api import notices as notices_api
 from app.api import opportunities as opportunities_api
+from app.api import playground as playground_api
 from app.api import profile_store
 from app.api import telegram as telegram_api
 from app.api.deps import FIXTURES_DIR, ApiError, AppServices, current_user, get_services
@@ -83,6 +89,8 @@ def create_all_tables(engine: Engine) -> None:
     create_job_run_tables(engine)
     create_agent_tables(engine)
     create_inflight_table(engine)
+    create_trace_tables(engine)
+    create_budget_tables(engine)
 
 
 # --- router wiring ----------------------------------------------------------------------------
@@ -195,6 +203,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Chat turns outlive their webhook request, so they are picked up and waited for here
     (REQ-060-14)."""
     agent = app.state.notify.agent
+    try:
+        await asyncio.to_thread(app.state.agent.traces.reclaim)
+    except Exception as exc:  # DB asleep: start anyway, like ``create_app``
+        logger.error("agent_trace_reclaim_failed error=%s", type(exc).__name__)
     await agent.start()
     yield
     await agent.stop()
@@ -271,4 +283,6 @@ def create_app(
     app.include_router(notices_api.router)
     app.include_router(calendar_api.router)
     app.include_router(telegram_api.router)
+    app.include_router(agent_api.router)
+    app.include_router(playground_api.router)
     return app

@@ -8,16 +8,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import get_args
 
 from app.eval.dataset import EVAL_DIR, GOLDEN_VERSION, DatasetError, load_holdout, verify_holdout
 from app.eval.gate import THRESHOLDS_PATH, gate_failures, load_thresholds
 from app.eval.graph_executor import V0_HOOKS
 from app.eval.matrix import build_matrix
-from app.eval.promote_failure import PromotionError, find_record, promote
+from app.eval.promote_failure import PromotionError, find_record, promote, promote_trace
 from app.eval.runner import (
     build_plan,
     known_cases,
@@ -34,7 +36,8 @@ from app.eval.runner import (
 from app.eval.scoring import ScoredRun, ScoringError, score_datasets
 from app.eval.stats import CaseOutcome, diff_reports
 from app.llm.client import ChatOptions
-from app.schemas.eval import EvalReport
+from app.schemas.agent import PersonaId
+from app.schemas.eval import EvalCase, EvalReport
 
 __all__ = ["build_parser", "main", "cases_path", "write_report", "read_report"]
 
@@ -196,8 +199,38 @@ def _verify_holdout(args: argparse.Namespace) -> int:
     return 0
 
 
+def _draft_from_trace(trace_id: str, persona: PersonaId | None) -> EvalCase:
+    """Reads the trace from the database of ``DATABASE_URL``, and changes nothing there."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.agent.memory import HISTORY_TURNS
+    from app.agent.tracing import load_conversation
+    from app.core.db import make_engine
+
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        raise ValueError("--trace-id needs DATABASE_URL")
+    try:
+        engine = make_engine(url)
+        try:
+            conversation = load_conversation(engine, trace_id, turns=HISTORY_TURNS + 1)
+        finally:
+            engine.dispose()
+    except SQLAlchemyError as exc:  # class name only: the message can hold the URL
+        raise ValueError(f"cannot read the trace: {type(exc).__name__}") from None
+    return promote_trace(conversation, persona)
+
+
 def _promote(args: argparse.Namespace) -> int:
-    draft = promote(find_record(read_jsonl(args.source), args.id), known_cases())
+    if args.trace_id is not None:
+        if args.source is not None or args.id is not None:
+            raise ValueError("give either a run file with --id, or --trace-id")
+        draft = _draft_from_trace(args.trace_id, args.persona)
+        print("the constraints of this draft are yours to write", file=sys.stderr)
+    elif args.source is None or args.id is None:
+        raise ValueError("give a run file with --id, or --trace-id")
+    else:
+        draft = promote(find_record(read_jsonl(args.source), args.id), known_cases())
     line = draft.model_dump_json() + "\n"
     if args.out is None:
         print(line, end="")
@@ -267,8 +300,14 @@ def build_parser() -> argparse.ArgumentParser:
     verify.set_defaults(handler=_verify_holdout)
 
     failure = commands.add_parser("promote-failure", help="draft a case from a failed run")
-    failure.add_argument("source", type=Path, help="run JSONL file")
-    failure.add_argument("--id", required=True, help="case_id or case_id#attempt")
+    failure.add_argument("source", type=Path, nargs="?", help="run JSONL file, with --id")
+    failure.add_argument("--id", help="case_id or case_id#attempt")
+    failure.add_argument(
+        "--trace-id", help="a demo or playground trace in the database of DATABASE_URL instead"
+    )
+    failure.add_argument(
+        "--persona", choices=get_args(PersonaId), help="who asks in the case, with --trace-id"
+    )
     failure.add_argument("--out", type=Path)
     failure.set_defaults(handler=_promote)
     return parser

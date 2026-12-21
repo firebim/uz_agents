@@ -27,17 +27,11 @@ from fastapi.concurrency import run_in_threadpool
 from sqlmodel import Session
 
 from app.agent.inflight import create_inflight_table, open_turn
-from app.agent.memory import SqlTurnMemory
-from app.agent.service import AgentService
-from app.agent.tools import (
-    NoticeSource,
-    ServerIdentity,
-    SqlNoticeSource,
-    UserBinding,
-    calendar_callback_key,
-)
+from app.agent.tools import calendar_callback_key
+from app.agent.tracing import create_trace_tables
+from app.api.agent_runtime import AgentRuntime, make_agent_runtime
 from app.api.deps import AppServices, CurrentUser, Services
-from app.api.profile_store import SqlProfileStore, default_lang
+from app.api.profile_store import default_lang
 from app.api.telegram_agent import (
     ButtonPress,
     IncomingTurn,
@@ -47,7 +41,7 @@ from app.api.telegram_agent import (
 )
 from app.core.auth import AuthUser, verify_webhook_secret
 from app.core.clock import BusinessDate
-from app.llm.client import ChatLlm, QwenClient
+from app.llm.client import ChatLlm
 from app.notify.notifier import TelegramBotApi, load_notifier_config
 from app.notify.render import (
     Button,
@@ -122,6 +116,7 @@ def configure_notify_api(
         try:
             create_notify_tables(services.engine)
             create_inflight_table(services.engine)
+            create_trace_tables(services.engine)
         except Exception as exc:  # DB asleep: start anyway, like create_app
             logger.warning("notify_db_init_failed error=%s", type(exc).__name__)
     if bot_api is None:
@@ -132,53 +127,31 @@ def configure_notify_api(
     notify = NotifyApiServices(
         bot_api=bot_api, notices=notices, profiles=profiles, notifier_mode=config.mode
     )
-    notify.agent = _make_agent(services, notify, agent_llm)
+    runtime = make_agent_runtime(services, profiles, agent_llm)
+    notify.agent = _make_agent(services, notify, runtime)
     app.state.notify = notify
+    app.state.agent = runtime
     return notify
 
 
 def _make_agent(
-    services: AppServices, notify: NotifyApiServices, llm: Callable[[], ChatLlm] | None
+    services: AppServices, notify: NotifyApiServices, runtime: AgentRuntime
 ) -> TelegramAgent:
-    """Cheap: the LLM client and the graph are made on the first turn."""
     from app.api.calendar import make_calendar_service  # it imports this module
 
-    settings, engine = services.settings, services.engine
-    source: NoticeSource = SqlNoticeSource(engine)
-    reports = SqlProfileStore(engine)
-
-    def qwen() -> ChatLlm:
-        return QwenClient(
-            base_url=settings.llm_base_url.get_secret_value(),
-            api_key=settings.llm_api_key.get_secret_value(),
-            model=settings.llm_model,
-        )
-
-    def bind(who: ServerIdentity) -> UserBinding:
-        return UserBinding(
-            profile=lambda: notify.profiles(who.user_id),
-            on_list=lambda notice_id: reports.get_self_report(who.user_id, notice_id),
-            identity=who,
-        )
-
+    token = services.settings.telegram_bot_token.get_secret_value()
     return TelegramAgent(
         services=services,
-        agent=AgentService(
-            llm=llm or qwen,
-            secrets=settings.secret_values(),
-            clock=services.business_clock(),
-            real_clock=services.real_clock,
-            memory=SqlTurnMemory(engine),
-            notices=source,
-        ),
+        agent=runtime.users,
+        tracer=runtime.tracer,
         bot_api=notify.bot_api,
         calendar=make_calendar_service(services, notify),
         # The buttons belong to this bot's chats, so they are signed with a key made from its
         # token and end with it.
-        callback_key=calendar_callback_key(settings.telegram_bot_token.get_secret_value()),
-        bind=bind,
+        callback_key=calendar_callback_key(token),
+        bind=runtime.bind,
         lang_of=lambda user_id: user_lang(services, notify, user_id),
-        notice_ids=lambda: (notice.id for notice in source.list_notices()),
+        notice_ids=lambda: (notice.id for notice in runtime.notices.list_notices()),
     )
 
 

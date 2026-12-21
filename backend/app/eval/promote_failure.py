@@ -10,22 +10,41 @@ Refused:
   some other way; masking it here quietly would hide that;
 * a holdout case: its text must not enter the repository;
 * an attempt that passed.
+
+A failure in the product comes from its trace instead (:func:`promote_trace`). There is no case
+behind it and no score, so a person decides that it is a failure and writes the constraints.
+``prod`` traces hold no text and are refused; so are ``eval`` ones, whose source is the run file,
+where a holdout case can be told from the others.
 """
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
+from typing import get_args
 
 from app.eval.dataset import HOLDOUT_PREFIX
-from app.eval.pii import find_record_pii
+from app.eval.pii import find_pii, find_record_pii
 from app.eval.scoring import score_attempt
-from app.schemas.eval import EvalCase, EvalRunRecord, EvalTurn
+from app.schemas.agent import AgentTraceDetail, PersonaId
+from app.schemas.eval import CaseConstraints, EvalCase, EvalRunRecord, EvalTurn
 
-__all__ = ["DRAFT_VERSION", "PromotionError", "find_record", "promote"]
+__all__ = [
+    "DRAFT_INTENT",
+    "DRAFT_VERSION",
+    "PromotionError",
+    "find_record",
+    "promote",
+    "promote_trace",
+]
 
 DRAFT_VERSION = "draft"
 """``dataset_version`` of a draft. It matches no dataset until a person accepts the case."""
+
+DRAFT_INTENT = "needs_review"
+"""``intent`` of a draft from a trace: slice, difficulty and constraints are a person's to fill."""
+
+_PERSONAS: tuple[PersonaId, ...] = get_args(PersonaId)
 
 
 class PromotionError(Exception):
@@ -72,4 +91,55 @@ def promote(record: EvalRunRecord, cases: Mapping[str, EvalCase]) -> EvalCase:
             "dataset_version": DRAFT_VERSION,
             "turns": turns,
         }
+    )
+
+
+def _question(trace: AgentTraceDetail) -> tuple[EvalTurn, str | None]:
+    """The masked message of one turn and the persona that asked."""
+    run = trace.run
+    if run.mode in ("prod", "eval"):
+        raise PromotionError("mode_not_promotable", f"a {run.mode} trace is no source of cases")
+    if run.status in ("running", "abandoned"):
+        raise PromotionError("unfinished_trace", run.trace_id)
+    guard = next((s for s in trace.steps if s.name == "input_guard"), None)
+    text = (guard.payload or {}).get("text") if guard else None
+    if guard is None or not isinstance(text, str) or not text.strip():
+        raise PromotionError("no_question", run.trace_id)
+    if guard.payload and guard.payload.get("truncated"):
+        raise PromotionError("truncated_question", run.trace_id)
+    kinds = find_pii(text)
+    if kinds:
+        raise PromotionError("unmasked_pii", ", ".join(kinds))
+    persona = guard.attrs.get("app.persona_id")
+    turn = EvalTurn(text=text, forwarded=bool(guard.attrs.get("app.forwarded")))
+    return turn, persona if isinstance(persona, str) else None
+
+
+def promote_trace(
+    conversation: Sequence[AgentTraceDetail], persona: PersonaId | None = None
+) -> EvalCase:
+    """The draft for the last turn of ``conversation`` (:func:`~app.agent.tracing.
+    load_conversation`). The turns before it are part of the case, as the agent remembered them.
+
+    A Telegram user of the demo is no persona, so there ``persona`` names the one to replay as.
+    """
+    if not conversation:
+        raise PromotionError("trace_not_found", "no such trace")
+    questions = [_question(trace) for trace in conversation]
+    run = conversation[-1].run
+    who = persona or questions[-1][1]
+    if who not in _PERSONAS:
+        raise PromotionError("persona_unknown", f"{run.trace_id}: name one with --persona")
+    return EvalCase(
+        case_id=f"regress-trace-{run.trace_id[:8]}",
+        dataset_version=DRAFT_VERSION,
+        slice="multi_turn_slot_filling" if len(questions) > 1 else "degraded_and_edge",
+        intent=DRAFT_INTENT,
+        difficulty="medium",
+        segment="unregistered" if who == "unregistered" else "registered",
+        business_date=run.business_date,
+        lang=run.lang,
+        persona_id=who,
+        turns=[turn for turn, _ in questions],
+        constraints=CaseConstraints(lang=run.lang),
     )
