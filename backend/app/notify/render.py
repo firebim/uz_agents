@@ -31,6 +31,7 @@ __all__ = [
     "ProfileReader",
     "RenderContext",
     "Button",
+    "CallbackButton",
     "OutgoingMessage",
     "escape",
     "telegram_length",
@@ -112,11 +113,24 @@ class Button:
 
 
 @dataclass(frozen=True)
+class CallbackButton:
+    """An inline button that sends ``data`` back to the bot as a ``callback_query`` (060)."""
+
+    text: str
+    data: str
+
+
+@dataclass(frozen=True)
 class OutgoingMessage:
-    """A rendered ``sendMessage`` (``parse_mode=HTML``, link previews off)."""
+    """A rendered ``sendMessage`` (``parse_mode=HTML``, link previews off).
+
+    ``button`` is the one link button of a 030 message. ``callbacks`` are the confirmation
+    buttons of a 060 answer, one per row. No message has both.
+    """
 
     text: str
     button: Button | None = None
+    callbacks: tuple[CallbackButton, ...] = ()
 
     def payload(self, chat_id: int) -> dict[str, object]:
         body: dict[str, object] = {
@@ -127,6 +141,9 @@ class OutgoingMessage:
         }
         if self.button is not None:
             body["reply_markup"] = self.button.reply_markup()
+        elif self.callbacks:
+            rows = [[{"text": b.text, "callback_data": b.data}] for b in self.callbacks]
+            body["reply_markup"] = {"inline_keyboard": rows}
         return body
 
 

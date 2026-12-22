@@ -9,6 +9,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlmodel import Session
 
+from app.agent.inflight import InflightRow
+from app.agent.memory import AgentTurnRow, user_session_keys
+from app.agent.tracing import AgentRunRow, AgentStepRow
 from app.api.profile_store import EligibilityRow, ProfileRow, SelfReportRow
 from app.core.locks import try_acquire_job_lock
 from app.ingest.store import (
@@ -233,3 +236,82 @@ def test_keeps_real_notices(world: World) -> None:
     with Session(world.engine) as session:
         keys = sorted(session.execute(select(ChannelPostRow.post_key)).scalars())
     assert keys == ["c:-1001:govuz:229236:x"]
+
+
+def _add_agent_rows(world: World) -> None:
+    """Chat turns of a demo user and of a real one, and a trace with a step of every mode."""
+    with Session(world.engine) as session:
+        for number, user in enumerate((D, OTHER, 900)):  # 900 is a prefix of D's id
+            for key in user_session_keys(user).values():
+                session.add(
+                    AgentTurnRow(
+                        session_key=key,
+                        business_date=dt.date(2027, 7, 4),
+                        clock_source="demo",
+                        turn_index=0,
+                        user_text_masked="savol",
+                        answer_type="general",
+                        created_at=REAL_NOW,
+                        expires_at=REAL_NOW + dt.timedelta(days=7),
+                    )
+                )
+            session.add(
+                InflightRow(update_id=number, user_id=user, status="done", started_at=REAL_NOW)
+            )
+        for mode in ("prod", "demo", "playground", "eval"):
+            session.add(
+                AgentRunRow(
+                    trace_id=mode,
+                    started_at=REAL_NOW,
+                    mode=mode,
+                    channel="telegram",
+                    session_ref="r",
+                    business_date=dt.date(2027, 7, 4),
+                    lang="uz",
+                    model="m",
+                    prompt_version="p",
+                    status="ok",
+                )
+            )
+        session.commit()
+        for mode in ("prod", "demo", "playground", "eval"):
+            session.add(
+                AgentStepRow(
+                    trace_id=mode,
+                    mode=mode,
+                    seq=0,
+                    round_seq=0,
+                    kind="guard",
+                    name="input_guard",
+                    status="ok",
+                    duration_ms=1,
+                )
+            )
+        session.commit()
+
+
+@pytest.mark.spec("REQ-050-18")
+@pytest.mark.spec("REQ-050-19")
+def test_reset_deletes_demo_chats_and_keeps_prod_traces(world: World) -> None:
+    _add_agent_rows(world)
+    tables = (AgentTurnRow, InflightRow, AgentRunRow, AgentStepRow)
+    lock = try_acquire_job_lock(world.engine, "pipeline")
+    assert lock is not None
+    try:
+        assert _reset(world).status_code == 409
+    finally:
+        lock.release()
+    assert [_count(world, t) for t in tables] == [6, 3, 4, 4]  # refused: nothing deleted
+
+    resp = _reset(world)
+    assert resp.status_code == 200
+    deleted = resp.json()["rows_deleted"]
+    assert [deleted[t.__tablename__] for t in tables] == [2, 1, 3, 3]
+    assert str(D) not in resp.text
+    with Session(world.engine) as session:
+        turns = {t.session_key for t in session.execute(select(AgentTurnRow)).scalars()}
+        users = {i.user_id for i in session.execute(select(InflightRow)).scalars()}
+        runs = [r.mode for r in session.execute(select(AgentRunRow)).scalars()]
+        steps = [s.mode for s in session.execute(select(AgentStepRow)).scalars()]
+    assert turns == {*user_session_keys(OTHER).values(), *user_session_keys(900).values()}
+    assert (users, runs, steps) == ({OTHER, 900}, ["prod"], ["prod"])

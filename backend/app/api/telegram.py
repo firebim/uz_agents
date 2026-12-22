@@ -2,7 +2,9 @@
 
 * ``POST /telegram/webhook``: secret header check (REQ-000-9, 401 ``webhook_unauthorized``),
   each ``update_id`` handled once (REQ-030-1), ``/start``, block/unblock, write access and
-  the help reply. Always 200 after the secret check; errors are only logged.
+  the help reply. Always 200 after the secret check; errors are only logged. With
+  ``AGENT_ENABLED=true`` the chat agent answers a free-text message after the 200. Calendar
+  buttons are handled after the 200 with either setting (``app.api.telegram_agent``).
 * ``GET /me/notify``: ``NotifyStatus`` (REQ-030-7).
 
 The router is independent: the app that mounts it calls :func:`configure_notify_api` once to
@@ -15,6 +17,7 @@ import datetime as dt
 import json
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 from urllib.parse import parse_qsl
@@ -23,11 +26,22 @@ from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlmodel import Session
 
+from app.agent.inflight import create_inflight_table, open_turn
+from app.agent.tools import calendar_callback_key
+from app.agent.tracing import create_trace_tables
+from app.api.agent_runtime import AgentRuntime, make_agent_runtime
 from app.api.deps import AppServices, CurrentUser, Services
 from app.api.profile_store import default_lang
+from app.api.telegram_agent import (
+    ButtonPress,
+    IncomingTurn,
+    TelegramAgent,
+    read_update,
+    send_and_track,
+)
 from app.core.auth import AuthUser, verify_webhook_secret
 from app.core.clock import BusinessDate
-from app.notify.dm import send_dm_message
+from app.llm.client import ChatLlm
 from app.notify.notifier import TelegramBotApi, load_notifier_config
 from app.notify.render import (
     Button,
@@ -77,6 +91,8 @@ class NotifyApiServices:
     notifier_mode: NotifierMode
     calendar_sent: dict[tuple[int, str], dt.datetime] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    agent: TelegramAgent = field(init=False)
+    """Set by :func:`configure_notify_api`."""
 
 
 def configure_notify_api(
@@ -86,8 +102,10 @@ def configure_notify_api(
     profiles: ProfileReader,
     bot_api: TelegramBotApi | None = None,
     init_db: bool = True,
+    agent_llm: Callable[[], ChatLlm] | None = None,
 ) -> NotifyApiServices:
-    """Wire the 030 routers into an app made by ``create_app``.
+    """Wire the 030 routers into an app made by ``create_app``. ``agent_llm`` replaces the
+    Qwen client of the chat agent in tests.
 
     Checks the notifier settings (REQ-030-22, raises ``ConfigError``) and creates the 030
     tables when ``init_db``.
@@ -97,6 +115,8 @@ def configure_notify_api(
     if init_db:
         try:
             create_notify_tables(services.engine)
+            create_inflight_table(services.engine)
+            create_trace_tables(services.engine)
         except Exception as exc:  # DB asleep: start anyway, like create_app
             logger.warning("notify_db_init_failed error=%s", type(exc).__name__)
     if bot_api is None:
@@ -107,8 +127,32 @@ def configure_notify_api(
     notify = NotifyApiServices(
         bot_api=bot_api, notices=notices, profiles=profiles, notifier_mode=config.mode
     )
+    runtime = make_agent_runtime(services, profiles, agent_llm)
+    notify.agent = _make_agent(services, notify, runtime)
     app.state.notify = notify
+    app.state.agent = runtime
     return notify
+
+
+def _make_agent(
+    services: AppServices, notify: NotifyApiServices, runtime: AgentRuntime
+) -> TelegramAgent:
+    from app.api.calendar import make_calendar_service  # it imports this module
+
+    token = services.settings.telegram_bot_token.get_secret_value()
+    return TelegramAgent(
+        services=services,
+        agent=runtime.users,
+        tracer=runtime.tracer,
+        bot_api=notify.bot_api,
+        calendar=make_calendar_service(services, notify),
+        # The buttons belong to this bot's chats, so they are signed with a key made from its
+        # token and end with it.
+        callback_key=calendar_callback_key(token),
+        bind=runtime.bind,
+        lang_of=lambda user_id: user_lang(services, notify, user_id),
+        notice_ids=lambda: (notice.id for notice in runtime.notices.list_notices()),
+    )
 
 
 def get_notify_services(request: Request) -> NotifyApiServices:
@@ -196,26 +240,41 @@ async def telegram_webhook(
     except ValueError:
         logger.warning("webhook_bad_json")
         return {}
-    await run_in_threadpool(handle_update, update, services, notify)
+    async with notify.agent.arrival(update):
+        work = await run_in_threadpool(handle_update, update, services, notify)
+        if work is not None:
+            notify.agent.accept(work)  # runs after this answer (REQ-030-4)
     return {}
 
 
-def handle_update(update: Any, services: AppServices, notify: NotifyApiServices) -> None:
-    """Handle one update once (REQ-030-1). Never raises."""
+def handle_update(
+    update: Any, services: AppServices, notify: NotifyApiServices
+) -> IncomingTurn | ButtonPress | None:
+    """Handle one update once (REQ-030-1), or return what the chat agent has to do with it.
+    Never raises."""
     if not isinstance(update, dict):
-        return
+        return None
     update_id = update.get("update_id")
     if not isinstance(update_id, int) or isinstance(update_id, bool):
-        return
+        return None
     try:
+        work = read_update(update, agent_enabled=services.settings.agent_enabled)
+        now = services.real_clock.now()
         with Session(services.engine) as session:
-            first = mark_update_seen(session, update_id, services.real_clock.now())
+            first = mark_update_seen(session, update_id, now)
+            if first and isinstance(work, IncomingTurn):
+                # Together with the mark: Telegram will not send a seen update again, so a
+                # crash from here on must leave a trace (REQ-060-14).
+                open_turn(session, update_id, work.user_id, now)
             session.commit()
         if not first:
-            return  # seen before (REQ-030-1)
+            return None  # seen before (REQ-030-1)
+        if work is not None:
+            return work
         _process(update, services, notify)
     except Exception as exc:  # REQ-030-1: log only, still 200
         logger.error("webhook_error update_id=%s error=%s", update_id, type(exc).__name__)
+    return None
 
 
 def _private(chat: Any) -> bool:
@@ -303,8 +362,4 @@ def _reply(
     lang = user_lang(services, notify, uid)
     button = Button("web_app", translate(lang, "button.open_app"), services.settings.miniapp_url)
     message = OutgoingMessage(render_plain(key, lang, business), button)
-    result = send_dm_message(notify.bot_api, uid, message)
-    if result.outcome == "blocked":  # DT-030-7
-        with Session(services.engine) as session:
-            apply_dm_event(session, uid, "send_forbidden", services.real_clock.now())
-            session.commit()
+    send_and_track(services, notify.bot_api, uid, message)

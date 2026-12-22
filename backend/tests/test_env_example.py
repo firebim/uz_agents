@@ -26,6 +26,10 @@ ENV_000 = {
     "NOTIFIER_MODE": False,
     "TELEGRAM_CHANNEL_MAP": False,
     "TELEGRAM_MINIAPP_LINK": False,
+    "AGENT_ENABLED": False,
+    "PLAYGROUND_DAILY_LIMIT": False,
+    "TRACE_HMAC_KEY": True,
+    "TRUSTED_PROXY_HOPS": False,
     "VITE_API_BASE_URL": False,
     "VITE_ALLOW_MOCK_WEBAPP": False,
 }

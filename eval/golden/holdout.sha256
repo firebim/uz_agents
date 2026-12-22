@@ -1,0 +1,4 @@
+# SHA-256 of the Golden holdout file (15 cases, kept outside this repository).
+# Not registered yet: every holdout run is refused with "holdout_not_registered".
+# The owner of the file adds one line, "<64 hex characters>  holdout.jsonl".
+# See HOLDOUT_README.md.

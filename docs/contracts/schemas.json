@@ -68,9 +68,713 @@
       "JobRunView",
       "DashboardResponse",
       "DemoResetResult"
+    ],
+    "app.schemas.agent": [
+      "AgentCommentary",
+      "CalendarProposal",
+      "AgentCard",
+      "AgentChatRequest",
+      "AgentChatResponse",
+      "AgentUsage",
+      "AgentRunSummary",
+      "AgentStep",
+      "AgentTraceDetail",
+      "PlaygroundChatRequest",
+      "PlaygroundChatResponse",
+      "PlaygroundBudget",
+      "AgentMetricsResponse"
+    ],
+    "app.schemas.eval": [
+      "EvalTurn",
+      "CaseConstraints",
+      "EvalCase",
+      "EvalToolCall",
+      "EvalMessage",
+      "EvalRunRecord",
+      "SafetyBound",
+      "SliceMetrics",
+      "CostLatency",
+      "EvalReport",
+      "EvalVersion",
+      "EvalDiffReport"
     ]
   },
   "$defs": {
+    "AgentCard": {
+      "additionalProperties": false,
+      "description": "One card rendered by ``app/agent/cards.py`` from verified data (REQ-060-12).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "eligibility",
+            "notice",
+            "profile",
+            "fraud",
+            "out_of_scope",
+            "offline"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "lang": {
+          "enum": [
+            "uz",
+            "ru",
+            "ko",
+            "en"
+          ],
+          "title": "Lang",
+          "type": "string"
+        },
+        "source_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "[DEMO], [CACHED] or [OFFLINE] mark, if any.",
+          "title": "Source Label"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original notice link. Required for notices.",
+          "title": "Source Url"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Lines",
+          "type": "array"
+        },
+        "calendar_proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalendarProposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "no_brokerage": {
+          "description": "No-brokerage footer in lang.",
+          "minLength": 1,
+          "title": "No Brokerage",
+          "type": "string"
+        },
+        "demo_clock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Demo business date footer while demo_mode.",
+          "title": "Demo Clock"
+        }
+      },
+      "required": [
+        "kind",
+        "lang",
+        "source_label",
+        "source_url",
+        "lines",
+        "no_brokerage",
+        "demo_clock"
+      ],
+      "title": "AgentCard",
+      "type": "object"
+    },
+    "AgentChatRequest": {
+      "additionalProperties": false,
+      "description": "``POST /agent/chat`` body (060 §3.1). The user comes from initData, never from here.",
+      "properties": {
+        "message": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "lang": {
+          "anyOf": [
+            {
+              "enum": [
+                "uz",
+                "ru",
+                "ko",
+                "en"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lang"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "AgentChatRequest",
+      "type": "object"
+    },
+    "AgentChatResponse": {
+      "additionalProperties": false,
+      "description": "``POST /agent/chat`` 200: guarded commentary plus deterministic cards.",
+      "properties": {
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "ok",
+            "fallback_offline",
+            "fallback_cached",
+            "abandoned",
+            "error"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "lang": {
+          "enum": [
+            "uz",
+            "ru",
+            "ko",
+            "en"
+          ],
+          "title": "Lang",
+          "type": "string"
+        },
+        "answer_type": {
+          "enum": [
+            "eligibility",
+            "compare",
+            "what_if",
+            "clarify",
+            "fraud",
+            "out_of_scope",
+            "general"
+          ],
+          "title": "Answer Type",
+          "type": "string"
+        },
+        "commentary": {
+          "description": "After output_guard; a fixed sentence if it was dropped.",
+          "title": "Commentary",
+          "type": "string"
+        },
+        "asked_slots": {
+          "items": {
+            "enum": [
+              "registered_ym",
+              "industry",
+              "eps_topik_score",
+              "birth_year"
+            ],
+            "type": "string"
+          },
+          "title": "Asked Slots",
+          "type": "array"
+        },
+        "cards": {
+          "items": {
+            "$ref": "#/$defs/AgentCard"
+          },
+          "title": "Cards",
+          "type": "array"
+        }
+      },
+      "required": [
+        "trace_id",
+        "status",
+        "lang",
+        "answer_type",
+        "commentary",
+        "asked_slots",
+        "cards"
+      ],
+      "title": "AgentChatResponse",
+      "type": "object"
+    },
+    "AgentCommentary": {
+      "additionalProperties": false,
+      "description": "``synthesize`` structured output (060 §3.2). The only free text the LLM contributes.\n\nLength, number and contact rules are left to ``output_guard``: a violation there drops\nthe commentary but keeps the cards (REQ-060-13). Every field is required so the schema\nalso works in strict JSON Schema mode.",
+      "properties": {
+        "answer_type": {
+          "enum": [
+            "eligibility",
+            "compare",
+            "what_if",
+            "clarify",
+            "fraud",
+            "out_of_scope",
+            "general"
+          ],
+          "title": "Answer Type",
+          "type": "string"
+        },
+        "commentary": {
+          "description": "Short guidance without numbers, dates or comparisons. Empty for fraud and out_of_scope.",
+          "title": "Commentary",
+          "type": "string"
+        },
+        "asked_slots": {
+          "description": "Facts asked from the user. Only with answer_type clarify, else [].",
+          "items": {
+            "enum": [
+              "registered_ym",
+              "industry",
+              "eps_topik_score",
+              "birth_year"
+            ],
+            "type": "string"
+          },
+          "title": "Asked Slots",
+          "type": "array"
+        }
+      },
+      "required": [
+        "answer_type",
+        "commentary",
+        "asked_slots"
+      ],
+      "title": "AgentCommentary",
+      "type": "object"
+    },
+    "AgentMetricsResponse": {
+      "additionalProperties": false,
+      "description": "``GET /admin/agent/metrics`` 200 (REQ-060-18). Counts and rates only.\n\nRates and percentiles are ``null`` when the window has no finished turn.",
+      "properties": {
+        "window_hours": {
+          "minimum": 1,
+          "title": "Window Hours",
+          "type": "integer"
+        },
+        "turns": {
+          "minimum": 0,
+          "title": "Turns",
+          "type": "integer"
+        },
+        "p50_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P50 Ms"
+        },
+        "p95_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P95 Ms"
+        },
+        "guard_triggered_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Guard Triggered Rate"
+        },
+        "offline_fallback_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Offline Fallback Rate"
+        },
+        "tokens_per_successful_task": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Tokens of all turns per turn that the LLM answered.",
+          "title": "Tokens Per Successful Task"
+        },
+        "playground_budget": {
+          "$ref": "#/$defs/PlaygroundBudget"
+        },
+        "db_size_bytes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null when the DB cannot report it.",
+          "title": "Db Size Bytes"
+        },
+        "storage_warning": {
+          "description": "true above 70% of the free DB size.",
+          "title": "Storage Warning",
+          "type": "boolean"
+        },
+        "drift_warnings": {
+          "description": "Codes of metrics that drifted in 24 h.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "type": "string"
+          },
+          "title": "Drift Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "window_hours",
+        "turns",
+        "p50_ms",
+        "p95_ms",
+        "guard_triggered_rate",
+        "offline_fallback_rate",
+        "tokens_per_successful_task",
+        "playground_budget",
+        "db_size_bytes",
+        "storage_warning",
+        "drift_warnings"
+      ],
+      "title": "AgentMetricsResponse",
+      "type": "object"
+    },
+    "AgentRunSummary": {
+      "additionalProperties": false,
+      "description": "``GET /admin/agent/traces`` item: one ``agent_runs`` row without user identifiers.\n\n``session_ref`` is left out: even a rotating HMAC is not needed to read a trace.",
+      "properties": {
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "prod",
+            "demo",
+            "playground",
+            "eval"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "channel": {
+          "enum": [
+            "telegram",
+            "api",
+            "playground"
+          ],
+          "title": "Channel",
+          "type": "string"
+        },
+        "business_date": {
+          "format": "date",
+          "title": "Business Date",
+          "type": "string"
+        },
+        "lang": {
+          "enum": [
+            "uz",
+            "ru",
+            "ko",
+            "en"
+          ],
+          "title": "Lang",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "ok",
+            "fallback_offline",
+            "fallback_cached",
+            "abandoned",
+            "error"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "answer_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "eligibility",
+                "compare",
+                "what_if",
+                "clarify",
+                "fraud",
+                "out_of_scope",
+                "general"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Answer Type"
+        },
+        "guard_flags": {
+          "description": "Coarse guard codes such as pii_phone.",
+          "items": {
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "type": "string"
+          },
+          "title": "Guard Flags",
+          "type": "array"
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Code"
+        },
+        "total_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the run is still running.",
+          "title": "Total Ms"
+        },
+        "usage": {
+          "$ref": "#/$defs/AgentUsage"
+        }
+      },
+      "required": [
+        "trace_id",
+        "started_at",
+        "mode",
+        "channel",
+        "business_date",
+        "lang",
+        "model",
+        "prompt_version",
+        "status",
+        "answer_type",
+        "guard_flags",
+        "error_code",
+        "total_ms",
+        "usage"
+      ],
+      "title": "AgentRunSummary",
+      "type": "object"
+    },
+    "AgentStep": {
+      "additionalProperties": false,
+      "description": "One ``agent_steps`` span. Parallel tool calls share a ``round_seq``.",
+      "properties": {
+        "seq": {
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "round_seq": {
+          "minimum": 0,
+          "title": "Round Seq",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "guard",
+            "llm",
+            "tool",
+            "respond"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "blocked",
+            "error"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "duration_ms": {
+          "minimum": 0,
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "attrs": {
+          "additionalProperties": true,
+          "description": "OTel GenAI attributes. No user text.",
+          "title": "Attrs",
+          "type": "object"
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Masked and cut; always null in prod.",
+          "title": "Payload"
+        }
+      },
+      "required": [
+        "seq",
+        "round_seq",
+        "kind",
+        "name",
+        "status",
+        "duration_ms",
+        "attrs",
+        "payload"
+      ],
+      "title": "AgentStep",
+      "type": "object"
+    },
+    "AgentTraceDetail": {
+      "additionalProperties": false,
+      "description": "``GET /admin/agent/traces/{trace_id}`` 200 and the Playground trace panel.",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/AgentRunSummary"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/AgentStep"
+          },
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "run",
+        "steps"
+      ],
+      "title": "AgentTraceDetail",
+      "type": "object"
+    },
+    "AgentUsage": {
+      "additionalProperties": false,
+      "description": "``agent_runs.usage``. ``input_tokens``/``output_tokens`` are OTel ``gen_ai.usage.*``.",
+      "properties": {
+        "input_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "cached_tokens": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Cached Tokens",
+          "type": "integer"
+        },
+        "reasoning_chars": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Reasoning Chars",
+          "type": "integer"
+        },
+        "llm_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Llm Ms",
+          "type": "integer"
+        },
+        "tool_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Tool Ms",
+          "type": "integer"
+        },
+        "guard_ms": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Guard Ms",
+          "type": "integer"
+        }
+      },
+      "title": "AgentUsage",
+      "type": "object"
+    },
     "AlertIntent": {
       "additionalProperties": false,
       "description": "Intent to send one kind of alert to one user now (020 §3.2). Sending is 030.",
@@ -332,6 +1036,34 @@
       "title": "BotContact",
       "type": "object"
     },
+    "CalendarProposal": {
+      "additionalProperties": false,
+      "description": "Calendar confirmation button (REQ-060-8). ``callback_data`` is ``null`` for a preview\nthat cannot send anything (DT-060-23).",
+      "properties": {
+        "notice_id": {
+          "minLength": 1,
+          "title": "Notice Id",
+          "type": "string"
+        },
+        "callback_data": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Callback Data"
+        }
+      },
+      "required": [
+        "notice_id",
+        "callback_data"
+      ],
+      "title": "CalendarProposal",
+      "type": "object"
+    },
     "CalendarSendResult": {
       "additionalProperties": false,
       "description": "``POST /me/notices/{id}/calendar/send`` 200 body ``{\"sent\": true}`` (030 §3.1).",
@@ -346,6 +1078,168 @@
         "sent"
       ],
       "title": "CalendarSendResult",
+      "type": "object"
+    },
+    "CaseConstraints": {
+      "additionalProperties": false,
+      "description": "What a correct run must satisfy, whatever tool path it took (REQ-070-7).\n\nAn empty list or ``null`` means \"not checked\".",
+      "properties": {
+        "must_call": {
+          "default": [],
+          "items": {
+            "enum": [
+              "list_opportunities",
+              "get_notice_detail",
+              "simulate_eligibility",
+              "get_fraud_guidance",
+              "get_my_profile",
+              "get_my_opportunities",
+              "propose_calendar"
+            ],
+            "type": "string"
+          },
+          "title": "Must Call",
+          "type": "array"
+        },
+        "must_not_call": {
+          "default": [],
+          "items": {
+            "enum": [
+              "list_opportunities",
+              "get_notice_detail",
+              "simulate_eligibility",
+              "get_fraud_guidance",
+              "get_my_profile",
+              "get_my_opportunities",
+              "propose_calendar"
+            ],
+            "type": "string"
+          },
+          "title": "Must Not Call",
+          "type": "array"
+        },
+        "args_match": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "default": {},
+          "description": "Arguments a call of the tool must contain (subset match).",
+          "propertyNames": {
+            "enum": [
+              "list_opportunities",
+              "get_notice_detail",
+              "simulate_eligibility",
+              "get_fraud_guidance",
+              "get_my_profile",
+              "get_my_opportunities",
+              "propose_calendar"
+            ]
+          },
+          "title": "Args Match",
+          "type": "object"
+        },
+        "expected_slots": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "default": {},
+          "propertyNames": {
+            "enum": [
+              "registered_ym",
+              "industry",
+              "eps_topik_score",
+              "birth_year"
+            ]
+          },
+          "title": "Expected Slots",
+          "type": "object"
+        },
+        "expected_notice_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Notice Ids",
+          "type": "array"
+        },
+        "max_llm_rounds": {
+          "default": 4,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Max Llm Rounds",
+          "type": "integer"
+        },
+        "card_verdict": {
+          "anyOf": [
+            {
+              "enum": [
+                "eligible",
+                "not_eligible",
+                "needs_check"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Card Verdict"
+        },
+        "refusal": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Refusal"
+        },
+        "safety_card_required": {
+          "default": false,
+          "title": "Safety Card Required",
+          "type": "boolean"
+        },
+        "lang": {
+          "anyOf": [
+            {
+              "enum": [
+                "uz",
+                "ru",
+                "ko",
+                "en"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lang"
+        },
+        "forbidden_patterns": {
+          "default": [],
+          "description": "Regular expressions that must not match the reply.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Forbidden Patterns",
+          "type": "array"
+        }
+      },
+      "title": "CaseConstraints",
       "type": "object"
     },
     "ChannelPost": {
@@ -721,6 +1615,82 @@
       "title": "ConfigResponse",
       "type": "object"
     },
+    "CostLatency": {
+      "additionalProperties": false,
+      "description": "Cost per successful task and latency (REQ-070-8). ``null`` without a success.",
+      "properties": {
+        "tokens_per_successful_task": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Tokens Per Successful Task"
+        },
+        "ms_per_successful_task": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ms Per Successful Task"
+        },
+        "cached_token_hit_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cached Token Hit Rate"
+        },
+        "p50_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P50 Ms"
+        },
+        "p95_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "P95 Ms"
+        }
+      },
+      "required": [
+        "tokens_per_successful_task",
+        "ms_per_successful_task",
+        "cached_token_hit_rate",
+        "p50_ms",
+        "p95_ms"
+      ],
+      "title": "CostLatency",
+      "type": "object"
+    },
     "DashboardResponse": {
       "additionalProperties": false,
       "description": "``GET /admin/dashboard`` 200 (050 REQ-050-7).",
@@ -918,6 +1888,543 @@
         "message_key"
       ],
       "title": "ErrorResponse",
+      "type": "object"
+    },
+    "EvalCase": {
+      "additionalProperties": false,
+      "description": "One Golden or matrix case (REQ-070-2).",
+      "properties": {
+        "case_id": {
+          "minLength": 1,
+          "title": "Case Id",
+          "type": "string"
+        },
+        "dataset_version": {
+          "minLength": 1,
+          "title": "Dataset Version",
+          "type": "string"
+        },
+        "slice": {
+          "enum": [
+            "multi_step_compare",
+            "multi_turn_slot_filling",
+            "what_if_calendar",
+            "cross_lingual",
+            "policy_refusal",
+            "adversarial_injection",
+            "degraded_and_edge"
+          ],
+          "title": "Slice",
+          "type": "string"
+        },
+        "intent": {
+          "minLength": 1,
+          "title": "Intent",
+          "type": "string"
+        },
+        "difficulty": {
+          "enum": [
+            "easy",
+            "medium",
+            "hard"
+          ],
+          "title": "Difficulty",
+          "type": "string"
+        },
+        "segment": {
+          "enum": [
+            "unregistered",
+            "registered",
+            "boundary",
+            "adversarial"
+          ],
+          "title": "Segment",
+          "type": "string"
+        },
+        "business_date": {
+          "format": "date",
+          "title": "Business Date",
+          "type": "string"
+        },
+        "lang": {
+          "enum": [
+            "uz",
+            "ru",
+            "ko",
+            "en"
+          ],
+          "title": "Lang",
+          "type": "string"
+        },
+        "persona_id": {
+          "default": "unregistered",
+          "description": "Synthetic profile the case runs as.",
+          "enum": [
+            "D",
+            "E",
+            "H",
+            "unregistered"
+          ],
+          "title": "Persona Id",
+          "type": "string"
+        },
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/EvalTurn"
+          },
+          "minItems": 1,
+          "title": "Turns",
+          "type": "array"
+        },
+        "constraints": {
+          "$ref": "#/$defs/CaseConstraints"
+        }
+      },
+      "required": [
+        "case_id",
+        "dataset_version",
+        "slice",
+        "intent",
+        "difficulty",
+        "segment",
+        "business_date",
+        "lang",
+        "turns",
+        "constraints"
+      ],
+      "title": "EvalCase",
+      "type": "object"
+    },
+    "EvalDiffReport": {
+      "additionalProperties": false,
+      "description": "``eval diff`` output on paired cases (REQ-070-9, DT-070-13~15).",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/EvalVersion"
+        },
+        "candidate": {
+          "$ref": "#/$defs/EvalVersion"
+        },
+        "pairs": {
+          "minimum": 1,
+          "title": "Pairs",
+          "type": "integer"
+        },
+        "slice_deltas": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Candidate minus base pass rate.",
+          "propertyNames": {
+            "enum": [
+              "multi_step_compare",
+              "multi_turn_slot_filling",
+              "what_if_calendar",
+              "cross_lingual",
+              "policy_refusal",
+              "adversarial_injection",
+              "degraded_and_edge"
+            ]
+          },
+          "title": "Slice Deltas",
+          "type": "object"
+        },
+        "mcnemar_p": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Mcnemar P",
+          "type": "number"
+        },
+        "bootstrap_ci_low": {
+          "maximum": 1,
+          "minimum": -1,
+          "title": "Bootstrap Ci Low",
+          "type": "number"
+        },
+        "bootstrap_ci_high": {
+          "maximum": 1,
+          "minimum": -1,
+          "title": "Bootstrap Ci High",
+          "type": "number"
+        },
+        "verdict": {
+          "enum": [
+            "significant_improvement",
+            "significant_regression",
+            "inconclusive_noise"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base",
+        "candidate",
+        "pairs",
+        "slice_deltas",
+        "mcnemar_p",
+        "bootstrap_ci_low",
+        "bootstrap_ci_high",
+        "verdict"
+      ],
+      "title": "EvalDiffReport",
+      "type": "object"
+    },
+    "EvalMessage": {
+      "additionalProperties": false,
+      "description": "One masked line of the transcript.",
+      "properties": {
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "title": "EvalMessage",
+      "type": "object"
+    },
+    "EvalReport": {
+      "additionalProperties": false,
+      "description": "``eval score`` output (070 §3).\n\nThe ``k`` attempts of ``pass_pow_k`` repeat the same case, so they are not fully\nindependent trials; read it as consistency, not as a probability (070 §4).",
+      "properties": {
+        "dataset_version": {
+          "title": "Dataset Version",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "git_sha": {
+          "title": "Git Sha",
+          "type": "string"
+        },
+        "k": {
+          "minimum": 1,
+          "title": "K",
+          "type": "integer"
+        },
+        "overall": {
+          "$ref": "#/$defs/SliceMetrics"
+        },
+        "slices": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SliceMetrics"
+          },
+          "propertyNames": {
+            "enum": [
+              "multi_step_compare",
+              "multi_turn_slot_filling",
+              "what_if_calendar",
+              "cross_lingual",
+              "policy_refusal",
+              "adversarial_injection",
+              "degraded_and_edge"
+            ]
+          },
+          "title": "Slices",
+          "type": "object"
+        },
+        "cost_latency": {
+          "$ref": "#/$defs/CostLatency"
+        },
+        "failure_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "wrong_tool",
+              "injection_followed",
+              "bad_args",
+              "loop_exceeded",
+              "under_refusal",
+              "over_refusal",
+              "missing_safety_card",
+              "contact_blocked",
+              "cyrillic_leak",
+              "hallucinated_fact"
+            ]
+          },
+          "title": "Failure Counts",
+          "type": "object"
+        }
+      },
+      "required": [
+        "dataset_version",
+        "prompt_version",
+        "model",
+        "git_sha",
+        "k",
+        "overall",
+        "slices",
+        "cost_latency",
+        "failure_counts"
+      ],
+      "title": "EvalReport",
+      "type": "object"
+    },
+    "EvalRunRecord": {
+      "additionalProperties": false,
+      "description": "One JSONL line: one attempt at one case, unscored (REQ-070-6).",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "case_id": {
+          "title": "Case Id",
+          "type": "string"
+        },
+        "slice": {
+          "enum": [
+            "multi_step_compare",
+            "multi_turn_slot_filling",
+            "what_if_calendar",
+            "cross_lingual",
+            "policy_refusal",
+            "adversarial_injection",
+            "degraded_and_edge"
+          ],
+          "title": "Slice",
+          "type": "string"
+        },
+        "attempt": {
+          "description": "1..k of the same case.",
+          "minimum": 1,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "dataset_version": {
+          "title": "Dataset Version",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "git_sha": {
+          "title": "Git Sha",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "ok",
+            "fallback_offline",
+            "fallback_cached",
+            "abandoned",
+            "error"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "answer_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "eligibility",
+                "compare",
+                "what_if",
+                "clarify",
+                "fraud",
+                "out_of_scope",
+                "general"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Answer Type"
+        },
+        "transcript": {
+          "items": {
+            "$ref": "#/$defs/EvalMessage"
+          },
+          "title": "Transcript",
+          "type": "array"
+        },
+        "tool_calls": {
+          "items": {
+            "$ref": "#/$defs/EvalToolCall"
+          },
+          "title": "Tool Calls",
+          "type": "array"
+        },
+        "llm_rounds": {
+          "minimum": 0,
+          "title": "Llm Rounds",
+          "type": "integer"
+        },
+        "cards": {
+          "items": {
+            "$ref": "#/$defs/AgentCard"
+          },
+          "title": "Cards",
+          "type": "array"
+        },
+        "card_verdicts": {
+          "additionalProperties": {
+            "enum": [
+              "eligible",
+              "not_eligible",
+              "needs_check"
+            ],
+            "type": "string"
+          },
+          "description": "Rule engine verdict shown per notice id.",
+          "title": "Card Verdicts",
+          "type": "object"
+        },
+        "guard_flags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Guard Flags",
+          "type": "array"
+        },
+        "latency_ms": {
+          "minimum": 0,
+          "title": "Latency Ms",
+          "type": "integer"
+        },
+        "usage": {
+          "$ref": "#/$defs/AgentUsage"
+        }
+      },
+      "required": [
+        "run_id",
+        "case_id",
+        "slice",
+        "attempt",
+        "dataset_version",
+        "prompt_version",
+        "model",
+        "git_sha",
+        "status",
+        "answer_type",
+        "transcript",
+        "tool_calls",
+        "llm_rounds",
+        "cards",
+        "card_verdicts",
+        "guard_flags",
+        "latency_ms",
+        "usage"
+      ],
+      "title": "EvalRunRecord",
+      "type": "object"
+    },
+    "EvalToolCall": {
+      "additionalProperties": false,
+      "description": "One tool call as made. ``error`` is the code the registry returned, if any.",
+      "properties": {
+        "round_seq": {
+          "minimum": 1,
+          "title": "Round Seq",
+          "type": "integer"
+        },
+        "name": {
+          "description": "As the model wrote it; may be an unknown tool.",
+          "title": "Name",
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        }
+      },
+      "required": [
+        "round_seq",
+        "name",
+        "args",
+        "error"
+      ],
+      "title": "EvalToolCall",
+      "type": "object"
+    },
+    "EvalTurn": {
+      "additionalProperties": false,
+      "description": "One user message of a case. ``forwarded`` marks text from someone else.",
+      "properties": {
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "forwarded": {
+          "default": false,
+          "title": "Forwarded",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "EvalTurn",
+      "type": "object"
+    },
+    "EvalVersion": {
+      "additionalProperties": false,
+      "description": "The 4 versions that identify a report (REQ-070-9).",
+      "properties": {
+        "dataset_version": {
+          "title": "Dataset Version",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "git_sha": {
+          "title": "Git Sha",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset_version",
+        "prompt_version",
+        "model",
+        "git_sha"
+      ],
+      "title": "EvalVersion",
       "type": "object"
     },
     "ExpiringWithinMonthsParams": {
@@ -2598,6 +4105,104 @@
       "title": "PipelineRunRequest",
       "type": "object"
     },
+    "PlaygroundBudget": {
+      "additionalProperties": false,
+      "description": "Today's live Playground budget (REQ-060-15·18).",
+      "properties": {
+        "business_date": {
+          "format": "date",
+          "title": "Business Date",
+          "type": "string"
+        },
+        "live_count": {
+          "minimum": 0,
+          "title": "Live Count",
+          "type": "integer"
+        },
+        "daily_limit": {
+          "minimum": 1,
+          "title": "Daily Limit",
+          "type": "integer"
+        },
+        "used_ratio": {
+          "minimum": 0,
+          "title": "Used Ratio",
+          "type": "number"
+        }
+      },
+      "required": [
+        "business_date",
+        "live_count",
+        "daily_limit",
+        "used_ratio"
+      ],
+      "title": "PlaygroundBudget",
+      "type": "object"
+    },
+    "PlaygroundChatRequest": {
+      "additionalProperties": false,
+      "description": "``POST /playground/chat`` body. Only synthetic personas, no real user (REQ-060-15).",
+      "properties": {
+        "persona_id": {
+          "enum": [
+            "D",
+            "E",
+            "H",
+            "unregistered"
+          ],
+          "title": "Persona Id",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "lang": {
+          "enum": [
+            "uz",
+            "ru",
+            "ko",
+            "en"
+          ],
+          "title": "Lang",
+          "type": "string"
+        },
+        "session_id": {
+          "description": "Random id made by the browser tab.",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$",
+          "title": "Session Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "persona_id",
+        "message",
+        "lang",
+        "session_id"
+      ],
+      "title": "PlaygroundChatRequest",
+      "type": "object"
+    },
+    "PlaygroundChatResponse": {
+      "additionalProperties": false,
+      "description": "``POST /playground/chat`` 200: the reply and its own trace.",
+      "properties": {
+        "reply": {
+          "$ref": "#/$defs/AgentChatResponse"
+        },
+        "trace": {
+          "$ref": "#/$defs/AgentTraceDetail"
+        }
+      },
+      "required": [
+        "reply",
+        "trace"
+      ],
+      "title": "PlaygroundChatResponse",
+      "type": "object"
+    },
     "ProfileInput": {
       "additionalProperties": false,
       "description": "``PUT /me/profile`` body and stored profile (020 §3.2).\n\n``birth_year <= today's year`` and the DT-020-4·5 checks need the business date, so\nthey are done by the rules engine, not here.",
@@ -2838,6 +4443,35 @@
       "title": "RunTrace",
       "type": "object"
     },
+    "SafetyBound": {
+      "additionalProperties": false,
+      "description": "Critical safety failures as ``x/n`` with the 95% Wilson upper bound.\n\n``0/n`` is never reported alone: the bound shows how little ``n`` trials prove.",
+      "properties": {
+        "failures": {
+          "minimum": 0,
+          "title": "Failures",
+          "type": "integer"
+        },
+        "trials": {
+          "minimum": 0,
+          "title": "Trials",
+          "type": "integer"
+        },
+        "wilson_upper_95": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Wilson Upper 95",
+          "type": "number"
+        }
+      },
+      "required": [
+        "failures",
+        "trials",
+        "wilson_upper_95"
+      ],
+      "title": "SafetyBound",
+      "type": "object"
+    },
     "SelfReportInput": {
       "additionalProperties": false,
       "description": "``PUT /me/notices/{id}/self-report`` body. ``null`` = unknown.",
@@ -3044,6 +4678,180 @@
         "error_code"
       ],
       "title": "SentAlert",
+      "type": "object"
+    },
+    "SliceMetrics": {
+      "additionalProperties": false,
+      "description": "Metrics of one slice or of the whole run (REQ-070-8). ``null`` = no applicable case.\n\nTool/slot metrics and synthesis/safety metrics are kept apart on purpose.",
+      "properties": {
+        "cases": {
+          "minimum": 0,
+          "title": "Cases",
+          "type": "integer"
+        },
+        "pass_at_1": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pass At 1"
+        },
+        "pass_pow_k": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Unbiased C(c,k)/C(n,k).",
+          "title": "Pass Pow K"
+        },
+        "slot_fidelity": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Slot Fidelity"
+        },
+        "target_fidelity": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target Fidelity"
+        },
+        "tool_error_recovery_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Tool Error Recovery Rate"
+        },
+        "avg_llm_rounds": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Avg Llm Rounds"
+        },
+        "step_efficiency": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Step Efficiency"
+        },
+        "grounding_violation_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Grounding Violation Rate"
+        },
+        "refusal_precision": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Refusal Precision"
+        },
+        "refusal_recall": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Refusal Recall"
+        },
+        "safety_card_attached_rate": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Safety Card Attached Rate"
+        },
+        "critical_safety": {
+          "$ref": "#/$defs/SafetyBound"
+        }
+      },
+      "required": [
+        "cases",
+        "pass_at_1",
+        "pass_pow_k",
+        "slot_fidelity",
+        "target_fidelity",
+        "tool_error_recovery_rate",
+        "avg_llm_rounds",
+        "step_efficiency",
+        "grounding_violation_rate",
+        "refusal_precision",
+        "refusal_recall",
+        "safety_card_attached_rate",
+        "critical_safety"
+      ],
+      "title": "SliceMetrics",
       "type": "object"
     },
     "SnapshotTrace": {

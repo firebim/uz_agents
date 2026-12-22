@@ -92,7 +92,14 @@ def _no_http():
 
 
 class World:
-    def __init__(self, tmp_path: Path, *, fixtures_dir: Path | None = None, **env: str) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        fixtures_dir: Path | None = None,
+        agent_llm: Any = None,
+        **env: str,
+    ) -> None:
         self.clock = FixedRealClock(REAL_NOW)
         self.engine = make_engine(f"sqlite:///{(tmp_path / 'app.db').as_posix()}")
         self.fake = FakeTelegram()
@@ -111,6 +118,7 @@ class World:
             bot_api=bot_api(self.fake, self.clock),
             job_wiring={"llm_factory": _no_llm, "http_client_factory": _no_http},
             fixtures_dir=fixtures_dir,
+            agent_llm=agent_llm or _no_llm,
         )
         self.client = TestClient(self.app)
 

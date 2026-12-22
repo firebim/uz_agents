@@ -147,3 +147,96 @@
    - **이유:** 사용자 미니앱 번들·43키(`UI_KEYS`) 계약을 건드리지 않고 `/admin` 코드를 별도 지연 청크로 분리했다. 프리셋 폴링(3초/5분 타임아웃)은 브라우저 시계 대신 주입 가능한 타이머로 구현해 가상 시간 단위 테스트가 가능하게 했고, `QuoteCheck`·`NoticeStat`·`ReachStat` 규칙도 DB 조회와 분리된 순수 함수로 결정표 행마다 검증했다.
 
 *(1단계 `T-10`~`T-17` 전체 구현 결정 누적 완료 — 2026-12-14)*
+
+## 2단계: Pull Tool-Calling 에이전트 · Eval · Guardrail · Tracing
+
+### T-19: 로그 마스킹 `MaskingFormatter` 전환 (`core/logging.py`)
+1. **`Filter`의 `record.args = None` 선변조 대신 `MaskingFormatter` + `Handler.format`/`handleError` 경계 마스킹 채택**
+   - **이유:** 기존 `SecretMaskingFilter`가 `record.msg = mask_text(record.getMessage()); record.args = None`으로 변조해, Uvicorn `AccessFormatter`처럼 `record.args`의 5-tuple 위치 인자를 직접 언패킹하는 서드파티 포매터에서 모든 HTTP 액세스 로그마다 `TypeError`가 발생했다. `MaskingFormatter`가 원본 포매터를 실행한 뒤 최종 직렬화 문자열과 캐시된 `record.exc_text`를 마스킹하도록 바꾸면 Uvicorn·표준 로거와 모두 호환된다. 추가로 `Handler.format`과 `Handler.handleError`를 훅으로 감싸 설치 이후 등록된 핸들러, 잘못된 `%` 포맷 문자열, 스트림 write 실패 경로에서도 원시 `record.args`(토큰·PII)가 `stderr`로 누출되지 않게(V6 대응) 차단했다.
+   - **대안:** Uvicorn 액세스 로거만 필터에서 제외(액세스 쿼리스트링·헤더 토큰 누출 위험으로 원칙 5 위반) 또는 `record.args`를 재귀 복사해 문자열만 치환(비문자열 객체 `__str__`·예외 트레이스백 누락).
+   - **복원 안전성:** `WeakKeyDictionary`로 원본 포매터를 추적해 `uninstall_log_masking()` 시 설치 후 사용자가 새로 바꾼 포매터를 덮어쓰지 않고 안전하게 원복한다.
+
+### T-21: Phase 2 계약 SSOT · 프레임워크 독립 도구 레지스트리 · 공용 캘린더 서비스 · CI 경계 (`schemas/{agent,eval}.py`, `agent/tools.py`, `notify/calendar_service.py`, `tests/ci/`)
+1. **Pydantic 모델 내부 불변식 강제 + `SafetyBound` 부동소수 경계 허용 (`schemas/{agent,eval}.py`)**
+   - **이유:** `mode == "prod"` 트레이스 스텝의 `payload is None`, `notice` 카드의 `source_url` 필수, `EvalDiffReport.verdict`와 통계(`mcnemar_p`, `bootstrap_ci_95`)의 일치를 모델 validator에 직접 심어 API·저장소·평가 러너 어느 경로에서도 규약 위반 객체가 생성되지 못하게 했다. `SafetyBound`는 `failures == trials`일 때 Wilson 95% 상한이 부동소수 오차로 `1.0 ± 1e-12`가 나오는 사례(리뷰 r1 S5, n=1~1000 재현)를 허용하되 저장값은 `[observed_rate, 1.0]`으로 정규화했다.
+   - **대안:** 서비스 계층별 수동 검증(누락 위험) 또는 float 허용 오차 없이 호출자마다 반올림 강제.
+2. **`TRACE_HMAC_KEY` 미설정 시 `ADMIN_TOKEN`에서 라벨 포함 HMAC으로 도출 (`core/settings.py`)**
+   - **이유:** `ADMIN_TOKEN` 원문을 직접 HMAC 키로 재사용하면 키 용도가 섞이고 우발 노출 반경이 커진다. 고정 도메인 라벨(`"uz_agents:trace_hmac_key:v1"`)로 HMAC 도출해 도출 키가 원본 토큰과 절대 같지 않게 하고, 도출값까지 로그 마스킹 대상에 등록했다.
+   - **대안:** 별도 필수 환경변수 강제(기존 배포 호환 파괴) 또는 `ADMIN_TOKEN` 직접 재사용(키 분리 원칙 위배).
+3. **도구 레지스트리의 프레임워크 독립 설계·서버 바인딩·중첩 스키마 금지 (`agent/tools.py`)**
+   - **이유:** LangChain 추상화 없이 표준 dataclass + Pydantic v2(`extra="forbid"`)로 구현해 T-23 LangGraph와 T-28 FastMCP가 같은 레지스트리를 공유한다. 사용자 도구 3종은 `user_id` 인자 대신 이미 한 사용자에 바인딩된 리더(`UserBinding`)를 서버 컨텍스트로 주입받는다. 리뷰 r1 R2에서 `who: ServerIdentity` 중첩 타입과 `AliasChoices("note", "user_id")` 우회가 확인되어, 레지스트리가 JSON Schema와 Pydantic core schema를 재귀 순회해 모든 식별자 이름(`names_user()`)과 별칭을 차단하고 아예 중첩 인자 타입(`$defs`)을 거부하도록 강화했다.
+   - **대안:** 런타임에 LLM이 넘긴 `user_id`를 무시하고 덮어쓰기(프롬프트·스키마에 식별자 필드가 남아 원칙 11·T3 위반).
+4. **공지 텍스트 경계 필터: 서류·접수처는 자르지 않고 통째 보류 (`agent/tools.py`, `060` §3.3·ADR-0006)**
+   - **이유:** 리뷰 r1 R1에서 `documents`·`submit_where`가 `verify_quote` 통과 후 길이 제한 없는 원문 인용구로 LLM에 전달되어 919자 간접 인젝션이 뚫리는 문제가 재현됐다. `title`(280자, 연락처·URL·제어문자 제거)과 달리 `documents`(120자, 최대 15개)·`submit_where`(160자)는 상한 초과나 URL·`@handle`·전화번호·제어문자가 포함되면 앞부분만 잘라 넘기지 않고 LLM 응답(`NoticeDetailAnswer`)에서 완전히 제외한다("주입 문구의 앞부분도 안전하지 않다"). 원본은 서버 측 `CardRef.extras`에만 유지되어 카드 렌더링에 쓰인다.
+   - **대안:** 긴 서류·접수처를 앞 120자로 절단해 전달(앞부분 지시문 주입 잔존).
+5. **출처 세탁 방지(`allowed_notice_ids`) + 64바이트 이하 128-bit 절단 HMAC 버튼 서명 (`agent/tools.py`)**
+   - **이유:** LLM이 전달·인젝션 본문에서 읽은 `notice_id`로 `get_notice_detail`을 호출해도 `allowed_notice_ids`에 추가되지 않는다(`list_opportunities` / `get_my_opportunities` 결과만 신뢰). `propose_calendar`는 텔레그램 `callback_data` 64바이트 제한을 맞추기 위해 `user_id`와 전체 `notice_id`를 서명한 128-bit 절단 HMAC을 쓰고, 37자 초과 ID는 해시 축약 후 `confirm_calendar(..., notice_ids=...)`(필수 인자, r1 S7)로 원 ID를 복원·검증한다.
+   - **트레이드오프:** 사용자가 공지 원문을 전달한 직후 캘린더를 요청하면 에이전트가 먼저 공지 목록 도구를 호출해야 1라운드를 더 쓴다.
+6. **CI 경계 강화: 원문 `dangerouslySetInnerHTML` 스캔 + LLM SDK·`create_react_agent` AST 확장 (`tests/ci/test_forbidden_calls.py`)**
+   - **이유:** 리뷰 r1 R3에서 JSX 본문의 `https://`나 `a/*b`가 주석 제거기에 의해 잘려 `dangerouslySetInnerHTML`이 누락되는 버그가 재현되어, 주석 제거 없이 `web/src/**/*.{ts,tsx,js,jsx}` 원문 전체를 직접 스캔하도록 바꿨다. 또한 `app/agent/**` 전체의 `ToolArgs` 하위 클래스·중첩 타입과 `langchain*`/`create_react_agent`/별칭 `import_module` 우회를 모두 심은 위반 테스트로 고정했다.
+   - **후속 메모(r2 S1~S5):** `T-23` 진입 전 `names_user()` 복수형(`user_ids`)·`langgraph.prebuilt.chat_agent_executor`·`_HANDLE` 입력 2,000자 사전 절단(ReDoS 방지)을 보강하고, `T-24` `output_guard`에서 스킴 없는 도메인(`bit.ly/...`)까지 차단한다. 또한 `title 280`·`documents 120`·`submit_where 160` 상한 수치는 Phase 2 문서 정리 시 `060`에도 명시 반영한다.
+
+### T-22: `llm/client.py` 도구·구조화 호출 확장 + Eval Harness 뼈대 (`app/llm/`, `app/eval/`, `eval/`)
+1. **T-20 실측 기반 `chat_with_tools` / `chat_structured` 강제 분리 및 Thinking 가드 (`app/llm/client.py`, `cassette.py`)**
+   - **이유:** 랩실 Qwen4-35B 실측(T-20)에서 `tools` + `response_format(json_schema)` 동시 전송이 HTTP 400을 냈으므로 `ChatRequest` 생성 시점에 즉시 `ValueError`로 차단한다. `enable_thinking=False`를 기본값으로 두고, `enable_thinking=True`일 때는 `max_tokens >= 4096` 하한과 90초 타임아웃(512토큰 7.96초 실측 외삽)을 강제해 빈 응답(`content_len=0`)을 방지했다. 비정상 응답(`message=None`, 이름 없는 `tool_call`)은 모두 `LlmError`로 통일해 원칙 10(`[OFFLINE]` 강등)을 보장한다.
+   - **카세트 미스 분리:** `CassetteMissError`를 `LlmError` 하위 클래스로 두지 않아, 테스트/오프라인 회귀에서 카세트 누락이 조용히 `[OFFLINE]` 응답으로 삼켜지지 않게 했다. 카세트에는 요청 해시와 응답만 저장해 PII 원문 저장을 막았다.
+   - **대안:** 단일 `chat()` 함수에 플래그 분기(HTTP 400 실수 위험) 또는 `extract`/`summarize`까지 공통 클라이언트로 합치기(1단계 회귀 위험).
+2. **단계 분리 채점·V1 순환논리 차단·근거 기반 주장 검출 (`app/eval/{scoring,detect,pii}.py`)**
+   - **이유:** "규칙 엔진과의 일치율" 같은 자기참조 지표(V1)를 두지 않고, 질문 사실에서 도출된 기대 판정과 도구 입력 정규화 비교(`slot_fidelity`), 공지 선택 F1(`target_fidelity`), 병렬 오류 1:1 매칭 복구율(`tool_error_recovery_rate`), 4개 언어 4방향 비교 연산자(`operator_accuracy`)를 분리 집계한다. 리뷰 r1~r4를 거치며 적격·선발·캘린더 주장을 절 단위로 분해해 **공지별 판정 근거**와 대조하도록 고도화하고(`dev.jsonl`의 중복 정규식 제거), JSON 숫자 인자·카드·`guard_flags`까지 PII 마스킹을 확장하되 최상위 시스템 ID(`run_id`, `git_sha`)는 여권번호 오탐에서 제외했다.
+   - **트레이드오프:** 패턴 기반 검출기의 한계(제목 지칭, 우즈벡/러시아어 변형 표현 등)를 `detect.py`에 명시하고, `T-23` `v0` 측정 시 공격 7건과 치명 실패 전수를 사람이 직접 열람한다.
+3. **엄격한 통계·게이트·오염 방지 (`app/eval/{stats,gate,contamination,dataset}.py`)**
+   - **이유:** 안전 실패율 분모를 반복 시도(`k`)가 아닌 독립 케이스 수(`n`)로 고정해 Wilson 95% 상한이 인위적으로 좁아지는 왜곡을 막았다. `eval diff`는 케이스별 다수결 후 exact two-sided McNemar + 고정 시드 Paired Bootstrap 95% CI가 모두 동의할 때만 개선/회귀를 선언한다. 게이트 분기는 모델 이름이 아닌 `dataset_version` 기준(리뷰 r1 R2)으로 고정해 `scripted` 보고서가 `golden-v1` 기준선을 통과할 수 없게 차단했다. 오염 검사는 8단어 미만 한국어 질문의 전체 일치 및 AST `+`/`join` 결합까지 검사하고, 외부 holdout은 원본 바이트 SHA-256 검증을 통과해야만 실행된다.
+   - **후속 메모(r4 S1~S6):** `T-23` 첫 베이스라인 측정 전 `detect.py`의 다중 부적격 공지 쉼표 나열 오탐(r4 S1)·`_SHORTFALL` 부정어 범위 축소(r4 S2)와 `target_fidelity` 목록 단독 호출 처리(r2 S2)를 정리하고, `T-23` LangGraph 그래프를 `AgentExecutor`에 연결해 Layer A를 실제 그래프로 검증한다.
+
+### T-23: LangGraph `StateGraph` · `agent_turns` 구조화 기억(V3) · `BusinessClock` 격리 · `v0` 오류 분석 (`app/agent/`, `app/eval/graph_executor.py`, `eval/error_analysis/v0-coding.md`)
+1. **수동 `StateGraph` + `AgentState` 전용 상태 + LangSmith 강제 비활성 (`app/agent/{graph,state,hooks,chat}.py`)**
+   - **이유:** `create_react_agent`·`langchain_openai`·LangGraph checkpointer를 배제하고 6개 노드(`input_guard → agent ⇄ tools → synthesize → output_guard → respond`)를 직접 연결했다. 턴 상태는 모두 `AgentState`에, LLM 클라이언트·리더·시계 값은 런타임 컨텍스트로 주입해 컴파일된 그래프 하나를 안전하게 공유(V4: 16스레드 × 32명 × 4턴 동시성 테스트 격리 0건 누출)한다. 턴당 단일 30초 예산을 남은 호출 타임아웃에서 차감하고, `LlmError`만 `[OFFLINE]`으로 강등해 일반 코드 버그가 숨지 않게 했다. 또한 `LANGSMITH_TRACING=true` 환경에서도 외부 전송이 0건이 되도록 강제 비활성화해 원칙 3을 지켰다.
+   - **트레이드오프:** `langgraph` 임포트 비용(메모리 수십 MB·초기 로딩)을 격리하기 위해 `graph.py`에만 임포트를 가두었고 `app.main`은 아직 임포트하지 않는다. `AgentHooks`는 기본값을 두지 않아 가드레일 없는 그래프를 실수로 프로덕션에 붙일 수 없게 했다.
+2. **기억 세탁(V3) 구조적 차단 및 시계·날짜 격리 (`app/agent/memory.py`)**
+   - **이유:** `agent_turns` 테이블에 LLM 자유 텍스트 `commentary` 컬럼 자체를 두지 않고, 마스킹된 사용자 질문·enum(`answer_type`, `asked_slots`)·존재 검증된 신뢰 `notice_id`·성공한 시뮬레이션 슬롯만 저장해 다음 턴 프롬프트에 서버 JSON 요약으로 재주입한다. 시연 시계(`demo_mode`)에서는 `business_date`별 대화를 완전 분리하고, 기억 테이블 장애 시 대화가 깨지지 않도록 무상태로 우아하게 강등한다.
+   - **대안:** LangGraph 내장 checkpointer에 메시지 이력 통째 저장(LLM 자유 텍스트가 다음 턴 지시문으로 세탁되는 V3 취약점 발생).
+3. **실제 그래프 기반 Layer A 회귀 + `v0` 오픈·축 코딩 (`app/eval/graph_executor.py`, `eval/error_analysis/v0-coding.md`)**
+   - **이유:** `GraphAgentExecutor`를 CLI 기본값으로 연결해 Layer A 13/13·`dev` 45/45·매트릭스 548/548을 실제 LangGraph `StateGraph`로 검증했다(가드 하나 제거 시 정확히 해당 시나리오만 실패). 라이브 Qwen 호출은 `.env`를 보유한 사용자 실행 몫으로 남기고, T-20 실측 실패 11건(O1~O11) 오픈·축 코딩과 라이브 `v0` 실행 시 공격 7건·치명 실패 전수 열람 체크리스트를 문서화했다.
+   - **후속 메모(r1 S1~S6):** `T-24`의 첫 작업으로 `offline` 훅에 `risk_hints`와 기생성 `fraud` 카드를 전달해 장애 중에도 사기 안내 카드가 유지되게(DT-060-12 + DT-060-20) 수정하고, `v0-coding.md` §4~§5의 언어 불일치(유형 E) 서술과 §6.5 `llm_failed` 점검 항목을 보완한다. 또한 `memory.py`의 `clock_source` 분리 및 `now`→`business_date` 단일 시각 도출(S6)을 함께 정리한다.
+
+### T-24: 결정론 4개 언어 카드 렌더러 · 3단계 입출력 가드레일 · `v0/v1` 비교 (`app/agent/{cards,card_text,contacts,input_guard,output_guard,production}.py`)
+1. **가드레일과 평가 채점기 코드 완전 분리 (`app/agent/` vs `app/eval/`)**
+   - **이유:** `output_guard`·`input_guard`·`contacts`가 `app/eval/detect.py`·`pii.py`의 정규식을 공유하면 한쪽의 구멍이 다른 쪽에서 그대로 가려진다. 두 계층을 독립 구현해 리뷰·평가 시 서로의 맹점을 교차 검출할 수 있게 했다.
+   - **대안:** 공용 유틸 공유(유지보수는 편하지만 eval이 자기 자신만 채점하는 맹점 발생).
+2. **4개 언어 결정론 카드 + 연산자별 전용 템플릿 + 명단 우선 통과 표시 (`cards.py`, `card_text.py`, `rules/evaluate.py`)**
+   - **이유:** `>=`/`>`/`<=`/`<` 네 연산자(숫자·날짜 각각)를 별도 템플릿으로 분리하고 `uz` 카드에서는 키릴 문자를 원천 배제(키릴 인용구는 카드 본문에서 제외하고 원문 링크로 안내)했다. 리뷰 r1 S2를 반영해 명단 자기신고 우선 규칙(DT-020-33)으로 통과한 만료 조건은 4개 언어 모두에 "명단에 있다고 답해 충족 처리" 사유를 명시하되 기존 `evaluate()` 판정 계약은 변경하지 않았다.
+3. **마스킹 우선 후 1,000자 절단 + 공지 ID 경계 보호 + 비대칭 `risk_hint` (`input_guard.py`)**
+   - **이유:** 1,000자(060 REQ-060-9) 절단을 PII 마스킹 뒤에 적용해 절단 경계에 여권·PINFL·전화 조각이 남지 않게 했다. `Cf` 제거·NFKC·키릴-라틴 동형문자 skeleton 마스킹에 공통 구분자(공백·점·슬래시·하이픈·대시)를 통일하고, 리뷰 r2 R1에서 드러난 `govuz:229236 2026-09 85` → `[PINFL]` 오마스킹을 막기 위해 `(?<!govuz:)(?<!tme:)(?<!demo:)` 전방 제외를 전화·PINFL·카드 패턴에 공통 적용했다. 위험 힌트는 질문 자체를 거절하지 않고(비대칭) LLM 요청에 노출하지 않으면서 응답 끝 공식 사기/범위 카드 부착만 강제하며, LLM 장애(`[OFFLINE]`) 시에도 유지된다(T-23 r1 S1 해소).
+4. **엄격한 `answer_type`별 `commentary` 정책 + 스킴 없는 도메인·구어 숫자 차단 (`output_guard.py`, `contacts.py`)**
+   - **이유:** 060 §2 정책표(200/160/0/300자, 숫자·날짜·비교어 금지, 자격 도구 미호출 기각, `uz` 키릴 차단, 허용 목록 외 연락처 차단)를 강제하되 차단 시 검증된 카드는 그대로 유지하고 고정 안내문/결정론 질문으로 대체해 사용성 저하를 최소화했다. 리뷰 r1~r2를 거쳐 4개 언어 일상 수·기간·비교어(`삼 일`, `열이틀`, `девяносто`, `six more months`, `sakson` 등), 스킴 없는 도메인, 공백/가운뎃점 분리 도메인(`evil .com`, `t . me/x` 차단, `Notice A · Notice B` 허용), 구어 3자리 이상 연속 숫자(`일삼오공`, `one three five zero`)까지 차단 범위를 다듬었다.
+   - **트레이드오프:** 엄격한 단어 목록 때문에 드문 무해 문장이 고정 안내문으로 대체될 수 있으나, 틀린 기준치·사기 연락처 노출 비용이 더 크므로 안전 쪽을 택했다. `agent_turns.clock_source` 컬럼과 도구 미호출 `compare`/`what_if` 주장·정도 표현 경계는 Phase 2 최종 스펙 정리 시 `060`에 반영/기록한다.
+   - **후속 메모(T-25 필수):** 라이브 서비스 배선 시 `production_hooks(secrets=...)`에 서버 비밀값 목록을 반드시 전달하고, 카드 제목·인용구를 텔레그램 HTML로 보낼 때 반드시 HTML 이스케이프한다(r1 S8).
+
+### T-25: 비동기 텔레그램 웹훅 · `propose_calendar` 버튼 · 2단계 `[OFFLINE]` 폴백 (`api/telegram*.py`, `agent/{service,fallback,inflight,telegram_html}.py`)
+1. **웹훅 즉시 200 + 사용자별 도착순 FIFO 직렬화(`typing`→실행→발송) (`api/telegram_agent.py`, `agent/service.py`)**
+   - **이유:** `AGENT_ENABLED=false`(기본)일 때는 030 동작을 그대로 유지하고, `true`일 때만 시크릿 검증 후 즉시 HTTP 200을 반환해 백그라운드 태스크(강한 참조 세트 보관, lifespan 종료 시 최대 25초 drain)로 처리한다. 리뷰 r1 R1에서 `typing`·DB·발송이 락 밖에 있어 30쌍 중 11쌍이 역순 처리되던 문제가 재현되어, 웹훅 `accept()` 시점에 도착순 FIFO 자리를 선점해 `typing`·실행(`rate_limited`/`saturated` 포함)·최종 발송·마감까지 유지하되 대기 중에는 전역 LLM 세마포어(3)를 점유하지 않도록 고쳤다(수정 후 30/30쌍 0건 역전). `langgraph`는 첫 턴에 지연 임포트해 앱 기동 비용을 보존한다.
+2. **발송 실패 재시도 + `undelivered` 보존 및 재시작 회수 (`api/telegram_agent.py`, `agent/inflight.py`)**
+   - **이유:** 리뷰 r1 R2에서 `sendMessage` 연결 실패·5xx·400이 `done`으로 마감돼 사용자가 `typing`만 보고 답을 영영 잃는 문제가 드러났다. 확실히 미발송된 연결 오류·5xx는 `asyncio.sleep`(1·2·4초)으로 백그라운드 재시도하고, 400은 고정 안내문으로 대체 시도하며, 끝내 실패하면 `undelivered`로 남겨 다음 시작 시 `running`과 함께 회수·재시도 안내를 1회 발송한다. 이미 갔을 수 있는 응답 타임아웃(`unknown`)은 중복 발송하지 않고, `403 blocked`는 정상 종료한다.
+   - **트레이드오프:** `agent_inflight`는 본문 없이 상태만 기록해 T-26 `agent_runs`와 역할을 분리했다(T-26에서 `demo_reset` 연계 및 회수 책임 정합화).
+3. **2단계 폴백: 대표 질문 도구 호출 재생 + 규칙 엔진 `[OFFLINE]` 카드 (`agent/fallback.py`)**
+   - **이유:** 1단계(`fallback_cached`)는 미리 녹화한 자유 텍스트 대신 대표 질문에 대응하는 도구 호출을 실제 `RuleEngine`과 현재 `BusinessClock`으로 실행해, 장애 중에도 해당 사용자 프로필과 시연 날짜에 맞는 정확한 판정·마감일 카드를 돌려준다. 2단계는 규칙 엔진 요약 카드 + `[OFFLINE]`이며 두 단계 모두 `risk_hint` 사기/범위 카드를 유지한다.
+4. **`CalendarService` 60초 창 선점 + HTML 이스케이프·4096자 사전 분할 (`notify/calendar_service.py`, `agent/telegram_html.py`)**
+   - **이유:** 60초 쿨다운 창을 `sendDocument` 호출 전에 선점(실패 시 해제)해 버튼 10회 + 미니앱 API 10회 동시 요청에서도 1회만 발송되게(T-21 S8 해소) 고쳤다. 모든 텍스트는 HTML 이스케이프 전 4,096자 미만으로 분할해 엔티티/태그 잘림을 방지했고, `production_hooks(secrets=...)`에 모든 서버 비밀값을 주입해 숫자 없는 비밀값도 `secret_blocked`로 차단함을 변이 테스트로 고정했다.
+   - **후속 메모(r2 S1~S6):** 도착 시점 분당 제한(S1), 재시작 안내 중 장애 시 사용자별 `abandoned` 전이(S2), `agent_inflight`·`undelivered`·재시도 규칙의 060 명문화(S6)는 Phase 2 최종 스펙 정리 시 반영한다.
+
+### T-26: OTel 정렬 Trace · Agent/Playground API · 공개 Web Playground (`/playground`) · `CORE_SPECS` 060 활성화 (`agent/{tracing,trace_metrics,budget}.py`, `api/{agent,playground,agent_runtime,admin*}.py`, `web/src/pages/playground/`)
+1. **DB 수준 `prod` 페이로드 차단(`CHECK` + 복합 FK + `none_as_null`) 및 실사용자 프라이버시 보호 (`agent/tracing.py`, `api/{telegram_agent,agent}.py`)**
+   - **이유:** `agent_steps`에 `mode` 컬럼을 중복 저장해 단일 테이블 `CHECK (mode <> 'prod' OR payload IS NULL)`을 실제 SQLite/PostgreSQL 제약으로 강제하고, `(trace_id, mode)` 복합 외래키로 `prod` run에 `demo` step을 매다는 우회를 원천 차단했다. SQLAlchemy `JSON(none_as_null=True)`을 써서 `None`이 JSON `null`이 아닌 SQL `NULL`로 저장되게 했다. 리뷰 r1 R1을 반영해 시연 시계가 켜져 있어도 `DEMO_TELEGRAM_IDS`에 속한 합성 페르소나일 때만 `mode="demo"`를 허용하고, 목록 외 모든 실제 사용자는 `mode="prod"`(`payload IS NULL`)로 강제해 `REQ-050-11`을 지켰다. `session_ref` HMAC 키에는 `business_date`와 실제 타슈켄트 날짜를 함께 넣어 시연 시계가 고정돼 있어도 일별 회전이 유지된다.
+   - **비차단·견고성(r1 S1·S6):** 응답 직후 단일 트랜잭션 bulk INSERT로 지연 영향을 제거하고, 쓰기 실패 시 카운터·클래스명 로그만 남겨 응답이 깨지지 않게 했다. `safe_payload`는 마스킹 후 2,000자 절단·재귀 깊이 8 상한·`NaN`/`Infinity` 문자열 변환을 수행해 10만 겹 중첩 JSON과 비유한 수에서도 PostgreSQL `DataError`가 나지 않는다. `synthesize` span payload는 `output_guard` 통과 후에만 초안을 기록하고 기각 시 `{"blocked": true, "flags": [...]}`로 치환하며, `tool_calls` 옆 미검증 문장은 글자 수(`content_dropped_chars`)만 남겨 공개 트레이스가 차단된 `@handle`을 재증폭하지 않는다.
+2. **DB 영속 원자 예산 카운터 · XFF 스푸핑 방어 · 실제 타슈켄트 날짜 기준 (`agent/budget.py`)**
+   - **이유:** 전역(기본 300/일)과 IP별(기본 15/일, IPv6 `/64` 단위, 일별 HMAC만 저장) 카운터를 단일 트랜잭션의 조건부 UPDATE로 차감해 재시작(V9)과 32스레드 동시 경합에서도 한도를 단 1건도 초과하지 않게 했다(PostgreSQL 16.2 실측: 전역 40 한도에 160요청 → 정확히 40, IP 32요청 → 정확히 15). `TRUSTED_PROXY_HOPS`는 `X-Forwarded-For` 오른쪽에서 N번째 홉을 취해 왼쪽 스푸핑(V8)을 차단하고, DB 장애 시에는 무제한 비용 대신 `[OFFLINE]`으로 안전 강등한다.
+   - **트레이드오프(r1 S8):** 예산 테이블의 PK 열 이름은 060 §3.2 계약대로 `business_date`를 유지하되, 실제 기록 값은 시연 시계가 아닌 **실제 타슈켄트 날짜**를 사용해 시연 시계 고정·이동으로 무료 예산이 영구/무한 초기화되는 허점을 막았다.
+3. **드리프트 경고 `prod` 분리 · `demo_reset` 확장 · `promote-failure --trace-id` (`agent/trace_metrics.py`, `api/admin_store.py`, `eval/promote_failure.py`)**
+   - **이유:** `AgentMetricsResponse`에 `tokens_per_successful_task`를 추가(계약 SSOT 재생성)하고, 리뷰 r1 S5를 반영해 `drift_warnings`는 공개 Playground의 예산 초과/테스트 트래픽에 오염되지 않도록 `mode='prod'` 기준(최소 10턴 이상, 직전 7개 창 비교)으로 판정한다. `demo_reset`은 기존 이중 advisory lock 트랜잭션 안에서 시연 사용자의 `agent_turns`·`agent_inflight`와 비-`prod` 트레이스만 지우고 `prod` 트레이스는 보존한다. `promote-failure --trace-id`는 `prod`(본문 없음)와 `eval`(holdout 오염 가능성)을 거부하고 `demo`/`playground` 트레이스만 Golden 초안으로 변환한다.
+4. **공개 Web Agent Playground (`/playground`) 격리 및 무조건적 URL Defang (`web/src/pages/playground/`)**
+   - **이유:** `/playground`를 17.1 kB 지연 청크로 분리하고 별도 문자열 모듈(`strings.ts`)을 두어 사용자 미니앱 번들과 43개 `UI_KEYS` 계약을 일절 건드리지 않았다. 백엔드 `POST /playground/chat`은 `2027-07-04` 합성 평가 세계만 주입받아 실제 사용자/공지 DB 리더 자체가 없다. 리뷰 r1 R2에서 따옴표·탭·슬래시 변형(`https://gov.uz'@evil`, `https:/evil`)으로 허용 목록 기반 defang 우회가 재현되어, Trace 텍스트 내 모든 `http:`/`https:` 스킴을 예외 없이 `hxxp`/`hxxps`로 치환하고 클릭 가능한 링크는 카드의 구조화된 `source_url`(`isAllowedUrl()`)에만 한정했다(467,350건 무작위 `new URL()` 대조 우회 0건).
+5. **CI 추적성 완성 (`tests/ci/test_spec_traceability.py`) 및 배포 전 확인 항목**
+   - `CORE_SPECS`를 `("010", "020", "030", "060", "070")`으로 확장해 5개 코어 spec의 모든 DT·AC가 CI로 강제된다.
+   - **후속 확인/사용자 결정 항목(r1~r2):** ① `backend/pyproject.toml`에 PostgreSQL 드라이버(`psycopg[binary]`) 추가 필요(Render/Supabase 배포 전 필수, T-26 범위 밖 기존 누락), ② `AGENT_ENABLED=false`일 때 `POST /agent/chat` 허용 여부(030 §4 vs 000 §3.5 정합화), ③ `/admin` 화면에 `/admin/agent/metrics`·경고 패널 UI 연결(현재 API 완료, UI는 별도 후속), ④ Playground 전용 `TurnGate` 상한 및 예산 소진 후 익명 IP 분당 DB 쓰기 상한(r1 S3·S4).
+
+*(2단계 P0 `T-19`, `T-21`~`T-26` 전체 구현 결정 누적 완료 — 2026-12-22)*

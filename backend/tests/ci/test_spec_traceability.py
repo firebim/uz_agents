@@ -1,11 +1,11 @@
 """Spec ID traceability (ADR-0004, constitution 9, 000 §3.6).
 
-- Defined IDs come from ``docs/specs/000~050``: ``**REQ-NNN-k**`` / ``**AC-NNN-k**``
+- Defined IDs come from ``docs/specs/000~070``: ``**REQ-NNN-k**`` / ``**AC-NNN-k**``
   bullets and ``| DT-NNN-k |`` decision-table rows.
 - Referenced IDs come from every ``pytest.mark.spec(...)`` under ``backend/tests/`` and
   from vitest titles (``describe``/``it``/``test``) in ``web/src/**/*.test.{ts,tsx}``.
 - A reference to an ID that no spec defines fails.
-- Every DT and AC of the core specs (010~030) must be referenced, unless the spec marks it
+- Every DT and AC of the core specs (010~030, 060, 070) must be referenced, unless the spec marks it
   ``[manual]``. Unreferenced REQs are reported only.
 
 pytest marks are read from a ``--collect-only`` run in a subprocess, because many tests
@@ -34,8 +34,9 @@ TESTS_DIR = BACKEND / "tests"
 SPECS_DIR = REPO_ROOT / "docs" / "specs"
 WEB_SRC = REPO_ROOT / "web" / "src"
 
-SPEC_NUMBERS = ("000", "010", "020", "030", "040", "050")
-CORE_SPECS = ("010", "020", "030")
+SPEC_NUMBERS = ("000", "010", "020", "030", "040", "050", "060", "070")
+CORE_SPECS = ("010", "020", "030", "060", "070")
+"""The core specs of constitution 9, all of them since T-26."""
 
 ID = r"(?:REQ|DT|AC)-\d{3}-\d+"
 ID_RE = re.compile(rf"^{ID}$")
@@ -398,7 +399,13 @@ def test_spec_parsers() -> None:
         "REQ-000-7", "REQ-000-24",
         "DT-040-5", "DT-040-6", "DT-040-7", "DT-040-8",
     ]  # fmt: skip
-    defined = {"020": defined_ids(SAMPLE_SPEC), "010": set(), "030": set()}
+    defined = {
+        "020": defined_ids(SAMPLE_SPEC),
+        "010": set(),
+        "030": set(),
+        "060": set(),
+        "070": set(),
+    }
     assert uncovered_core(defined, {"AC-020-1"}, ["DT-020-1"]) == ["DT-020-2"]
     assert unknown_refs({"t.py": ["DT-020-1", "DT-020-01", "DT-020-9", "DT-020-1..2"]},
                         defined["020"]) == [

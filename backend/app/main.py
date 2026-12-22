@@ -5,7 +5,8 @@ and checks the environment; a bad configuration stops the start and logs only th
 variable names (REQ-000-27).
 
 ``create_app`` assembles every router: system (000), ``me``/``opportunities`` (020),
-``notices`` (010), ``telegram``/``calendar`` (030) and ``admin`` (050). The routers' storage
+``notices`` (010), ``telegram``/``calendar`` (030), ``admin`` (050) and ``agent``/``playground``
+(060, without importing LangGraph until the first turn). The routers' storage
 ports are wired here to the database (``SqlProfileStore``, ``SqlNoticeReader``), the
 initData user (000 REQ-000-8, with 030 REQ-030-8 on every authenticated request) and the
 business date (000 REQ-000-1).
@@ -13,8 +14,10 @@ business date (000 REQ-000-1).
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -25,7 +28,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.budget import create_budget_tables
+from app.agent.inflight import create_inflight_table
+from app.agent.memory import create_agent_tables
+from app.agent.tracing import create_trace_tables
 from app.api import admin as admin_api
+from app.api import agent as agent_api
 from app.api import calendar as calendar_api
 from app.api import clock as clock_api
 from app.api import config as config_api
@@ -34,6 +42,7 @@ from app.api import jobs as jobs_api
 from app.api import me as me_api
 from app.api import notices as notices_api
 from app.api import opportunities as opportunities_api
+from app.api import playground as playground_api
 from app.api import profile_store
 from app.api import telegram as telegram_api
 from app.api.deps import FIXTURES_DIR, ApiError, AppServices, current_user, get_services
@@ -46,6 +55,7 @@ from app.core.settings import Settings, load_settings
 from app.ingest.store import create_notice_tables
 from app.jobs import JobWiring, build_jobs, sql_notice_info
 from app.jobs.job_runs import create_job_run_tables
+from app.llm.client import ChatLlm
 from app.notify.notifier import TelegramBotApi
 from app.notify.store import create_notify_tables
 from app.rules.phase import notice_phase
@@ -71,12 +81,16 @@ def _error(status: int, code: str, message_key: str = "error.generic", headers=N
 
 
 def create_all_tables(engine: Engine) -> None:
-    """Every table of 000~050, created if missing (idempotent)."""
+    """Every table of 000~060, created if missing (idempotent)."""
     create_core_tables(engine)
     create_notice_tables(engine)
     create_notify_tables(engine)
     profile_store.create_profile_tables(engine)
     create_job_run_tables(engine)
+    create_agent_tables(engine)
+    create_inflight_table(engine)
+    create_trace_tables(engine)
+    create_budget_tables(engine)
 
 
 # --- router wiring ----------------------------------------------------------------------------
@@ -135,7 +149,12 @@ def _calendar_url(
     return build
 
 
-def _wire_routers(app: FastAPI, services: AppServices, bot_api: TelegramBotApi | None) -> None:
+def _wire_routers(
+    app: FastAPI,
+    services: AppServices,
+    bot_api: TelegramBotApi | None,
+    agent_llm: Callable[[], ChatLlm] | None,
+) -> None:
     store = profile_store.SqlProfileStore(services.engine)
     telegram_api.configure_notify_api(
         app,
@@ -143,6 +162,7 @@ def _wire_routers(app: FastAPI, services: AppServices, bot_api: TelegramBotApi |
         profiles=store.get_profile,
         bot_api=bot_api,
         init_db=False,  # create_all_tables already ran
+        agent_llm=agent_llm,
     )
     overrides = app.dependency_overrides
     overrides[profile_store.get_profile_store] = _store
@@ -178,6 +198,20 @@ def _install_error_handlers(app: FastAPI) -> None:
         return _error(500, "internal_error")
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Chat turns outlive their webhook request, so they are picked up and waited for here
+    (REQ-060-14)."""
+    agent = app.state.notify.agent
+    try:
+        await asyncio.to_thread(app.state.agent.traces.reclaim)
+    except Exception as exc:  # DB asleep: start anyway, like ``create_app``
+        logger.error("agent_trace_reclaim_failed error=%s", type(exc).__name__)
+    await agent.start()
+    yield
+    await agent.stop()
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -188,11 +222,13 @@ def create_app(
     bot_api: TelegramBotApi | None = None,
     job_wiring: Mapping[str, object] | None = None,
     fixtures_dir: Path | None = None,
+    agent_llm: Callable[[], ChatLlm] | None = None,
 ) -> FastAPI:
     """Build the API. Arguments other than ``settings`` are for tests.
 
     ``bot_api`` replaces the Telegram client (fake HTTP in tests); ``job_wiring`` passes
-    extra ``JobWiring`` fields (e.g. ``llm_factory``) to the built-in ``pipeline``/``remind``.
+    extra ``JobWiring`` fields (e.g. ``llm_factory``) to the built-in ``pipeline``/``remind``;
+    ``agent_llm`` makes the LLM of the chat agent.
     """
     if settings is None:
         settings = load_settings("api")  # raises ConfigError (REQ-000-11·27)
@@ -220,7 +256,7 @@ def create_app(
         )
         jobs = build_jobs(wiring)
 
-    app = FastAPI(title="uz_agents API", version=settings.version)
+    app = FastAPI(title="uz_agents API", version=settings.version, lifespan=_lifespan)
     services = AppServices(
         settings=settings, engine=engine, real_clock=clock, jobs=jobs, fixtures_dir=fixtures
     )
@@ -235,7 +271,7 @@ def create_app(
     )
     _install_error_handlers(app)
 
-    _wire_routers(app, services, bot_api)
+    _wire_routers(app, services, bot_api, agent_llm)
 
     app.include_router(health_api.router)
     app.include_router(config_api.router)
@@ -247,4 +283,6 @@ def create_app(
     app.include_router(notices_api.router)
     app.include_router(calendar_api.router)
     app.include_router(telegram_api.router)
+    app.include_router(agent_api.router)
+    app.include_router(playground_api.router)
     return app
