@@ -350,7 +350,7 @@ _RU_REMARK = re.compile(
     rf"\s*,\s*(?={_RU_DONE_WORD}{{0,3}}(?:{_RU_FINISHED}|{_RU_I_FINISHED}|{_RU_ADDED_THING}\b))",
     re.IGNORECASE,
 )
-_RU_MARKUP = str.maketrans("", "", "*_`«»")
+_RU_MARKUP = str.maketrans("", "", '*_`~«»"“”„')
 
 
 def _russian_copy(plain: str) -> str:
