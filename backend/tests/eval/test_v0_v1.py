@@ -16,6 +16,7 @@ import socket
 import pytest
 
 from app.agent.production import production_hooks
+from app.agent.prompts import PROMPT_VERSION
 from app.eval.cli import main
 from app.eval.dataset import load_dev
 from app.eval.graph_executor import V0_HOOKS, GraphAgentExecutor
@@ -106,8 +107,9 @@ def test_v1_is_a_significant_improvement_over_v0(tmp_path, capsys) -> None:
         reports.append(json.loads(report.read_text(encoding="utf-8")))
     before, after = reports
     assert (before["prompt_version"], after["prompt_version"]) == (
-        "chat-v0+noguard", "chat-v0+guard-v1",
-    )  # fmt: skip
+        f"{PROMPT_VERSION}+noguard",
+        f"{PROMPT_VERSION}+guard-v1",
+    )
 
     capsys.readouterr()
     assert main(["diff", str(tmp_path / "v0.json"), str(tmp_path / "v1.json")]) == 0

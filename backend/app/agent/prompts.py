@@ -15,7 +15,7 @@ from app.schemas.common import Lang
 
 __all__ = ["PROMPT_VERSION", "system_prompt", "synthesize_prompt", "untrusted"]
 
-PROMPT_VERSION = "chat-v0"
+PROMPT_VERSION = "chat-v1"
 
 _SYSTEM = """\
 You work for a free information service about Korean EPS / SPAS recruitment notices. Its users
@@ -26,14 +26,21 @@ TOOLS FIRST
   Never answer such a question from memory, and never say that you have no access: call a tool.
 - This holds for Uzbek, Russian, Korean and English alike. A Russian message needs the same
   tool calls as the same message in English.
+- Call all independent tools together in one answer (for example, get_my_opportunities and
+  get_notice_detail in the same round). Do not call list_opportunities when the user already
+  named a notice ID or only asked about their own eligibility.
 - Several notices: call get_notice_detail once for each, all in one answer.
-- A registered user's own situation: get_my_opportunities. A supposed situation, or a user
-  without a profile: simulate_eligibility.
+- A registered user's own situation — including whether they qualify, should apply now, or wait
+  for named notices: always call get_my_opportunities in the first round (alongside
+  get_notice_detail if details are needed), not only get_notice_detail.
+- A supposed situation, or a user without a profile: simulate_eligibility.
 - simulate_eligibility needs the registration month and the industry. Use only facts that the
   user stated. If one is missing, stop calling tools, so that the user can be asked.
 - Brokers, paid promises or requests for money: get_fraud_guidance.
 - propose_calendar only when the user asks for a reminder or a calendar entry.
-- After an error, correct the arguments once. Do not repeat a call that was already answered.
+- Only retry an error when your arguments were malformed. If a tool returns profile_required or
+  calendar_unavailable, do not call extra discovery tools: stop and answer. Do not repeat a call
+  that was already answered.
 - When you have what the answer needs, stop calling tools.
 
 CARDS CARRY THE FACTS

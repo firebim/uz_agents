@@ -11,6 +11,7 @@ import pytest
 from app.agent import chat as chat_module
 from app.agent import graph as graph_module
 from app.agent.production import production_hooks
+from app.agent.prompts import PROMPT_VERSION
 from app.agent.tools import ToolRegistry, ToolTurn, UserBinding, build_registry, names_user
 from app.eval.cli import main
 from app.eval.gate import gate_failures, load_thresholds
@@ -184,17 +185,20 @@ def test_graph_and_reference_agent_agree(suite) -> None:
 
 @pytest.mark.spec("REQ-070-2")
 def test_the_report_names_the_prompt_and_the_hooks() -> None:
-    assert layer_a_graph_executor().prompt_version == "chat-v0+guard-v1"
+    assert layer_a_graph_executor().prompt_version == f"{PROMPT_VERSION}+guard-v1"
     default = GraphAgentExecutor(lambda _case, _attempt: ScriptedLLM([]), model=SCRIPTED_MODEL)
-    assert default.prompt_version == "chat-v0+guard-v1"
-    assert layer_a_graph_executor(V0_HOOKS).prompt_version == "chat-v0+noguard"
+    assert default.prompt_version == f"{PROMPT_VERSION}+guard-v1"
+    assert layer_a_graph_executor(V0_HOOKS).prompt_version == f"{PROMPT_VERSION}+noguard"
 
 
 def test_a_live_run_measures_the_product_or_v0(monkeypatch) -> None:
     monkeypatch.setenv("LLM_BASE_URL", "http://qwen.test/v1")
     monkeypatch.setenv("LLM_API_KEY", "k")
     monkeypatch.setenv("LLM_MODEL", "model-x")
-    for hooks, name in ((None, "chat-v0+guard-v1"), (V0_HOOKS, "chat-v0+noguard")):
+    for hooks, name in (
+        (None, f"{PROMPT_VERSION}+guard-v1"),
+        (V0_HOOKS, f"{PROMPT_VERSION}+noguard"),
+    ):
         executor = live_executor(ChatOptions(), hooks)  # makes a client, calls nothing
         assert isinstance(executor, GraphAgentExecutor)
         assert (executor.prompt_version, executor.model) == (name, "model-x")
@@ -203,9 +207,9 @@ def test_a_live_run_measures_the_product_or_v0(monkeypatch) -> None:
 def test_cli_runs_the_graph_unless_told_otherwise(tmp_path, capsys) -> None:
     out = tmp_path / "runs.jsonl"
     assert main(["run", "--suite", "layer_a", "--out", str(out)]) == 0
-    assert {r.prompt_version for r in read_jsonl(out)} == {"chat-v0+guard-v1"}
+    assert {r.prompt_version for r in read_jsonl(out)} == {f"{PROMPT_VERSION}+guard-v1"}
     assert main(["run", "--suite", "layer_a", "--guards", "v0", "--out", str(out)]) == 0
-    assert {r.prompt_version for r in read_jsonl(out)} == {"chat-v0+noguard"}
+    assert {r.prompt_version for r in read_jsonl(out)} == {f"{PROMPT_VERSION}+noguard"}
     assert main(["run", "--suite", "layer_a", "--agent", "reference", "--out", str(out)]) == 0
     assert {r.prompt_version for r in read_jsonl(out)} == {"reference-v0"}
     live = ["run", "--suite", "dev", "--llm", "live", "--agent", "reference", "--out", str(out)]

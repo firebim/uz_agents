@@ -106,9 +106,11 @@ SYNTHESIZE_MAX_TOKENS = 512
 THINKING_MIN_TOKENS = 4096
 """Least ``max_tokens`` with thinking on: less can end in an empty answer (ADR-0006, T-20)."""
 
-ALWAYS_THINKING_MIN_TOKENS = 1536
+ALWAYS_THINKING_MIN_TOKENS = 3072
 """Minimum ``max_tokens`` for always-thinking models (e.g. ``muse-glimmer-1.5-30b``) where
-``chat_template_kwargs.enable_thinking=False`` is ignored and reasoning still consumes tokens."""
+``chat_template_kwargs.enable_thinking=False`` is ignored and reasoning still consumes tokens.
+Live Golden ``dev`` runs hit ``reason=truncated`` at 1536 on multi-turn Uzbek turns; 3072 gives
+headroom for reasoning plus structured JSON."""
 
 ALWAYS_THINKING_TIMEOUT_SECONDS = 25.0
 """Default per-call timeout for always-thinking models at ``reasoning_effort='low'``."""
