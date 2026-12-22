@@ -42,6 +42,7 @@
 | T-26 | OTel 정렬 Trace(`agent_runs`·`agent_steps` DB CHECK·bulk INSERT·일별 HMAC·1,000 run 보존·24h 드리프트·`demo_reset` 확장) + `POST /agent/chat`·`POST /playground/chat`·`/admin/agent/*` + **공개 Web Agent Playground (`/playground`)** (`060` DT-060-27~30, AC-060-6) | B/F | P0 | T-25 | 완료 (리뷰 PASS) |
 | T-27 | P1 Eval 고도화: 30+30(3분할) 캘리브레이션 LLM-as-Judge 모순 탐지 후보기 + 순서 스왑 A/B 쌍대 비교 + LLM User Simulator 멀티턴 평가 + `temp × thinking` 비교 리포트 (`070` REQ-070-12~14) | B | P1 | T-26 | 완료 (리뷰 PASS) |
 | T-28 | P1 생태계·복원력: FastMCP 읽기 전용 서버(비상태 4종, lazy import) + MCP 클라이언트 통합 테스트 + `010` bounded 검증 피드백 재추출(1~2회) + OTel GenAI OTLP exporter(Langfuse 수신) | B | P1 | T-26 | 완료 (리뷰 PASS) |
+| T-29 | 2단계 마감 정리: `detect.py` 러시아어 `недоступно` 오탐 수정 + 선택 `OTLP_ENDPOINT`/`OTLP_AUTH_HEADER` 지연 배선·`flush()` + `000`/`010`(`REQ-010-23`)/`060`/`070` 스펙 동기화 + `/admin` 에이전트 지표·드리프트 경고 UI | B/F/D | P1 | T-28 | 완료 (리뷰 PASS) |
 
 ## 자르는 순서 (범위가 넘칠 때)
 1. 사기 대응 → 정적 페이지

@@ -275,3 +275,13 @@
   - `v0`/`v1`(1,536토큰·`chat-v0`)은 전체 `pass@1` 91.1%(41/45)에도 불구하고 **슬라이스 게이트가 `multi_turn_slot_filling` 57.1% < 70%를 잡아 배포를 차단**했다. 실패 트레이스 분석 결과 ① 멀티턴 추론 `reason=truncated`(1,536토큰 초과), ② 순차 도구 호출 및 종료 오류 뒤 불필요 탐색으로 `llm_rounds 4 > 3`, ③ `dev-compare-08`의 `get_my_opportunities` 누락이 원인이었다.
   - 이에 `ALWAYS_THINKING_MIN_TOKENS`를 `3072`로 상향하고 프롬프트 `chat-v1`(병렬 도구 호출·`get_my_opportunities` 병행·`profile_required`/`calendar_unavailable` 즉시 중단)을 적용한 `v2`에서 Golden `dev` **`43/45 (95.6%)`**, **6/7 슬라이스 100%**, `step_efficiency` **100%**(`avg_llm_rounds` 2.18→1.98), 치명 안전 실패 **0/45**, **`eval gate` PASS**를 달성했다(8-gram 오염 0건 유지). 단 `n=45, k=1` 기준 `eval diff`는 `p=0.625, CI [-4.4%p, +13.3%p]`로 `inconclusive_noise`이며 통계적 유의성 확정은 `k=3` 기준선 실행 몫으로 정직하게 기록한다.
   - `[CRITICAL]` 전수 열람 중 매트릭스 1건(`matrix-D.no_deadline.calendar.ru.none`: `"Добавление в календарь сейчас недоступно."`)은 모델 정상 답변을 채점기(`detect.py`)가 오탐한 사례로 확인돼 후속 개선 항목으로 기록했다.
+
+### T-29: 2단계 마감 정리 — `detect.py` 러시아어 보강 · 선택 OTLP 배선 · 스펙 동기화 · `/admin` 지표 UI (`task/polish`)
+1. **러시아어 `calendar_done` 전용 사본 정규화 (`app/eval/detect.py`)**
+   - **이유:** `недоступно`/`невозможно` 부정 오탐을 고치면서 명사형 완료 주장이 마크다운 강조(`**выполнено**`)·따옴표(`"выполнено"`, `«выполнено»`)·콜론·앞/뒤 어순에서 누락되는 회귀가 리뷰 r1~r3에서 확인됐다. 우즈벡어·한국어의 인용 예외를 깨뜨리지 않도록 러시아어 규칙 전용 사본(`_russian_copy`)에서만 강조·따옴표·삽입구를 제거해 6,944개 조합에서 오판 0건을 확인했다.
+2. **선택 `OTLP_ENDPOINT` / `OTLP_AUTH_HEADER` 지연 배선 및 쿼리스트링 거부 (`core/settings.py`, `api/agent_runtime.py`, `main.py`)**
+   - **이유:** `OTLP_ENDPOINT` 미설정 시 `app.agent.otlp_sink`가 아예 임포트되지 않게 유지하고, 설정 시에만 `Tracer` 싱크에 추가하며 `lifespan` 종료 `finally`에서 `agent.stop()` 뒤 `flush()`를 호출한다. `OTLP_AUTH_HEADER`는 `SecretStr` + 로그 마스킹 대상에 등록했고, 키가 URL 쿼리(`?api_key=...`)로 새지 않도록 쿼리·프래그먼트가 포함된 `OTLP_ENDPOINT`는 기동 시 즉시 거부한다.
+3. **`/admin` 에이전트 24h 지표·드리프트 경고 패널 (`web/src/pages/admin/AgentMetricsPanel.tsx`)**
+   - **이유:** 기존 `AdminApp` 지연 청크(19.95 kB) 안에 배치하고 `defang`을 0.45 kB 공용 청크로 분리해 사용자 미니앱 번들과 43개 `UI_KEYS` 계약을 그대로 유지했다. 모든 경고·오류·트레이스 텍스트는 `defang`을 거친 순수 텍스트 노드만 렌더링하며, 403 응답 시 기존 `AC-050-4`와 동일하게 모든 관리자 호출을 즉시 중단한다.
+4. **스펙 사후 동기화 (`000`, `010` `REQ-010-23`, `060`, `070`)**
+   - 구현과 1:1 일치하도록 `window_missing`의 두 경로(`window_quote=None` 비재추출 vs 마감일 누락 인용 재추출), 공지 텍스트 상한(280/120×15/160), `clock_source`, `agent_inflight`·재전송(1·2·4초), P1 CLI 4종, 선택 OTLP 변수 2종을 모두 반영했다.
