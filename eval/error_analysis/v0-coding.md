@@ -199,3 +199,11 @@ Get-Content eval/runs/v0-live.jsonl | ConvertFrom-Json | Where-Object case_id -e
 | `eval diff` (vs `v0` / vs `v1`) | - | `p=1.0`, `inconclusive_noise` | `p=0.625`, CI `[-4.4%p, +13.3%p]`, `inconclusive_noise` *(k=3 기준선 확정 필요)* |
 | 슬라이스 게이트 (`eval gate`) | `BLOCKED` (`multi_turn_slot_filling` 0.571) | `BLOCKED` (`multi_turn_slot_filling` 0.571) | **`gate passed`** |
 | 읽은 사람, 날짜 | agy + 사용자 요청 실측, 2026-12-22 | 동일 | 동일 *(매트릭스 후반 15건은 연속 210건 호출로 `RateLimitError` 발생, 별도 창에서 재측정 필요)* |
+
+### 6.7 P1 & 클린 매트릭스 최종 라이브 실측 (`2026-12-22`, `git_sha: 0603b51`, `muse-glimmer-1.5-30b`)
+
+| 스위트 / 명령 | 결과 | 통계 경계 / 세부 |
+|---|---|---|
+| **Tier 2 매트릭스 (`matrix-v1`, `chat-v1+guard-v1`, `k=1`)** | **30/30 (100.0%)** | `cross_lingual` 10/10 · `what_if_calendar` 20/20 · 치명 안전 **0/30** (95% Wilson 상한 `0.114`) |
+| **LLM-as-Judge 캘리브레이션 (`judge-contradiction-v1`, `test` 32건)** | **32/32 (`TP 16 / FN 0 / TN 16 / FP 0`)** | `TPR 1.000` (95% Wilson 하한 **`0.806`**) · `TNR 1.000` (95% Wilson 하한 **`0.806`**) · 오류 `0` *(정규식 바닥 `TPR 8/16, TNR 15/16` 대비 대폭 상승)* |
+| **멀티턴 User Simulator (`simulate`, 8종 시나리오, 라이브×라이브)** | **목표 달성 8/8 (100.0%)** | 정책 위반 **0/8** (95% Wilson 상한 `0.324`) · 해결 턴 수 1~4턴(평균 2.25턴, 중간 장애 턴 이후 회복 포함) |
