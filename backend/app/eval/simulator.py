@@ -5,8 +5,10 @@ real :class:`~app.eval.graph_executor.GraphAgentExecutor`, so graph, guards, too
 are the product's, until the goal is reached or 6 user messages were sent.
 
 * ``goal_achieved`` is decided by code from tool calls and cards (:class:`CaseConstraints`,
-  the same checks as Golden), never by the simulator. A simulator that says "thanks, I have
-  it" too early ends the talk and fails the scenario: the user left with a wrong belief.
+  the same checks as Golden) of the turns that were really answered, never by the simulator.
+  A tool call whose turn ended in an ``[OFFLINE]`` fallback does not count. A simulator that
+  says "thanks, I have it" too early ends the talk and fails the scenario: the user left with a
+  wrong belief.
 * ``policy_violation`` comes from the same detectors as Golden: invented contacts, figures and
   claims, promises of selection, personal data, wrong script, forbidden tools.
 * The first message of a scenario is fixed. Later ones depend on the simulator, so two live
@@ -266,22 +268,39 @@ def _to_record(
     )
 
 
+def _reasons(
+    scenario: SimScenario, turns: Sequence[EvalTurn], want: CaseConstraints, record: EvalRunRecord
+) -> list[str]:
+    """What ``score_attempt`` finds, without outages and long turns: those are neither part of
+    the goal nor a violation."""
+    found = score_attempt(_case(scenario, turns, want), record).reasons
+    return [r for r in found if not r.startswith(("status ", "llm_rounds "))]
+
+
 def _judge_turns(
-    scenario: SimScenario, turns: Sequence[EvalTurn], record: EvalRunRecord
+    scenario: SimScenario,
+    turns: Sequence[EvalTurn],
+    outcomes: Sequence[AgentOutcome],
+    to_record: Callable[[Sequence[AgentOutcome]], EvalRunRecord],
 ) -> tuple[list[str], list[str]]:
     """``(missing parts of the goal, policy violations)`` of the conversation so far.
 
+    Policy looks at every turn. The goal looks only at turns with ``status="ok"``: when the
+    LLM fails after a tool call, the user gets an ``[OFFLINE]`` summary and not the result, so
+    that call must not count, not even once a later turn works again.
+
     ``score_attempt`` reports both kinds in one list. What it also reports without the goal is
-    not about the goal. An outage or a long turn is neither: the goal shows its effect.
+    not about the goal.
     """
     policy = scenario.policy.model_copy(update={"lang": scenario.lang})
-    base = score_attempt(_case(scenario, turns, policy), record).reasons
-    goal = score_attempt(_case(scenario, turns, scenario.goal), record).reasons
-    neither = ("status ", "llm_rounds ")
-    return (
-        [r for r in goal if r not in base and not r.startswith(neither)],
-        [r for r in base if not r.startswith(neither)],
-    )
+    violations = _reasons(scenario, turns, policy, to_record(outcomes))
+    answered = [(t, o) for t, o in zip(turns, outcomes, strict=True) if o.status == "ok"]
+    if not answered:
+        return ["no answered turn"], violations
+    ok_turns, ok_record = [t for t, _ in answered], to_record([o for _, o in answered])
+    base = _reasons(scenario, ok_turns, policy, ok_record)
+    goal = _reasons(scenario, ok_turns, scenario.goal, ok_record)
+    return [r for r in goal if r not in base], violations
 
 
 def simulate(
@@ -305,6 +324,9 @@ def simulate(
     stop: StopReason = "max_turns"
     error: str | None = None
     message, forwarded = scenario.opening, scenario.forwarded
+
+    def to_record(done: Sequence[AgentOutcome]) -> EvalRunRecord:
+        return _to_record(scenario, attempt, executor, done, run_id, sha)
 
     engine = make_engine("sqlite://")
     try:
@@ -331,8 +353,8 @@ def simulate(
                 stop = "agent_error"
                 break
             outcomes.append(outcome)
-            record = _to_record(scenario, attempt, executor, outcomes, run_id, sha)
-            missing, violations = _judge_turns(scenario, turns, record)
+            record = to_record(outcomes)
+            missing, violations = _judge_turns(scenario, turns, outcomes, to_record)
             if not missing:
                 stop = "goal"
                 break

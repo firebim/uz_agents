@@ -4,9 +4,10 @@ One JSONL file per combination, made by the normal runner, then one report over 
 As everywhere in the harness, generation and scoring are apart (REQ-070-6): the report can be
 built again from the files without an LLM.
 
-Every combination is compared with the first one through ``eval diff``. The table shows raw
-numbers, but only the ``verdict`` column may be quoted as an improvement (DT-070-13~15). With
-several combinations there are several tests, and the p-values are not corrected for that.
+Every combination is compared with the service settings (:data:`SERVICE_CELL`) through
+``eval diff``. The table shows raw numbers, but only the ``verdict`` column may be quoted as an
+improvement (DT-070-13~15). With several combinations there are several tests, and the p-values
+are not corrected for that.
 
 Thinking needs ``max_tokens >= 4096`` or the answer can come back empty. ``ChatOptions``
 refuses less, and the whole grid is built before the first call so that it fails early.
@@ -41,6 +42,7 @@ __all__ = [
     "TEMPERATURES",
     "THINKING",
     "SweepCell",
+    "SERVICE_CELL",
     "CellResult",
     "DatasetSweep",
     "SweepReport",
@@ -67,18 +69,24 @@ class SweepCell:
         return f"t{self.options.temperature:g}-{mode}"
 
 
+SERVICE_CELL = SweepCell(ChatOptions())
+"""What the product runs with (temperature 0.7, no thinking). Always the baseline: the question
+is whether to change *these* settings."""
+
+
 def build_grid(
     temperatures: Sequence[float] = TEMPERATURES,
     thinking: Sequence[bool] = THINKING,
     *,
     thinking_max_tokens: int = THINKING_MIN_TOKENS,
 ) -> list[SweepCell]:
-    """All combinations, the baseline first. ``ValueError`` when thinking gets too few tokens.
+    """The service settings as the baseline, then all combinations. ``ValueError`` when
+    thinking gets too few tokens.
 
     Without thinking the limits stay those of the service (one per kind of call)."""
     if any(not 0 <= t <= 2 for t in temperatures):
         raise ValueError("temperature must be between 0 and 2")
-    cells = [
+    grid = [
         SweepCell(
             ChatOptions(
                 temperature=t,
@@ -89,6 +97,7 @@ def build_grid(
         for think in thinking
         for t in temperatures
     ]
+    cells = [SERVICE_CELL, *(c for c in grid if c != SERVICE_CELL)]
     if len({c.label for c in cells}) != len(cells) or len(cells) < 2:
         raise ValueError("a sweep needs at least 2 different combinations")
     return cells
@@ -208,9 +217,12 @@ def sweep_report(
         suffix = sampling_suffix(cell.options)
         if any(not r.prompt_version.endswith(suffix) for r in records):
             raise ValueError(f"{cell.label}: the records were made with other sampling")
+        # The service settings have no suffix, so the rest of the version must match as well.
         keys[cell.label] = {
-            (r.dataset_version, r.case_id, r.attempt, r.model, r.git_sha) for r in records
-        }
+            (r.dataset_version, r.case_id, r.attempt, r.model, r.git_sha,
+             r.prompt_version.removesuffix(suffix))
+            for r in records
+        }  # fmt: skip
     baseline = cells[0].label
     if not keys[baseline]:
         raise ValueError("the runs are empty")

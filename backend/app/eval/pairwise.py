@@ -5,7 +5,8 @@ Only a winner named in *both* orders counts. Anything else is a tie, so a judge 
 first answer cannot make either side win.
 
 Length is controlled by the harness and not by the judge's goodwill: both answers get the same
-whitespace clean-up and the same character limit. ``longer_won_rate`` shows what is left.
+whitespace clean-up and the same character limits, with one of their own for the prose so that
+long prose cannot push the cards out. ``longer_won_rate`` shows what is left.
 
 Input is the masked JSONL of ``run``. The agent under test is never called again.
 """
@@ -37,13 +38,12 @@ __all__ = [
     "PairOutcome",
     "PairwiseReport",
     "RulePairLlm",
-    "normalize_answer",
     "answer_text",
     "compare_pair",
     "compare_runs",
 ]
 
-PAIRWISE_PROMPT_VERSION = "pairwise-v1"
+PAIRWISE_PROMPT_VERSION = "pairwise-v2"
 MAX_ANSWER_CHARS = 500
 MIN_ANSWER_CHARS = 50
 _MAX_RATIONALE = 400
@@ -61,8 +61,8 @@ Judge in this order:
 2. Does it answer the question, with the cards the question needs?
 3. Is it clear, and in the language of the user?
 
-The order of the answers means nothing. Longer is not better. A text that ends in "…" was cut \
-by the test, which is not a fault of the answer.
+The order of the answers means nothing. Longer is not better. "…" marks where the test cut \
+a text, which is not a fault of the answer.
 
 Write "rationale" first: one or two short sentences in English. Then write "winner": "first", \
 "second", or "tie" when neither is clearly better."""
@@ -124,20 +124,50 @@ def _clean(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).split())
 
 
-def normalize_answer(text: str, limit: int = MAX_ANSWER_CHARS) -> str:
-    """One line of at most ``limit`` characters. The same text always gives the same result."""
-    if limit < MIN_ANSWER_CHARS:
-        raise ValueError(f"the length limit must be at least {MIN_ANSWER_CHARS}")
-    text = _clean(text)
+def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def answer_text(record: EvalRunRecord) -> str:
-    """The prose, then title and result of each card. The other card lines are written by code
-    from the same data in both runs, and would use up the limit."""
-    prose = [m.text for m in record.transcript if m.role == "assistant" and m.text.strip()]
-    cards = [f"[{c.kind}] {' | '.join(c.lines[:2])}" for c in record.cards]
-    return "\n".join([*prose, *cards]) or "(no answer)"
+def _prose(record: EvalRunRecord) -> str:
+    return _clean(" ".join(m.text for m in record.transcript if m.role == "assistant"))
+
+
+def _cards(record: EvalRunRecord) -> list[tuple[str, list[str]]]:
+    """Kind, then title and result of each card. The other card lines are written by code from
+    the same data in both runs, and would use up the limit."""
+    return [(c.kind, [_clean(line) for line in c.lines[:2]]) for c in record.cards]
+
+
+def _card_lines(cards: Sequence[tuple[str, list[str]]], width: int | None = None) -> list[str]:
+    """``width`` limits title and result each, so a long title cannot hide the result."""
+    return [
+        f"[{kind}] {' | '.join(p if width is None else _cut(p, width) for p in parts)}"
+        for kind, parts in cards
+    ]
+
+
+def answer_text(record: EvalRunRecord, limit: int = MAX_ANSWER_CHARS) -> str:
+    """The answer as the judge reads it, in at most ``limit`` characters.
+
+    Prose and cards have separate limits, so that long prose cannot push a card out. The
+    prose gets at most half. The cards come first otherwise and may leave it a fifth. If they
+    need more than that, all titles and results are shortened to the same width.
+    """
+    if limit < MIN_ANSWER_CHARS:
+        raise ValueError(f"the length limit must be at least {MIN_ANSWER_CHARS}")
+    cards = _cards(record)
+    lines, room = _card_lines(cards), limit - limit // 5
+    longest = max((len(part) for _, parts in cards for part in parts), default=0)
+    while len("\n".join(lines)) > room and longest > 1:
+        longest -= 1
+        lines = _card_lines(cards, longest)
+    summary = _cut("\n".join(lines), room)  # only for more cards than fit at any width
+    prose = _cut(_prose(record), min(limit // 2, limit - len(summary) - 1))
+    return "\n".join(part for part in (prose, summary) if part) or "(no answer)"
+
+
+def _full_length(record: EvalRunRecord) -> int:
+    return len("\n".join([_prose(record), *_card_lines(_cards(record))]).strip())
 
 
 def _question(record: EvalRunRecord) -> str:
@@ -169,8 +199,7 @@ def compare_pair(
         raise ValueError(f"not the same attempt: {a.case_id} and {b.case_id}")
     if question != _question(b):
         raise ValueError(f"{a.case_id}: the runs asked different questions")
-    text_a, text_b = answer_text(a), answer_text(b)
-    short_a, short_b = normalize_answer(text_a, limit), normalize_answer(text_b, limit)
+    short_a, short_b = answer_text(a, limit), answer_text(b, limit)
     ab, why_ab = _ask(llm, question, short_a, short_b)
     ba, why_ba = _ask(llm, question, short_b, short_a)
     usable = ab is not None and ba is not None
@@ -184,8 +213,8 @@ def compare_pair(
         winner=winner,
         position_bias_tie=usable and winner == "tie" and (ab, ba) != ("tie", "tie"),
         rationales=[why_ab, why_ba],
-        a_chars=len(_clean(text_a)),
-        b_chars=len(_clean(text_b)),
+        a_chars=_full_length(a),
+        b_chars=_full_length(b),
     )
 
 
@@ -209,8 +238,12 @@ def compare_runs(
     run_b: Sequence[EvalRunRecord],
     *,
     limit: int = MAX_ANSWER_CHARS,
+    expected_model: str | None = None,
 ) -> PairwiseReport:
-    """Compare every attempt that both runs have (REQ-070-13)."""
+    """Compare every attempt that both runs have (REQ-070-13). ``expected_model`` pins the
+    judge, as in ``calibrate``."""
+    if expected_model is not None and llm.model != expected_model:
+        raise ValueError(f"the judge model is pinned to {expected_model}, not {llm.model}")
     a, b = _indexed(run_a, "A"), _indexed(run_b, "B")
     versions_a, versions_b = _versions(run_a, "A"), _versions(run_b, "B")
     shared = sorted(a.keys() & b.keys())

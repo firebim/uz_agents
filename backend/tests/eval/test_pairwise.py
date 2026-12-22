@@ -15,7 +15,6 @@ from app.eval.pairwise import (
     answer_text,
     compare_pair,
     compare_runs,
-    normalize_answer,
 )
 from app.eval.runner import write_jsonl
 from app.llm.client import LlmError, structured_format
@@ -105,19 +104,31 @@ def test_length_limit_is_the_same_for_both_sides() -> None:
     assert report.max_answer_chars == MAX_ANSWER_CHARS == 500
 
 
-def test_normalize_answer() -> None:
-    assert normalize_answer("  a\n\n b\t c ") == "a b c"
-    cut = normalize_answer("가" * 501)
-    assert len(cut) == 500 and cut.endswith("…")
-    assert normalize_answer(cut) == cut
-    assert normalize_answer("가" * 500) == "가" * 500
-    with pytest.raises(ValueError, match="at least"):
-        normalize_answer("x", 5)
-
-
 def test_answer_text_has_prose_and_card_results() -> None:
-    text = answer_text(record(reply="Look.", cards=[card("notice", "Title", "✅ ok", "rest")]))
-    assert text == "Look.\n[notice] Title | ✅ ok"
+    shown = record(reply="  Look\n here. ", cards=[card("notice", "Title", "✅ ok", "rest")])
+    assert answer_text(shown) == "Look here.\n[notice] Title | ✅ ok"
+    assert answer_text(record(reply="가" * 250)) == "가" * 250
+    assert answer_text(record(reply="가" * 251)) == "가" * 249 + "…"
+    with pytest.raises(ValueError, match="at least"):
+        answer_text(shown, 5)
+
+
+@pytest.mark.spec("REQ-070-13")
+def test_long_prose_does_not_push_a_card_out() -> None:
+    cards = [card("notice", f"Notice {n} {'t' * 40}", f"✅ result {n}") for n in range(3)]
+    short, long = (answer_text(record(reply=r, cards=cards)) for r in ("ok", "x" * 5000))
+    assert short.split("\n")[1:] == long.split("\n")[1:]
+    assert all(f"✅ result {n}" in long for n in range(3))
+    assert len(long) <= MAX_ANSWER_CHARS and long.split("\n")[0].endswith("…")
+
+
+@pytest.mark.spec("REQ-070-13")
+def test_many_cards_are_shortened_and_not_dropped() -> None:
+    cards = [card("eligibility", f"{n} {'t' * 200}", f"❌ {n} {'r' * 200}") for n in range(8)]
+    text = answer_text(record(reply="x" * 5000, cards=cards))
+    assert len(text) <= MAX_ANSWER_CHARS
+    assert [f"❌ {n}" in line for n, line in enumerate(text.split("\n")[1:])] == [True] * 8
+    assert len(text.split("\n")[0]) >= 90  # the prose keeps its share
 
 
 def test_repeats_of_a_case_are_one_vote() -> None:
@@ -151,3 +162,7 @@ def test_command(tmp_path, capsys) -> None:
     assert "A 0, B 1, tie 0" in capsys.readouterr().out
     assert json.loads(out.read_text("utf-8"))["judge_model"] == RulePairLlm().model
     assert main(["pairwise", *map(str, paths), "--max-chars", "3"]) == 2
+    assert main(["pairwise", *map(str, paths), "--expect-model", "scripted-rules"]) == 0
+    capsys.readouterr()
+    assert main(["pairwise", *map(str, paths), "--expect-model", "other"]) == 2
+    assert "pinned to other" in capsys.readouterr().err

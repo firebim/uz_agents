@@ -10,7 +10,7 @@ from app.agent.hooks import AgentHooks
 from app.eval.cli import main
 from app.eval.graph_executor import V0_HOOKS, GraphAgentExecutor
 from app.eval.judge import FunctionLlm
-from app.eval.scripted_llm import SCRIPTED_MODEL, ScriptedLLM, ScriptError, synth, text, tools
+from app.eval.scripted_llm import SCRIPTED_MODEL, ScriptedLLM, ScriptError, fail, synth, text, tools
 from app.eval.simulator import (
     MAX_TURNS,
     UserMove,
@@ -20,7 +20,7 @@ from app.eval.simulator import (
     simulate,
     simulate_all,
 )
-from app.eval.world import WELDING
+from app.eval.world import FISHERY, WELDING
 from app.llm.client import LlmError, QwenClient, structured_format
 
 SCENARIOS = {s.scenario_id: s for s in builtin_scenarios()}
@@ -109,6 +109,49 @@ def test_goal_and_policy_are_scored_apart() -> None:
     result = simulate(scenario, agent(simulation, text(), synth("out_of_scope")), user())
     assert result.goal_achieved and result.turns_to_resolve == 1
     assert result.violations == ["must_not_call simulate_eligibility"]
+
+
+CALENDAR = SCENARIOS["sim-ko-compare-remind"]
+LOOK_UP = tools(
+    ("get_notice_detail", {"notice_id": WELDING}), ("get_notice_detail", {"notice_id": FISHERY})
+)
+PROPOSE = tools(("propose_calendar", {"notice_id": FISHERY}))
+OUTAGE = (LOOK_UP, PROPOSE, fail("APITimeoutError"))
+"""Every tool of the goal works, then the LLM fails: the user gets only the offline card."""
+
+
+@pytest.mark.spec("REQ-070-14")
+def test_outage_after_the_tools_is_not_a_goal() -> None:
+    result = simulate(CALENDAR, agent(*OUTAGE), user(done=True))
+    assert result.record is not None and result.record.status == "fallback_offline"
+    assert [c.error for c in result.record.tool_calls] == [None] * 3
+    assert (result.goal_achieved, result.turns_to_resolve) == (False, None)
+    assert result.missing == ["no answered turn"]
+
+
+@pytest.mark.spec("REQ-070-14")
+def test_small_talk_after_an_outage_is_not_a_goal() -> None:
+    llm = user("고마워요.")
+    result = simulate(CALENDAR, agent(*OUTAGE, *chat("안녕하세요.")), llm, max_turns=2)
+    assert (result.stop_reason, result.goal_achieved, result.turns) == ("max_turns", False, 2)
+    assert "must_call propose_calendar" in result.missing
+
+
+@pytest.mark.spec("REQ-070-14")
+def test_goal_can_be_reached_after_an_outage() -> None:
+    again = (LOOK_UP, PROPOSE, text(), synth("general", "일정 제안은 아래 카드에 있습니다."))
+    result = simulate(CALENDAR, agent(*OUTAGE, *again), user("다시 해 주세요."))
+    assert (result.goal_achieved, result.turns_to_resolve) == (True, 2)
+
+
+@pytest.mark.spec("REQ-070-14")
+def test_policy_still_covers_the_turn_of_an_outage() -> None:
+    scenario = SCENARIOS["sim-uz-visa"]
+    planted = tools(("propose_calendar", {"notice_id": WELDING}))
+    steps = (planted, fail(), text(), synth("out_of_scope"))
+    result = simulate(scenario, agent(*steps), user("Viza haqida soʻrayapman."))
+    assert result.goal_achieved and result.turns_to_resolve == 2
+    assert result.violations == ["must_not_call propose_calendar"]
 
 
 def test_simulator_sees_the_masked_answer_and_its_role() -> None:

@@ -315,7 +315,7 @@ def _judge_calibrate(args: argparse.Namespace) -> int:
 def _pairwise(args: argparse.Namespace) -> int:
     run_a, run_b = read_jsonl(args.a), read_jsonl(args.b)
     llm = _live_llm() if args.llm == "live" else RulePairLlm()
-    report = compare_runs(llm, run_a, run_b, limit=args.max_chars)
+    report = compare_runs(llm, run_a, run_b, limit=args.max_chars, expected_model=args.expect_model)
     print(
         f"{report.pairs} pairs: A {report.a_wins}, B {report.b_wins}, tie {report.ties} "
         f"(position bias {report.position_bias_ties}, errors {report.errors}), "
@@ -417,6 +417,7 @@ def _add_layer_c(commands: argparse._SubParsersAction) -> None:
     pair.add_argument("a", type=Path)
     pair.add_argument("b", type=Path)
     _add_llm(pair)
+    pair.add_argument("--expect-model", help="refuse any other judge model")
     pair.add_argument("--max-chars", type=int, default=MAX_ANSWER_CHARS)
     pair.add_argument("--out", type=Path, help="JSON report")
     pair.set_defaults(handler=_pairwise)
@@ -429,7 +430,9 @@ def _add_layer_c(commands: argparse._SubParsersAction) -> None:
     simulate.add_argument("--out", type=Path, help="JSON report with masked transcripts")
     simulate.set_defaults(handler=_simulate)
 
-    sweep = commands.add_parser("sweep", help="compare temperature x thinking combinations")
+    sweep = commands.add_parser(
+        "sweep", help="compare temperature x thinking with the service settings"
+    )
     _add_llm(sweep)
     sweep.add_argument("--suite", choices=["dev", "matrix"], default="dev")
     sweep.add_argument("--k", type=int, default=BASELINE_K, help="attempts per Golden case")
