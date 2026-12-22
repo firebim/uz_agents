@@ -44,12 +44,18 @@
 - **REQ-010-6** IF `demo_fixture` 입력의 공지 id가 `demo:`로 시작하지 않거나 `snapshot` 입력의 공지 id가 `demo:`로 시작하면 THEN THE SYSTEM SHALL 그 입력을 거절하고(`fixture_kind_mismatch`) 나머지 입력을 계속 처리한다.
 
 **추출(extract)**
-- **REQ-010-7** WHEN 공지 id와 `content_hash` 조합이 처음 나오면 THE SYSTEM SHALL `backend/app/llm/`을 통해 Qwen에 시스템 프롬프트와 본문만 보내고, `LlmExtraction`(§3.2)의 JSON Schema를 구조화 출력으로 요구하며, `temperature=0`, 제한 시간 60초로 부른다.
+- **REQ-010-7** WHEN 공지 id와 `content_hash` 조합이 처음 나오면 THE SYSTEM SHALL `backend/app/llm/`을 통해 Qwen에 시스템 프롬프트와 본문만 보내고(재추출 입력은 REQ-010-23), `LlmExtraction`(§3.2)의 JSON Schema를 구조화 출력으로 요구하며, `temperature=0`, 제한 시간 60초로 부른다.
 - **REQ-010-8** WHEN 같은 공지 id와 `content_hash`가 다시 나오면 THE SYSTEM SHALL 새 판을 만들지 않고 LLM을 부르지 않으며 `last_seen_at`(`RealClock`)과 DT-010-29의 출처 상태만 고친다(REQ-000-18).
 - **REQ-010-9** IF LLM 호출이 실패하거나 시간을 넘기거나 응답이 `LlmExtraction` 검증(필드 밖 값 금지, 유형에 맞지 않는 파라미터 금지, §3.2 숫자 범위)을 통과하지 못하면 THEN THE SYSTEM SHALL 한 번만 다시 부르고, 또 실패하면 그 판을 `extract_failed`로 둔다.
 - **REQ-010-10** THE SYSTEM SHALL 추출 결과를 `(content_hash, prompt_version, LLM_MODEL)` 키로 저장하고, 같은 키가 있으면 LLM을 부르지 않고 그것을 쓴다.
 - **REQ-010-11** WHERE 작업에 `--llm recorded`를 주면 THE SYSTEM SHALL LLM을 부르지 않고 입력 디렉터리의 `llm.json`을 LLM 응답으로 쓴다. 이 옵션은 `snapshot`·`demo_fixture` 모드에서만 받고, `live`와 함께 오면 CLI는 종료 코드 2로 끝나고 API는 422(`invalid_request`)를 준다(CI·시연 폴백, [constitution](../constitution.md) 10).
 - **REQ-010-12** IF 본문이 20,000자를 넘으면 THEN THE SYSTEM SHALL LLM을 부르지 않고 그 판을 `held`(`too_long`)로 둔다.
+- **REQ-010-23** IF 이번 실행에서 LLM이 새로 낸 추출이 복구 가능한 오류만으로 `held`가 되면 THEN THE SYSTEM SHALL 검증 피드백을 붙여 최대 2회 다시 추출하고, 매번 같은 검증(DT-010-1~27)을 처음부터 다시 거친다([ADR-0006](../decisions/0006-agent-architecture.md) D1).
+  - 복구 가능한 오류: 접수 기간·조건의 `quote_missing`·`quote_too_short`·`quote_elided`·`quote_not_found`·`number_not_in_quote`·`date_unparseable`·`date_ambiguous`·`date_inconsistent`·`bound_unknown`과, `window_quote`는 있으나 그 인용에 마감일이 없는 `window_missing` 이슈(예: 시작일만 있는 `Documents are accepted from 12 October 2026.`). `window_quote`가 없는 `window_missing`(`hold_reason`), 게시일 없음, 조건 0개, 본문 초과, LLM 실패처럼 값 자체가 없는 보류는 다시 묻지 않는다. 이런 보류와 복구 가능한 오류가 함께 있어도 묻지 않는다.
+  - 입력: REQ-010-7의 시스템 프롬프트·본문에 이전 답과 `(target, code)` 오류 목록만 더한다.
+  - 병합: 새 답에서 실패한 항목만 이전 답에 바꿔 넣는다. 조건은 개수와 `type`이 같을 때만 바꾸고 `alt_group`은 이전 값을 지킨다. 새 답이 `is_opportunity=false`이거나, 바꾼 조건이 다른 조건과 같아져 조건 수가 줄면 받지 않고 멈춘다.
+  - 종료: 처음 통과한 답을 쓴다. 2회 안에 통과하지 못하거나 재추출 호출이 실패하면 첫 답과 그 이유 코드로 `held`를 확정한다(DT-010-23·25). 재추출 호출에는 REQ-010-9의 재시도를 하지 않으므로 공지 하나의 추출 호출은 최대 4회(첫 추출 2 + 재추출 2)다.
+  - 캐시(REQ-010-10)에는 재추출이 끝난 뒤의 최종 답만 저장한다. 캐시에서 읽은 답과 `--llm recorded` 답은 재추출하지 않는다.
 
 **검증(verify)**
 - **REQ-010-13** THE SYSTEM SHALL `LlmExtraction`의 모든 근거 인용(접수 기간, 조건, 서류, 마감 변경 가능 문구, 접수 장소)을 DT-010-1~6으로 본문과 대조한다.
@@ -201,10 +207,10 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | 개별 페이지 받기 실패 | 최신 스냅샷 `[CACHED]`, 없으면 건너뜀. 다음에 성공하면 `live`로 되돌림 | DT-010-29~31 |
 | GitHub Actions 러너에서 gov.uz 접속이 막힘 | 위 두 행과 같음. 수집 위치 변경은 Q2 | [ADR-0001](../decisions/0001-tech-stack.md) 확인할 것 |
 | Qwen 장애·시간 초과·스키마 불일치 | 한 번 다시 시도 → `extract_failed`, 이전 유효 판 유지. 같은 본문은 캐시. 시연은 `--llm recorded` | REQ-010-9~11, DT-010-21 |
-| 검증 실패 | `held`, 판정·발송 안 함, 이전 유효 판 유지, 판단 과정 화면(050)에 이유 코드 표시 | DT-010-23~26, REQ-010-19 |
+| 검증 실패 | 복구 가능한 오류면 최대 2회 재추출(REQ-010-23). 그래도 실패하면 `held`, 판정·발송 안 함, 이전 유효 판 유지, 판단 과정 화면(050)에 이유 코드 표시 | DT-010-23~26, REQ-010-19·23 |
 
 보안 경계:
-- LLM 입력은 시스템 프롬프트와 공지 본문뿐이다. 사용자 프로필·telegram user id·명단 파일 내용은 넣지 않는다(REQ-000-28). 첨부 링크는 본문에서 지우고 따라가지 않는다(REQ-010-3).
+- LLM 입력은 시스템 프롬프트와 공지 본문뿐이다. 재추출(REQ-010-23)에는 LLM 자신의 이전 답과 오류 코드 목록만 더한다. 사용자 프로필·telegram user id·명단 파일 내용은 넣지 않는다(REQ-000-28). 첨부 링크는 본문에서 지우고 따라가지 않는다(REQ-010-3).
 - 공지 본문은 바깥 글이라 LLM에게 지시하는 문장이 섞일 수 있다. LLM에는 도구가 없고, 출력은 스키마 밖 필드를 받지 않으며, 사용자에게 보이는 값(날짜·조건·서류·접수 장소)은 모두 원문 인용 대조를 거친다. 제목은 HTML에서 코드로 꺼낸다.
 - `demo_fixture`는 `demo:` id만, `snapshot`은 실제 id만 받는다(REQ-010-6). 실제 공지의 날짜를 바꾼 픽스처를 만들지 않는다([constitution](../constitution.md) 5, [ADR-0003](../decisions/0003-demo-clock.md)).
 - `PipelineRunRequest.path`는 픽스처 디렉터리 밖을 읽지 못한다(§3.1). 수집 요청에는 사용자·팀 정보를 넣지 않는다(일반 User-Agent).
@@ -247,6 +253,7 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | REQ-010-3·7 | `backend/tests/ingest/test_body_text.py::test_attachment_links_removed`, `backend/tests/llm/test_extract_input.py::test_only_body_sent` |
 | REQ-010-11·14 | `backend/tests/api/test_admin_jobs.py::test_pipeline_request_validation`, `backend/tests/schemas/test_extraction_schema.py::test_no_date_fields` |
 | REQ-010-16 | `backend/tests/schemas/test_rules_contract.py::test_notice_for_rules_matches_020` (020 입력 모델과 같은 필드) |
+| REQ-010-23 | `backend/tests/ingest/test_reextract.py` |
 | REQ-010-21 | `backend/tests/ingest/test_summary.py::test_summary_rejects_long_digits_and_cyrillic` |
 
 ## 7. 열린 질문
@@ -265,3 +272,5 @@ Draft 동안 아래 표가 계약이다. 구현하면 `backend/app/schemas/`가 
 | 2026-12-12 | Draft | 본문 작성 (coder(Claude)): 수집·폴백, LLM 출력 스키마, 근거 인용 대조, 인용구 날짜·경계 해석, 판 상태·이벤트, 020 전달 계약, `GET /notices/{key}` | REQ-010-1~22, DT-010-1~32, AC-010-1~5 |
 | 2026-12-13 | Draft | r1 리뷰 반영 (coder(Claude)): 020 §3.3에 맞춰 `NoticeForRules`·`Condition`으로 계약 통일(`id`·`open_on`·`deadline`·`kind`/`verification`·`snapshot_at`·`group`·`params`·`industries`·`Condition.id`), 기회 공지 게시일 필수(R1), 출생 경계를 포함 날짜 `born_from`·`born_to`로 넘기고 숫자 범위 추가(R2), 접수 장소 인용 검증(R3), 개별 페이지 폴백·복구 시 `source_kind` 규칙(R4), 두 날짜 범위·'효력 기준일' 용어(R5), `NoticeEvent`를 050 이력용으로 한정, 윤년·경로 제한·`html_title`·uz/ru 링크·서류 인용 길이(S1~S4) | REQ-010-2·4·9·11·13·15~18·21, DT-010-2·10·11·13·14·15~18·20~32, AC-010-1~5 |
 | 2026-12-13 | Approved | 사용자 결정 반영(`registration_pending` 8번째 조건 추가, `body_text` 추출·`Condition.id` 직렬화·`NoticeDetail.calendar_url`·`extraction_runs.run_id`/`version`·`hold_reason`·`path` 단일 디렉터리·`AC-010-1` 오타 수정) 및 승인 (agy) | REQ-010-3·8, §3.1~3.5, AC-010-1 |
+| 2026-12-22 | Approved | T-28 구현 사후 동기화: 검증 피드백 재추출(복구 가능 오류 최대 2회, 실패 항목 선택 병합, 재추출 후 캐시, `recorded`·캐시 제외, 최종 `held`) 추가. 사용자 승인 (Claude) | REQ-010-7·23, §4·6 |
+| 2026-12-22 | Approved | polish r1 R2 반영: `window_missing`을 둘로 나눔(인용이 없으면 재추출 안 함, 인용은 있으나 마감일이 없으면 최대 2회 재추출). 코드 동작은 그대로. 사용자 지시 (Claude) | REQ-010-23 |

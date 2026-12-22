@@ -1,4 +1,4 @@
-"""Bounded re-extraction with verification feedback (T-28, ADR-0006 D1; 010 DT-010-20~27)."""
+"""Bounded re-extraction with verification feedback (T-28, ADR-0006 D1; 010 REQ-010-23)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ from typing import Any
 import httpx
 import pytest
 
-from app.ingest.body_text import parse_govuz_page
+from app.ingest.body_text import content_hash, parse_govuz_page
 from app.ingest.collect import REEXTRACT_MAX_RETRIES, VerifiedExtraction, verify_with_feedback
+from app.ingest.store import create_notice_tables
 from app.ingest.verify import verify_version
 from app.llm.client import LlmError, QwenClient, RecordedLlm, can_reextract
 from app.llm.prompts import EXTRACTION_SYSTEM_PROMPT
@@ -20,6 +21,7 @@ from tests.jobs.test_pipeline import ID, World
 
 BODY = parse_govuz_page(page_html("231352")).body_text
 PUBLISHED = dt.date(2026, 10, 8)
+OPEN_ONLY = "Documents are accepted from 12 October 2026."
 BAD_QUOTE = "this sentence is not in the announcement"
 
 
@@ -44,12 +46,13 @@ class Repairer:
 
     model = "qwen-test"
 
-    def __init__(self, *answers: LlmExtraction | LlmError) -> None:
+    def __init__(self, *answers: LlmExtraction | LlmError, body: str = BODY) -> None:
+        self.body = body
         self.answers = list(answers)
         self.asked: list[tuple[LlmExtraction, list[tuple[str, str]]]] = []
 
     def reextract(self, body_text: str, previous: LlmExtraction, issues: Any) -> LlmExtraction:
-        assert body_text == BODY
+        assert body_text == self.body
         self.asked.append((previous, list(issues)))
         answer = self.answers.pop(0)
         if isinstance(answer, LlmError):
@@ -73,6 +76,7 @@ def assert_held_as_before(done: VerifiedExtraction, first: LlmExtraction) -> Non
     assert done.result == plain(first) and done.result.verification == "held"
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("DT-010-27")
 def test_a_passing_answer_is_not_asked_again() -> None:
     llm = Repairer()
@@ -80,6 +84,7 @@ def test_a_passing_answer_is_not_asked_again() -> None:
     assert done.result.passed and done.retries == 0 and llm.asked == []
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("DT-010-25")
 @pytest.mark.parametrize(
     ("first", "issue"),
@@ -101,6 +106,27 @@ def test_first_repair_that_passes_is_taken(first: LlmExtraction, issue: tuple[st
     assert llm.asked == [(first, [issue])]  # the failed checks and nothing else
 
 
+@pytest.mark.spec("REQ-010-23")
+@pytest.mark.spec("DT-010-23")
+@pytest.mark.parametrize("repairs", [[GOOD], [None, GOOD], [None, None]])
+def test_a_window_quote_without_a_deadline_is_asked_again(repairs: list[Any]) -> None:
+    """``window_missing`` as an issue: there is a quote, but it only says when it opens. Without
+    any quote it is a ``hold_reason`` and is not asked again (see below)."""
+    body = f"{BODY}\n{OPEN_ONLY}"
+    first = extraction(window_quote=OPEN_ONLY)
+    llm = Repairer(*[answer or first for answer in repairs], GOOD, body=body)
+    done = run(llm, first, body_text=body)
+    assert [issues for _, issues in llm.asked] == [[("window", "window_missing")]] * len(repairs)
+    assert done.retries == len(repairs) <= REEXTRACT_MAX_RETRIES
+    if repairs[-1] is GOOD:
+        assert done.repaired and done.extraction == GOOD and done.result.passed
+    else:
+        assert not done.repaired and done.extraction == first
+        assert done.result == plain(first, body_text=body)
+        assert done.result.verification == "held" and done.result.hold_reason is None
+
+
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("DT-010-25")
 def test_progress_is_kept_between_retries() -> None:
     first = extraction(window_quote=BAD_QUOTE, conditions=conditions(0, evidence_quote=BAD_QUOTE))
@@ -113,6 +139,7 @@ def test_progress_is_kept_between_retries() -> None:
     ]
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("DT-010-25")
 @pytest.mark.parametrize("max_retries", [0, 1, 2])
 def test_held_after_the_last_retry(max_retries: int) -> None:
@@ -122,6 +149,7 @@ def test_held_after_the_last_retry(max_retries: int) -> None:
     assert_held_as_before(done, BAD_CONDITION)
 
 
+@pytest.mark.spec("REQ-010-23")
 def test_the_limit_is_hard() -> None:
     llm = Repairer(*[BAD_CONDITION] * 5)
     assert run(llm, BAD_CONDITION).retries == REEXTRACT_MAX_RETRIES == 2
@@ -130,6 +158,7 @@ def test_the_limit_is_hard() -> None:
             run(llm, BAD_CONDITION, max_retries=bad)
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.parametrize(
     ("first", "kw"),
     [
@@ -137,6 +166,11 @@ def test_the_limit_is_hard() -> None:
         pytest.param(None, {"outcome": "llm_failed"}, marks=pytest.mark.spec("DT-010-21")),
         pytest.param(extraction(is_opportunity=False), {}, marks=pytest.mark.spec("DT-010-22")),
         pytest.param(extraction(window_quote=None), {}, marks=pytest.mark.spec("DT-010-23")),
+        pytest.param(  # the condition could be repaired, the missing window cannot
+            extraction(window_quote=None, conditions=conditions(0, evidence_quote=BAD_QUOTE)),
+            {},
+            marks=pytest.mark.spec("DT-010-23"),
+        ),
         pytest.param(extraction(conditions=[]), {}, marks=pytest.mark.spec("DT-010-24")),
         pytest.param(BAD_CONDITION, {"published_on": None}, marks=pytest.mark.spec("DT-010-26")),
     ],
@@ -148,6 +182,7 @@ def test_what_a_better_quote_cannot_fix_is_not_retried(first: Any, kw: dict[str,
     assert done.extraction == first and done.result == plain(first, **kw)
 
 
+@pytest.mark.spec("REQ-010-23")
 def test_a_failed_call_ends_the_loop() -> None:
     llm = Repairer(LlmError("APITimeoutError"), GOOD)
     done = run(llm, BAD_CONDITION)
@@ -155,6 +190,7 @@ def test_a_failed_call_ends_the_loop() -> None:
     assert_held_as_before(done, BAD_CONDITION)
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.parametrize(
     "answer",
     [
@@ -169,6 +205,17 @@ def test_the_llm_cannot_pass_by_dropping_a_condition(answer: LlmExtraction) -> N
     assert_held_as_before(run(llm, BAD_CONDITION), BAD_CONDITION)
 
 
+@pytest.mark.spec("REQ-010-23")
+def test_a_repair_into_a_copy_of_the_same_type_is_refused() -> None:
+    """The two would become one condition, so one requirement would be lost."""
+    good = conditions()
+    first = extraction(conditions=[*conditions(0, evidence_quote=BAD_QUOTE), good[0]])
+    done = run(Repairer(extraction(conditions=[*good, good[0]])), first)
+    assert done.retries == 1
+    assert_held_as_before(done, first)
+
+
+@pytest.mark.spec("REQ-010-23")
 def test_only_failed_items_are_replaced() -> None:
     """An ``alt_group`` or a passed item that the LLM changes on the side is ignored."""
     items = conditions(0, alt_group="any")
@@ -179,13 +226,14 @@ def test_only_failed_items_are_replaced() -> None:
     assert [c.group for c in done.result.conditions] == [1, 2, 3]
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("REQ-010-11")
 def test_clients_without_reextract_only_verify(tmp_path: Any) -> None:
     assert not can_reextract(RecordedLlm(tmp_path)) and not can_reextract(FakeLlm())
     assert_held_as_before(run(None, BAD_CONDITION), BAD_CONDITION)
 
 
-@pytest.mark.spec("REQ-010-7")
+@pytest.mark.spec("REQ-010-23")
 def test_qwen_gets_body_previous_answer_and_error_codes_only() -> None:
     sent: list[dict[str, Any]] = []
 
@@ -247,6 +295,7 @@ def stored(world: World) -> tuple[Any, Any, Any]:
         return version.issues, version.extraction, cached
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("REQ-010-10")
 def test_pipeline_stores_and_caches_the_repaired_answer(tmp_path: Any) -> None:
     world = World(tmp_path)
@@ -259,6 +308,7 @@ def test_pipeline_stores_and_caches_the_repaired_answer(tmp_path: Any) -> None:
     assert issues == [] and extracted == cached == GOOD.model_dump(mode="json")
 
 
+@pytest.mark.spec("REQ-010-23")
 @pytest.mark.spec("REQ-010-19")
 def test_pipeline_holds_the_first_answer_when_repairs_fail(tmp_path: Any) -> None:
     world = World(tmp_path)
@@ -274,6 +324,21 @@ def test_pipeline_holds_the_first_answer_when_repairs_fail(tmp_path: Any) -> Non
     assert world.llm.calls == 2
 
 
+@pytest.mark.spec("REQ-010-23")
+def test_a_cached_answer_is_not_repaired(tmp_path: Any) -> None:
+    world = World(tmp_path)
+    world.llm = PipelineLlm(GOOD, GOOD)
+    create_notice_tables(world.engine)
+    with world.store() as store:
+        bad = BAD_CONDITION.model_dump(mode="json")
+        store.put_cached_extraction(content_hash(BODY), "extract-v1", "qwen-test", bad)
+        store.commit()
+    report = world.run()
+    assert report.outcomes[0].extraction_source == "cache"
+    assert report.outcomes[0].verification == "held" and world.llm.calls == 0
+
+
+@pytest.mark.spec("REQ-010-23")
 def test_no_transaction_during_repairs_and_no_cache_after_a_crash(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

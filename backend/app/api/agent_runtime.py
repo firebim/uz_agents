@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Request
 
@@ -24,15 +24,19 @@ from app.agent.memory import SqlTurnMemory
 from app.agent.production import PRODUCT_VERSION
 from app.agent.service import AgentService, TurnGate, TurnLimits
 from app.agent.tools import NoticeSource, ServerIdentity, SqlNoticeSource, UserBinding
-from app.agent.tracing import DbTraceSink, JsonLogTraceSink, Tracer, TurnTrace
+from app.agent.tracing import DbTraceSink, JsonLogTraceSink, Tracer, TraceSink, TurnTrace
 from app.api.deps import AppServices
 from app.api.profile_store import SqlProfileStore
 from app.core.clock import FixedBusinessClock
+from app.core.settings import Settings
 from app.eval.world import EVAL_DATE, EvalWorld
 from app.llm.client import ChatLlm, QwenClient
 from app.notify.render import ProfileReader
 from app.schemas.agent import AgentChatResponse
 from app.schemas.common import Lang
+
+if TYPE_CHECKING:
+    from app.agent.otlp_sink import OtlpTraceSink
 
 __all__ = ["AgentRuntime", "Runtime", "chat_response", "make_agent_runtime"]
 
@@ -48,6 +52,22 @@ class AgentRuntime:
     budget: DailyBudget
     bind: Callable[[ServerIdentity], UserBinding]
     notices: NoticeSource
+    otlp: OtlpTraceSink | None = None
+    """Set with ``OTLP_ENDPOINT`` only. The app flushes it when it ends (060 §3.5)."""
+
+
+def _otlp_sink(settings: Settings, secrets: list[str]) -> OtlpTraceSink | None:
+    """``None``, and the module is not even imported, without ``OTLP_ENDPOINT``."""
+    if not settings.otlp_endpoint:
+        return None
+    from app.agent.otlp_sink import OtlpTraceSink
+
+    auth = settings.otlp_auth_header.get_secret_value()
+    return OtlpTraceSink(
+        settings.otlp_endpoint,
+        headers={"Authorization": auth} if auth else None,
+        secret_values=secrets,
+    )
 
 
 def make_agent_runtime(
@@ -78,6 +98,10 @@ def make_agent_runtime(
     notices = SqlNoticeSource(engine)
     memory, gate = SqlTurnMemory(engine), TurnGate()
     traces = DbTraceSink(engine, clock)
+    otlp = _otlp_sink(settings, secrets)
+    sinks: list[TraceSink] = [traces, JsonLogTraceSink()]
+    if otlp is not None:
+        sinks.append(otlp)
     return AgentRuntime(
         users=AgentService(
             llm=llm or qwen,
@@ -102,7 +126,7 @@ def make_agent_runtime(
         ),
         traces=traces,
         tracer=Tracer(
-            [traces, JsonLogTraceSink()],
+            sinks,
             key=trace_key,
             prompt_version=PRODUCT_VERSION,
             secret_values=secrets,
@@ -110,6 +134,7 @@ def make_agent_runtime(
         budget=DailyBudget(engine, clock, daily_limit=daily_limit, key=trace_key),
         bind=bind,
         notices=notices,
+        otlp=otlp,
     )
 
 

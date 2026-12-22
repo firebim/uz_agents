@@ -19,7 +19,15 @@ import {
   type Handler,
   type Mounted,
 } from "../../test/harness";
-import type { DashboardResponse, JobRunView, NoticeStat, NoticeTrace, VersionTrace } from "../../types/contracts";
+import type {
+  AgentMetricsResponse,
+  AgentRunSummary,
+  DashboardResponse,
+  JobRunView,
+  NoticeStat,
+  NoticeTrace,
+  VersionTrace,
+} from "../../types/contracts";
 import { AdminApp } from "./AdminApp";
 import { createAdminApi } from "./adminApi";
 import { highlight } from "./highlight";
@@ -477,6 +485,148 @@ describe("admin screens", () => {
     expect(summary.textContent).toContain("validity_too_short:1");
     await click(byTestId(container, "back"));
     expect(allByTestId(container, "notice-row")).toHaveLength(2);
+  });
+});
+
+// ---- agent metrics ----
+
+const METRICS = "GET /admin/agent/metrics?window_hours=24";
+const TRACES = "GET /admin/agent/traces?limit=20";
+
+const metrics: AgentMetricsResponse = {
+  window_hours: 24,
+  turns: 42,
+  p50_ms: 1200,
+  p95_ms: 8400,
+  guard_triggered_rate: 0.125,
+  offline_fallback_rate: 0.05,
+  tokens_per_successful_task: 7533.4,
+  playground_budget: { business_date: "2027-07-04", live_count: 12, daily_limit: 300, used_ratio: 0.04 },
+  db_size_bytes: 100 * 1024 * 1024,
+  storage_warning: false,
+  drift_warnings: [],
+};
+
+const agentRun: AgentRunSummary = {
+  trace_id: "a".repeat(32),
+  started_at: "2027-07-04T03:00:00Z",
+  mode: "demo",
+  channel: "telegram",
+  business_date: "2027-07-04",
+  lang: "uz",
+  model: "m",
+  prompt_version: "chat-v1+guard-v1",
+  status: "ok",
+  answer_type: "compare",
+  guard_flags: ["pii_phone"],
+  error_code: null,
+  total_ms: 900,
+  usage: { input_tokens: 100, output_tokens: 20 },
+};
+
+describe("REQ-060-18 agent metrics panel", () => {
+  const withDashboard = (routes: Record<string, Handler | Handler[]>) =>
+    renderAdmin({ "GET /admin/dashboard": ok(dashboard()), ...routes });
+  const metric = (root: HTMLElement, name: string) => root.querySelector(`[data-metric="${name}"]`)!.textContent;
+
+  it("REQ-060-18 shows the metrics of 24 h and the newest traces", async () => {
+    const failed: AgentRunSummary = {
+      ...agentRun,
+      trace_id: "b".repeat(32),
+      status: "error",
+      answer_type: null,
+      guard_flags: [],
+      error_code: "https://evil.example",
+      total_ms: null,
+      usage: {},
+    };
+    const { container, server } = await withDashboard({ [METRICS]: ok(metrics), [TRACES]: ok([failed, agentRun]) });
+    expect(metric(container, "turns")).toBe("42");
+    expect(metric(container, "offline_fallback_rate")).toBe("5.0%");
+    expect(metric(container, "guard_triggered_rate")).toBe("12.5%");
+    expect(metric(container, "p50 · p95")).toBe("1200 ms · 8400 ms");
+    expect(metric(container, "tokens_per_successful_task")).toBe("7533");
+    expect(metric(container, "playground_budget")).toBe("12 / 300");
+    expect(metric(container, "db_size")).toBe("100.0 MB");
+    expect(allByTestId(container, "agent-warning")).toEqual([]);
+
+    const rows = allByTestId(container, "agent-trace-row");
+    expect(rows.map((r) => r.dataset.status)).toEqual(["error", "ok"]);
+    expect(rows[1]!.textContent).toBe(
+      "2027-07-04 08:00 ok demo/telegram · uz · compare · 900 ms · 120 tok · pii_phone",
+    );
+    // REQ-060-19: text only, addresses defanged.
+    expect(rows[0]!.textContent).toContain("hxxps://evil.example");
+    expect(byTestId(container, "agent-panel")!.querySelector("a")).toBeNull();
+    for (const key of [METRICS, TRACES]) expect(server.count(key)).toBe(1);
+  });
+
+  it("REQ-060-18 shows a badge for each drift warning and for the database size", async () => {
+    const { container } = await withDashboard({
+      [METRICS]: ok({
+        ...metrics,
+        db_size_bytes: 400 * 1024 * 1024,
+        storage_warning: true,
+        drift_warnings: ["fallback_rate_high", "p95_ms_high"],
+      }),
+      [TRACES]: ok([]),
+    });
+    expect(allByTestId(container, "agent-warning").map((b) => b.textContent)).toEqual([
+      "⚠ storage_warning",
+      "⚠ fallback_rate_high",
+      "⚠ p95_ms_high",
+    ]);
+    expect(byTestId(container, "agent-traces-empty")).not.toBeNull();
+  });
+
+  it("REQ-060-18 shows a dash for what was not measured", async () => {
+    const none = {
+      p50_ms: null,
+      p95_ms: null,
+      guard_triggered_rate: null,
+      offline_fallback_rate: null,
+      tokens_per_successful_task: null,
+      db_size_bytes: null,
+    };
+    const { container } = await withDashboard({ [METRICS]: ok({ ...metrics, turns: 0, ...none }), [TRACES]: ok([]) });
+    expect(metric(container, "turns")).toBe("0");
+    for (const name of ["offline_fallback_rate", "guard_triggered_rate", "tokens_per_successful_task", "db_size"]) {
+      expect(metric(container, name)).toBe("-");
+    }
+    expect(metric(container, "p50 · p95")).toBe("- · -");
+  });
+
+  it("REQ-060-18 a missing or failing agent API leaves the dashboard usable", async () => {
+    const { container } = await withDashboard({ [METRICS]: err(404, "not_found"), [TRACES]: err(500, "internal_error") });
+    expect(byTestId(container, "agent-metrics-error")!.textContent).toBe("not available: not_found");
+    expect(byTestId(container, "agent-traces-error")!.textContent).toBe("failed: internal_error");
+    expect(byTestId(container, "admin-error")).toBeNull();
+    expect(allByTestId(container, "notice-row")).toHaveLength(2);
+  });
+
+  it("REQ-060-18 a 403 ends the screen and stops further admin calls", async () => {
+    const first = await withDashboard({ [METRICS]: err(403, "admin_forbidden"), [TRACES]: ok([agentRun]) });
+    expect(first.container.textContent).toBe(ADMIN);
+    expect(first.server.count(TRACES)).toBe(0);
+    mounted?.unmount();
+
+    const second = await withDashboard({ [METRICS]: ok(metrics), [TRACES]: err(403, "admin_forbidden") });
+    expect(second.container.textContent).toBe(ADMIN);
+    mounted?.unmount();
+
+    const dashboard403 = await renderAdmin({ "GET /admin/dashboard": err(403, "admin_forbidden") });
+    expect(dashboard403.server.calls).toHaveLength(1); // the agent API is not even asked
+  });
+
+  it("REQ-060-18 is loaded again with the dashboard", async () => {
+    const { container, server } = await withDashboard({
+      [METRICS]: [ok(metrics), ok({ ...metrics, turns: 43 })],
+      [TRACES]: ok([]),
+      "PUT /admin/clock": ok(dashboard().config),
+    });
+    await click(byTestId(container, "preset-clock_demo"));
+    expect(server.count(METRICS)).toBe(2);
+    expect(metric(container, "turns")).toBe("43");
   });
 });
 

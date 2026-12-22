@@ -58,3 +58,7 @@ services:
         sync: false
       - key: TRUSTED_PROXY_HOPS
         sync: false
+      - key: OTLP_ENDPOINT
+        sync: false
+      - key: OTLP_AUTH_HEADER
+        sync: false

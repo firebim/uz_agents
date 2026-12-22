@@ -34,12 +34,12 @@
 - **REQ-060-1** THE SYSTEM SHALL LangGraph `StateGraph`를 `input_guard → agent ⇄ tools(MAX_LLM_ROUNDS=4) → synthesize → output_guard → respond`로 직접 구성한다(prebuilt `create_react_agent` 금지). T-20 실측에 따라 `agent` 노드(도구 호출, `response_format` 미사용)와 `synthesize` 노드(`response_format=json_schema`, `tools` 미사용)를 분리하고, `tool_calls` 턴의 중간 `content`는 폐기한다.
 - **REQ-060-2** THE SYSTEM SHALL `app/llm/client.py`에 `chat_with_tools()`·`chat_structured()`를 두고 대화 기본값은 `enable_thinking=False`, 커스텀 `User-Agent`, `max_tokens` 상한(agent 1024, synthesize 512), 단일 호출 타임아웃 15초, 턴 전체 타임아웃 30초를 적용한다. `langchain_openai`·`langchain_core.language_models`는 금지한다(REQ-000-28).
 - **REQ-060-3** THE SYSTEM SHALL 매 턴 시작 시 `BusinessClock.today()`를 도구 실행 컨텍스트와 영어 시스템 프롬프트에 주입하고, `demo_mode=true`에서는 `business_date`별로 대화 스레드를 격리한다. 모든 턴 상태는 LangGraph `AgentState`에만 둔다(모듈 전역 공유 금지).
-- **REQ-060-4** THE SYSTEM SHALL LangGraph checkpointer 대신 `agent_turns` 테이블에 `user_text_masked`, `answer_type`, `asked_slots`(enum), `referenced_notice_ids`(신뢰 PK만), `accumulated_sim_slots`, `cards_shown`, `business_date`, `expires_at`(TTL 7일)만 저장한다. 다음 턴 assistant 문맥은 서버가 구조화 상태 요약으로 재조립하며, LLM의 자유 텍스트 `commentary`는 절대 저장·재주입하지 않는다.
+- **REQ-060-4** THE SYSTEM SHALL LangGraph checkpointer 대신 `agent_turns` 테이블에 `user_text_masked`, `answer_type`, `asked_slots`(enum), `referenced_notice_ids`(신뢰 PK만), `accumulated_sim_slots`, `cards_shown`, `business_date`, `clock_source`, `expires_at`(TTL 7일)만 저장한다. 시스템 시계의 대화와 시연 시계의 대화는 날짜가 같아도 `clock_source`로 갈라 서로 이어지지 않는다. 다음 턴 assistant 문맥은 서버가 구조화 상태 요약으로 재조립하며, LLM의 자유 텍스트 `commentary`는 절대 저장·재주입하지 않는다.
 
 **도구 레지스트리 · 권한 · 부수효과**
 - **REQ-060-5** THE SYSTEM SHALL 프레임워크 독립 도구 레지스트리를 ① 비상태 공용 도구(`list_opportunities`, `get_notice_detail`, `simulate_eligibility`, `get_fraud_guidance`)와 ② 서버 바인딩 사용자 도구(`get_my_profile`, `get_my_opportunities`, `propose_calendar`)로 분리한다. 사용자 도구는 스키마에 `user_id`·`telegram_id` 인자를 갖지 않으며(원칙 11, CI AST 검사), 암묵적 DB 쓰기를 하지 않는다.
 - **REQ-060-6** THE SYSTEM SHALL 모든 도구 입력을 Pydantic `extra="forbid"`로 검증하고 오류 시 구조화 오류(`{"error": "invalid_arguments", ...}`)를 반환한다. 같은 턴에 동일한 `(tool_name, canonical_args)`를 재호출하면 실행하지 않고 `duplicate_call`을 반환하며, 병렬 `tool_calls`는 1 LLM 라운드로 세어 실행한다.
-- **REQ-060-7** THE SYSTEM SHALL `get_notice_detail`이 검증된 구조화 필드(`notice_id`, `source_kind`, `source_url`, `published_on`, `open_on`, `deadline`, `phase`, `days_left`, `deadline_may_change`, `condition_types`, `title`, `documents`, `submit_where`, `notice_card` 핸들)만 LLM에 반환하고 `body_text`·HTML·`evidence_quote` 원문은 LLM에 보내지 않게 한다. `get_my_profile`은 `filled_fields`와 `profile_card` 핸들만 반환한다.
+- **REQ-060-7** THE SYSTEM SHALL `get_notice_detail`이 검증된 구조화 필드(`notice_id`, `source_kind`, `source_url`, `published_on`, `open_on`, `deadline`, `phase`, `days_left`, `deadline_may_change`, `condition_types`, `title`, `documents`, `submit_where`, `notice_card` 핸들)만 LLM에 반환하고 `body_text`·HTML·`evidence_quote` 원문은 LLM에 보내지 않게 한다. 공지에서 온 글에는 상한을 둔다: `title` 280자(링크·핸들·전화번호를 지우고 자름), `documents` 항목당 120자·최대 15개, `submit_where` 160자. `documents` 항목과 `submit_where`는 상한을 넘거나 여러 줄이거나 연락처가 있으면 자르지 않고 통째로 뺀다. `get_my_profile`은 `filled_fields`와 `profile_card` 핸들만 반환한다.
 - **REQ-060-8** WHEN 에이전트가 `propose_calendar(notice_id)`를 부르면 THE SYSTEM SHALL `allowed_notice_ids(turn)`(신뢰 PK 필드 + 비전달 사용자 입력 ID) 및 공지 존재·캘린더 가능 여부를 검증해 텔레그램 인라인 확인 버튼(`cal:{notice_id_short}:{hmac}`, ≤ 64바이트)을 생성하고, 사용자가 버튼을 눌러 `callback_query`가 오면 HMAC·`user_id` 일치 검증 후 공용 `calendar_service.send(user_id, notice_id)`(030)로 `.ics`를 발송한다. Playground에서는 미리보기 배지만 표시하고 실제 발송하지 않는다.
 
 **3단계 Guardrail · 결정론 카드 · Prompt Injection 방어**
@@ -51,12 +51,14 @@
 
 **웹훅 · 동시성 · 예산 · 폴백 · Playground**
 - **REQ-060-14** THE SYSTEM SHALL Render 단일 인스턴스 가정 아래 사용자별 프로세스 내 직렬화(`asyncio.Lock`, 유휴 키 정리), 전역 동시 실행 세마포어(기본 3)·대기열 상한(기본 10), 사용자 분당/일일 턴 제한을 적용한다. 혼잡·Qwen 장애·타임아웃·예산 초과 시 시연 대표 질문은 카세트 재생, 미녹화 자유 텍스트는 규칙 엔진 기반 현재 기회 요약 카드 + `[OFFLINE]`으로 즉시 강등한다.
-- **REQ-060-15** WHEN 공개 `POST /playground/chat`이 불리면 THE SYSTEM SHALL 인증 없이 서버에 고정된 합성 페르소나(`D`, `E`, `H`, `unregistered`)만 허용하고 실제 사용자 DB에는 접근하지 않으며, 입력 PII 마스킹·신뢰 프록시 hop 기반 IP 제한(전역의 5% = 일 15회)·DB 영속 전역 일일 라이브 예산(기본 `PLAYGROUND_DAILY_LIMIT=300`)을 적용한다. 예산 초과 시 녹화 프리셋 또는 `[OFFLINE]`으로 폴백한다.
+  - 전달 보장: 웹훅은 200을 주기 전에 `agent_inflight`에 `running` 행을 업데이트 수신 기록과 같은 트랜잭션으로 남기고, 답이나 안내가 나가면 `done`으로 닫는다. 텔레그램이 확실히 받지 않은 전송(연결 실패·5xx)은 1·2·4초 뒤 다시 보낸다. 429는 030의 대기 규칙(DT-030-22)만 따르고, 도착 여부를 모르는 `unknown`은 다시 보내지 않는다. 끝내 못 보내면 `undelivered`로 두고 다음 시작 때 회수한다(§4).
+  - 400처럼 같은 글을 다시 보내도 거절될 영구 실패는 재전송하지 않고, 질문을 다시 보내 달라는 4개 언어 고정 안내를 대신 보낸다.
+- **REQ-060-15** WHEN 공개 `POST /playground/chat`이 불리면 THE SYSTEM SHALL 인증 없이 서버에 고정된 합성 페르소나(`D`, `E`, `H`, `unregistered`)만 허용하고 실제 사용자 DB에는 접근하지 않으며, 입력 PII 마스킹·신뢰 프록시 hop 기반 IP 제한(전역의 5% = 일 15회)·DB 영속 전역 일일 라이브 예산(기본 `PLAYGROUND_DAILY_LIMIT=300`)을 적용한다. 예산 초과 시 녹화 프리셋 또는 `[OFFLINE]`으로 폴백한다. 예산의 하루는 `BusinessClock`이 아니라 실제 타슈켄트 날짜(`RealClock`)다. 실제 비용을 막는 장치라서 시연 시계를 멈추거나 옮겨도 예산이 새로 생기거나 묶이지 않는다. DB가 답하지 않으면 라이브 호출을 허용하지 않는다.
 
 **Tracing · 관측 · 용량 · 보안**
-- **REQ-060-16** THE SYSTEM SHALL 턴 시작 시 `agent_runs(status="running")` 1행을 기록하고, 실행 중 `agent_steps` span은 메모리에 모았다가 응답 전송 뒤 1회 bulk INSERT한다(쓰기 실패 시 카운터만 기록하고 응답을 막지 않음). 프로세스 시작 시 잔여 `running` 행을 `abandoned`로 마감하고 텔레그램 사용자에게 1회 재시도 안내를 보낸다.
+- **REQ-060-16** THE SYSTEM SHALL 턴 시작 시 `agent_runs(status="running")` 1행을 기록하고, 실행 중 `agent_steps` span은 메모리에 모았다가 응답 전송 뒤 1회 bulk INSERT한다(쓰기 실패 시 카운터만 기록하고 응답을 막지 않음). 프로세스 시작 시 잔여 `running` 행을 `abandoned`로 마감하고 텔레그램 사용자에게 1회 재시도 안내를 보낸다. `OTLP_ENDPOINT`(§3.5)가 있으면 끝난 턴을 OTLP/HTTP JSON으로도 내보낸다. 내보내기는 제한 큐와 별도 스레드로 해서 응답을 늦추거나 실패시키지 않고, 앱이 끝날 때 최대 4초 동안 남은 Trace를 `flush()`한다. `mode="prod"`에서는 코드·개수·`session_ref`만 보낸다.
 - **REQ-060-17** THE SYSTEM SHALL `agent_runs.session_ref`를 일별 회전 키 HMAC(`TRACE_HMAC_KEY`)으로 생성하고, `agent_steps.payload`에 DB `CHECK (mode <> 'prod' OR payload IS NULL)` 제약을 걸어 운영 모드에서 원문·추론 페이로드 저장을 물리적으로 차단한다.
-- **REQ-060-18** THE SYSTEM SHALL 보존 정책을 개수 기반으로 둔다(Playground 최근 1,000 run, prod `agent_steps` 14일 / `agent_runs` 90일). `GET /admin/agent/metrics`는 24h 턴 수·`p50`/`p95` 지연·가드레일 발동률·`[OFFLINE]` 폴백률·Playground 일일 예산 소진율·`pg_database_size` 70% 경고·24h 비식별 드리프트 경고를 반환한다.
+- **REQ-060-18** THE SYSTEM SHALL 보존 정책을 개수 기반으로 둔다(Playground 최근 1,000 run, prod `agent_steps` 14일 / `agent_runs` 90일). `GET /admin/agent/metrics`는 24h 턴 수·`p50`/`p95` 지연·가드레일 발동률·`[OFFLINE]` 폴백률·Playground 일일 예산 소진율·`pg_database_size` 70% 경고·24h 비식별 드리프트 경고를 반환한다. `/admin` 대시보드는 이 지표와 최근 Trace 요약을 보여 준다.
 - **REQ-060-19** THE SYSTEM SHALL 웹 Trace 뷰어(`web/src/pages/playground/`, `/admin`)가 텍스트 전용으로 렌더링(`dangerouslySetInnerHTML` 금지 CI)하고, 표시 URL을 무력화(`hxxps://`)하며, 세션 범위 조회와 거친 가드 코드만 노출하게 한다.
 - **REQ-060-20** (선행 `T-19`) THE SYSTEM SHALL `backend/app/core/logging.py`를 포맷 이후 마스킹하는 `MaskingFormatter`로 교체해 Uvicorn `AccessFormatter`의 `record.args` 언패킹을 보존하면서 모든 비밀값과 헤더를 마스킹한다.
 
@@ -124,10 +126,12 @@
 ### 3.2 데이터 모델 (`backend/app/schemas/agent.py` SSOT)
 - **`AgentCommentary` (LLM `synthesize` JSON Schema):** `answer_type`(`eligibility`|`compare`|`what_if`|`clarify`|`fraud`|`out_of_scope`|`general`), `commentary`(`str`), `asked_slots`(`list[SlotName]`, `clarify`일 때만).
 - **`AgentCard` (`app/agent/cards.py` 결정론 생성):** `kind`(`eligibility`|`notice`|`profile`|`fraud`|`out_of_scope`|`offline`), `lang`, `source_label`, `source_url`, `lines`, `calendar_proposal`(`{notice_id, callback_data}?`), `no_brokerage`, `demo_clock`.
-- **`AgentTurnRow` (DB `agent_turns`):** `id`, `session_key`, `business_date`, `turn_index`, `user_text_masked`, `answer_type`, `asked_slots`(JSON), `referenced_notice_ids`(JSON), `accumulated_sim_slots`(JSON), `cards_shown`(JSON), `created_at`, `expires_at`.
+- **`AgentTurnRow` (DB `agent_turns`):** `id`, `session_key`, `business_date`, `turn_index`, `user_text_masked`, `answer_type`, `asked_slots`(JSON), `referenced_notice_ids`(JSON), `accumulated_sim_slots`(JSON), `cards_shown`(JSON), `clock_source`(`system`|`env`|`admin`. 이 열이 없던 때의 행은 어느 대화에도 이어지지 않음), `created_at`, `expires_at`.
+- **`InflightRow` (DB `agent_inflight`):** `update_id`(PK), `user_id`, `status`(`running`|`done`|`undelivered`|`abandoned`|`refused`), `guard_flags`(JSON), `started_at`, `finished_at`. 메시지 글은 담지 않고, 끝난 행은 7일 뒤 지운다. `refused`는 거부한 캘린더 버튼의 기록이다(DT-060-24).
 - **`AgentRunRow` (DB `agent_runs`, ~15컬럼):** `trace_id`(PK), `started_at`, `mode`, `channel`, `session_ref`, `business_date`, `lang`, `model`, `prompt_version`, `status`, `answer_type`, `guard_flags`(JSON), `error_code`, `total_ms`, `usage`(JSON: `gen_ai.usage.*`, `cached_tokens`, `reasoning_chars`, `llm_ms`, `tool_ms`, `guard_ms`).
 - **`AgentStepRow` (DB `agent_steps`, ~9컬럼):** `id`, `trace_id`(FK), `seq`, `round_seq`, `kind`, `name`, `status`, `duration_ms`, `attrs`(JSON, OTel GenAI 규약), `payload`(JSON, `CHECK (mode <> 'prod' OR payload IS NULL)`).
-- **`PlaygroundBudgetRow` (DB `playground_daily_budgets`):** `business_date`(PK), `live_count`, `updated_at`.
+- **`PlaygroundBudgetRow` (DB `playground_daily_budgets`):** `business_date`(PK. 이름과 달리 실제 타슈켄트 날짜, REQ-060-15), `live_count`, `updated_at`.
+- **`PlaygroundIpRow` (DB `playground_ip_budgets`):** `business_date`·`ip_hmac`(PK, 일별 HMAC), `live_count`, `updated_at`. 오늘 것만 남긴다.
 
 ### 3.3 LLM 경계를 넘는 필드 표 (원칙 3·REQ-000-28)
 | 허용 (LLM에 전달) | 금지 (LLM에 절대 미전달) |
@@ -146,9 +150,12 @@
 
 ### 3.5 추가 환경변수 (구현 시 `000 §3.5`·`.env.example`·`render.yaml` 동기화)
 - `AGENT_ENABLED`(API ○, 기본 `false`), `PLAYGROUND_DAILY_LIMIT`(API ○, 기본 `300`), `TRACE_HMAC_KEY`(API ○, 비밀 예, 미설정 시 `ADMIN_TOKEN`에서 도출), `TRUSTED_PROXY_HOPS`(API ○, 기본 `1`).
+- `OTLP_ENDPOINT`(API ○, 기본 빈 값): OTLP/HTTP Trace 수신 URL 전체(`http`·`https`). Langfuse는 `https://<host>/api/public/otel/v1/traces`다. 비어 있으면 내보내기 모듈을 불러오지도 않는다. URL 안의 사용자·비밀번호는 거절한다.
+- `OTLP_AUTH_HEADER`(API ○, 비밀 예, 기본 빈 값): 위 주소로 보낼 `Authorization` 헤더 값 전체(`Basic …` 또는 `Bearer …`). 로그에서 가린다(REQ-000-26).
+- `AGENT_ENABLED`는 텔레그램 자유 대화만 켜고 끈다. `false`여도 030 명령, 이미 보낸 캘린더 확인 버튼(`callback_query`), `POST /agent/chat`, `POST /playground/chat`, `/admin/agent/*`는 그대로 동작한다.
 
 ## 4. 예외·폴백·보안 경계
-- 텔레그램 웹훅 200 선반환 후 프로세스 크래시 → 재시작 시 `agent_runs(status="running")` 회수해 `abandoned` 마감 + 사용자에게 1회 재시도 안내.
+- 텔레그램 웹훅 200 선반환 후 프로세스 크래시 → 재시작 시 `agent_runs(status="running")` 회수해 `abandoned` 마감 + 사용자에게 1회 재시도 안내. 안내 대상은 `agent_inflight`의 `running`·`undelivered` 행 중 1일 이내 것이고 사용자마다 한 번만 보낸다. 안내도 못 보내면 `undelivered`로 되돌린다.
 - `agent_steps` bulk INSERT 실패 → 응답은 정상 전달, 오류 카운터만 증가.
 - `pg_database_size`가 무료 한도(500MB)의 70%(350MB) 초과 시 `/admin/agent/metrics`에 `storage_warning=true` 노출; Playground trace는 1,000 run 초과 시 오래된 순으로 정리.
 
@@ -168,6 +175,8 @@
 | DT-060-13~20 | `backend/tests/agent/test_output_guard.py::test_commentary_and_risk_hint` (parametrize) |
 | DT-060-21~25 | `backend/tests/agent/test_calendar_proposal.py::test_propose_and_callback_hmac` (parametrize) |
 | DT-060-26~30 | `backend/tests/agent/test_tracing_and_playground.py::test_memory_trace_and_budget` (parametrize) |
+| REQ-060-16 (OTLP) | `backend/tests/agent/test_otlp_sink.py`, `backend/tests/agent/test_otlp_wiring.py` |
+| REQ-060-18 (`/admin` 패널) | vitest `REQ-060-18 agent metrics panel` |
 | AC-060-1~6 | `backend/tests/agent/test_acceptance.py`, vitest `AC-060-6 playground trace viewer` |
 | REQ-060-5·19·20 | `backend/tests/ci/test_forbidden_calls.py`, `backend/tests/core/test_logging.py::test_uvicorn_access_formatter_and_masking` |
 
@@ -179,3 +188,4 @@
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-15 | Approved | ADR-0006·R3 합의·T-20 실측 기반 신규 작성 및 사용자 승인 (agy) | REQ-060-1~20, DT-060-1~30, AC-060-1~6 |
+| 2026-12-22 | Approved | 구현 사후 동기화: 공지 텍스트 상한, `agent_turns.clock_source`, `agent_inflight`·`undelivered`·재전송 1·2·4초·400 고정 안내, 예산의 실제 타슈켄트 날짜, `AGENT_ENABLED` 범위. 선택 OTLP 내보내기와 환경변수 2종, `/admin` 지표 패널 추가. 사용자 승인 (Claude) | REQ-060-4·7·14·15·16·18, §3.2·3.5·4·6 |

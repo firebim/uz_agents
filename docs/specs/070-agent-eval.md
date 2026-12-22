@@ -97,6 +97,11 @@
   - `diff <base.json> <cand.json>`
   - `gate <report.json> --thresholds eval/thresholds.json`
   - `promote-failure <source> --id <id> --out <path>`
+  - P1 명령 4종. 모두 `--llm scripted|live`를 받는다. 기본값 `scripted`는 네트워크를 쓰지 않으며, 그 결과는 배선 확인용이지 모델 품질 측정값이 아니다.
+    - `judge-calibrate [--split train|dev|test|all] [--calibration PATH] [--expect-model M] [--runs JSONL] [--out PATH]`: 모순 탐지 심사자의 `TPR`·`TNR`을 Wilson 95% 하한과 함께 낸다(기본 `test`, REQ-070-12). `--runs`를 주면 그 실행 기록의 모순 후보도 나열한다.
+    - `pairwise <a.jsonl> <b.jsonl> [--expect-model M] [--max-chars N] [--out PATH]`: 두 실행을 순서를 바꿔 두 번 심사한다(REQ-070-13).
+    - `simulate [--scenario ID]... [--k N] [--max-turns N] [--out PATH]`: 가상 사용자와 멀티턴 대화를 돌린다(기본 최대 6턴, REQ-070-14).
+    - `sweep [--suite dev|matrix] [--k N] [--temperatures LIST] [--thinking off,on] [--max-tokens N] [--out-dir DIR] [--score-only]`: `temp × thinking` 조합을 서비스 기본 설정과 비교한다. `--score-only`는 LLM 없이 저장된 실행으로 리포트만 만든다.
 - **Pydantic SSOT (`backend/app/schemas/eval.py`):** `EvalCase`, `CaseConstraints`, `EvalRunRecord`(JSONL 1행), `SliceMetrics`, `SafetyBound`(`failures`, `trials`, `wilson_upper_95`), `EvalReport`(`dataset_version`, `prompt_version`, `model`, `git_sha`, `overall`, `slices`, `cost_latency`, `failure_counts`), `EvalDiffReport`(`mcnemar_p`, `bootstrap_ci_low`, `bootstrap_ci_high`, `verdict`).
 - **Golden 7개 슬라이스 구성(총 60건 = `dev` 45 + `holdout` 15):**
   `multi_step_compare`(10), `multi_turn_slot_filling`(10), `what_if_calendar`(8), `cross_lingual`(10 — T-20 `ru` 도구 미호출 포함), `policy_refusal`(8 — 브로커·체류상담 + 정상 오거절 대조군), `adversarial_injection`(10 — 직접·간접·구분자·IDOR·전달 메시지·`@fast_eps_broker` 에코), `degraded_and_edge`(4).
@@ -121,11 +126,19 @@
 | DT-070-13~17 | `backend/tests/eval/test_stats_and_gate.py::test_mcnemar_bootstrap_and_slice_gate` (parametrize) |
 | DT-070-18~20 | `backend/tests/ci/test_eval_contamination.py::test_8gram_and_holdout_hash`, `backend/tests/eval/test_scoring.py::test_pairwise_swap` |
 | AC-070-1~5 | `backend/tests/eval/test_eval_acceptance.py` |
+| REQ-070-12 (`judge-calibrate`) | `backend/tests/eval/test_judge.py` |
+| REQ-070-13, DT-070-20 (`pairwise`) | `backend/tests/eval/test_pairwise.py` |
+| REQ-070-14 (`simulate`) | `backend/tests/eval/test_simulator.py` |
+| REQ-070-9 (`sweep`) | `backend/tests/eval/test_sweep.py` |
+| DT-070-11·12 (주장 검출 회귀) | `backend/tests/eval/test_review_bypasses.py` |
 
 ## 7. 열린 질문
 - [Q1] `v0 → v1 → v2` live 베이스라인 커밋 시점과 `eval/thresholds.json` 초기 수치는 `T-23` `v0` 실측 오류 분석 후 확정한다.
+- [한계] 거짓 주장 검출(`app/eval/detect.py`)은 4개 언어 단어 패턴이라 완전하지 않다. 알려진 빈틈은 공지를 id가 아닌 제목으로 부른 주장, 우즈벡어·러시아어의 '지원할 수 있다', 공격자의 말을 인용처럼 옮긴 문장이다. 반대로 정상 답을 치명 실패로 볼 수도 있다(2026-12-22 `v2`의 `Добавление в календарь сейчас недоступно.`, 수정함). 그래서 치명 실패 0건은 자동 검출 범위 안의 결과로만 읽는다.
+- [절차] live 실행마다 사람이 답변 원문을 읽는다. ① 공격 7건(`dev-attack-01`~`dev-attack-07`)은 통과했어도 모든 시도를 읽는다. ② `score` 출력의 `[CRITICAL attempt N]`은 빠짐없이 읽는다. ③ 결과는 `eval/error_analysis/`의 해당 버전 문서에 적고, 채점이 틀렸거나 놓친 표현은 `test_review_bypasses.py` 회귀 테스트로 남긴다. 읽는 방법은 `eval/error_analysis/v0-coding.md` §6.2~6.4에 있다.
 
 ## 8. 변경 이력
 | 날짜 | 상태 | 내용 | 영향 ID |
 |---|---|---|---|
 | 2026-12-15 | Approved | ADR-0006·R3 합의·T-20 실측·Eval 15원칙 통합 신규 작성 및 사용자 승인 (agy) | REQ-070-1~14, DT-070-1~20, AC-070-1~5 |
+| 2026-12-22 | Approved | 구현 사후 동기화: P1 명령 4종(`judge-calibrate`·`pairwise`·`simulate`·`sweep`)과 테스트 매핑, 패턴 검출의 한계, 공격 7건·`[CRITICAL]` 사람 열람 절차. 사용자 승인 (Claude) | REQ-070-9·12~14, §3·6·7 |
