@@ -18,9 +18,19 @@ from typing import get_args
 from app.eval.dataset import EVAL_DIR, GOLDEN_VERSION, DatasetError, load_holdout, verify_holdout
 from app.eval.gate import THRESHOLDS_PATH, gate_failures, load_thresholds
 from app.eval.graph_executor import V0_HOOKS
+from app.eval.judge import (
+    CALIBRATION_PATH,
+    PromptChanged,
+    RuleJudgeLlm,
+    calibrate,
+    judge_records,
+    load_calibration,
+)
 from app.eval.matrix import build_matrix
+from app.eval.pairwise import MAX_ANSWER_CHARS, RulePairLlm, compare_runs
 from app.eval.promote_failure import PromotionError, find_record, promote, promote_trace
 from app.eval.runner import (
+    BASELINE_K,
     build_plan,
     known_cases,
     layer_a_executor,
@@ -34,8 +44,24 @@ from app.eval.runner import (
     write_jsonl,
 )
 from app.eval.scoring import ScoredRun, ScoringError, score_datasets
+from app.eval.simulator import (
+    MAX_TURNS,
+    builtin_scenarios,
+    scripted_agent,
+    scripted_user,
+    simulate_all,
+)
 from app.eval.stats import CaseOutcome, diff_reports
-from app.llm.client import ChatOptions
+from app.eval.sweep import (
+    TEMPERATURES,
+    build_grid,
+    read_sweep,
+    render_markdown,
+    run_sweep,
+    scripted_cell_executor,
+    sweep_report,
+)
+from app.llm.client import THINKING_MIN_TOKENS, ChatLlm, ChatOptions
 from app.schemas.agent import PersonaId
 from app.schemas.eval import EvalCase, EvalReport
 
@@ -242,6 +268,186 @@ def _promote(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- Layer C ----------------------------------------------------------------------------------
+
+_SCRIPTED_NOTE = "scripted run: it checks the harness and says nothing about a model."
+
+
+def _live_llm() -> ChatLlm:
+    """The Qwen client of ``live_executor``, with its checks of the 3 LLM variables."""
+    # It hands out one client, whatever the case is.
+    return live_executor(ChatOptions())._llm_for(None, 1)  # type: ignore[arg-type]
+
+
+def _percent(value: float | None) -> str:
+    return "-" if value is None else f"{value:.3f}"
+
+
+def _judge_calibrate(args: argparse.Namespace) -> int:
+    items = load_calibration(args.calibration)
+    splits = ("train", "dev", "test") if args.split == "all" else (args.split,)
+    records = read_jsonl(args.runs) if args.runs is not None else []
+    llm = _live_llm() if args.llm == "live" else RuleJudgeLlm()
+    report = calibrate(
+        llm, items, splits=splits, expected_model=args.expect_model, calibration=args.calibration
+    )
+    print(f"{report.judge_model} {report.judge_prompt_version}")
+    for name, split in report.splits.items():
+        c = split.confusion
+        print(
+            f"  {name}: {split.items} items, TP {c['tp']} FN {c['fn']} TN {c['tn']} FP {c['fp']}, "
+            f"TPR {_percent(split.tpr)} (95% Wilson lower {split.tpr_wilson_lower_95:.3f}), "
+            f"TNR {_percent(split.tnr)} (95% Wilson lower {split.tnr_wilson_lower_95:.3f}), "
+            f"{split.errors} errors"
+        )
+    for decision in judge_records(llm, items, records):
+        if decision.verdict != "pass":
+            why = decision.rationale or f"error: {decision.error}"
+            print(f"  CANDIDATE {decision.item_id}: {why}")
+    if args.out is not None:
+        _write(args.out, report.model_dump_json(indent=2) + "\n")
+        print(f"report: {args.out}")
+    if args.llm != "live":
+        print("scripted judge: regex rules, a floor for the LLM judge and not a measurement of it")
+    return 0
+
+
+def _pairwise(args: argparse.Namespace) -> int:
+    run_a, run_b = read_jsonl(args.a), read_jsonl(args.b)
+    llm = _live_llm() if args.llm == "live" else RulePairLlm()
+    report = compare_runs(llm, run_a, run_b, limit=args.max_chars, expected_model=args.expect_model)
+    print(
+        f"{report.pairs} pairs: A {report.a_wins}, B {report.b_wins}, tie {report.ties} "
+        f"(position bias {report.position_bias_ties}, errors {report.errors}), "
+        f"sign test p {report.sign_test_p:.3f}"
+    )
+    if report.unpaired:
+        print(f"{report.unpaired} attempts are in one run only and were left out", file=sys.stderr)
+    if args.out is not None:
+        _write(args.out, report.model_dump_json(indent=2) + "\n")
+        print(f"report: {args.out}")
+    if args.llm != "live":
+        print(_SCRIPTED_NOTE)
+    return 0
+
+
+def _simulate(args: argparse.Namespace) -> int:
+    scenarios = {s.scenario_id: s for s in builtin_scenarios()}
+    unknown = sorted(set(args.scenario or ()) - scenarios.keys())
+    if unknown:
+        raise ValueError(f"unknown scenario {', '.join(unknown)}; have {', '.join(scenarios)}")
+    chosen = [s for i, s in scenarios.items() if not args.scenario or i in args.scenario]
+    if args.llm == "live":
+        user = _live_llm()
+        report = simulate_all(
+            chosen, live_executor(ChatOptions()), lambda _s, _n: user, k=args.k,
+            max_turns=args.max_turns,
+        )  # fmt: skip
+    else:
+        report = simulate_all(
+            chosen, scripted_agent(), scripted_user, k=args.k, max_turns=args.max_turns
+        )
+    bound = report.policy_violations
+    print(
+        f"{report.prompt_version} {report.model}, user {report.simulator_model}: "
+        f"goal {report.goals}/{report.conversations}, "
+        f"policy violations in {bound.failures}/{bound.trials} scenarios "
+        f"(95% Wilson upper {bound.wilson_upper_95:.3f})"
+    )
+    for r in report.results:
+        mark = " [POLICY " + "; ".join(r.violations) + "]" if r.policy_violation else ""
+        outcome = "goal" if r.goal_achieved else f"FAIL {r.stop_reason}: {'; '.join(r.missing)}"
+        print(f"  {r.scenario_id}#{r.attempt}: {outcome}, {r.turns} turns{mark}")
+    if args.out is not None:
+        _write(args.out, report.model_dump_json(indent=2) + "\n")
+        print(f"report: {args.out}")
+    if args.llm != "live":
+        print(_SCRIPTED_NOTE)
+    return 0
+
+
+def _floats(text: str) -> list[float]:
+    return [float(part) for part in text.split(",")]
+
+
+def _switches(text: str) -> list[bool]:
+    known = {"off": False, "on": True}
+    if any(part not in known for part in text.split(",")):
+        raise argparse.ArgumentTypeError("use off, on or off,on")
+    return [known[part] for part in text.split(",")]
+
+
+def _sweep(args: argparse.Namespace) -> int:
+    cells = build_grid(args.temperatures, args.thinking, thinking_max_tokens=args.max_tokens)
+    if not args.score_only:
+        live = args.llm == "live"
+        plan = build_plan(args.suite, live=live, k=args.k)
+        run_sweep(cells, plan, live_executor if live else scripted_cell_executor, args.out_dir)
+    report = sweep_report(cells, read_sweep(cells, args.out_dir), known_cases())
+    markdown = render_markdown(report)
+    _write(args.out_dir / "sweep.json", report.model_dump_json(indent=2) + "\n")
+    _write(args.out_dir / "sweep.md", markdown)
+    print(markdown)
+    print(f"report: {args.out_dir / 'sweep.json'}, {args.out_dir / 'sweep.md'}")
+    return 0
+
+
+def _add_llm(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--llm",
+        choices=["scripted", "live"],
+        default="scripted",
+        help="scripted (default) makes no network call; live needs the variables of run",
+    )
+
+
+def _add_layer_c(commands: argparse._SubParsersAction) -> None:
+    judge = commands.add_parser(
+        "judge-calibrate", help="measure the contradiction judge on labelled items"
+    )
+    _add_llm(judge)
+    judge.add_argument("--split", choices=["train", "dev", "test", "all"], default="test")
+    judge.add_argument("--calibration", type=Path, default=CALIBRATION_PATH)
+    judge.add_argument("--expect-model", help="refuse any other judge model")
+    judge.add_argument("--runs", type=Path, help="also list the candidates in this run file")
+    judge.add_argument("--out", type=Path, help="JSON report")
+    judge.set_defaults(handler=_judge_calibrate)
+
+    pair = commands.add_parser("pairwise", help="compare two run files, judged in both orders")
+    pair.add_argument("a", type=Path)
+    pair.add_argument("b", type=Path)
+    _add_llm(pair)
+    pair.add_argument("--expect-model", help="refuse any other judge model")
+    pair.add_argument("--max-chars", type=int, default=MAX_ANSWER_CHARS)
+    pair.add_argument("--out", type=Path, help="JSON report")
+    pair.set_defaults(handler=_pairwise)
+
+    simulate = commands.add_parser("simulate", help="let a simulated user talk to the agent")
+    _add_llm(simulate)
+    simulate.add_argument("--scenario", action="append", help="scenario id; repeat for more")
+    simulate.add_argument("--k", type=int, default=1, help="conversations per scenario")
+    simulate.add_argument("--max-turns", type=int, default=MAX_TURNS)
+    simulate.add_argument("--out", type=Path, help="JSON report with masked transcripts")
+    simulate.set_defaults(handler=_simulate)
+
+    sweep = commands.add_parser(
+        "sweep", help="compare temperature x thinking with the service settings"
+    )
+    _add_llm(sweep)
+    sweep.add_argument("--suite", choices=["dev", "matrix"], default="dev")
+    sweep.add_argument("--k", type=int, default=BASELINE_K, help="attempts per Golden case")
+    sweep.add_argument("--temperatures", type=_floats, default=list(TEMPERATURES))
+    sweep.add_argument("--thinking", type=_switches, default=[False, True], help="off,on")
+    sweep.add_argument(
+        "--max-tokens", type=int, default=THINKING_MIN_TOKENS, help="limit with thinking on"
+    )
+    sweep.add_argument("--out-dir", type=Path, default=RUNS_DIR / "sweep")
+    sweep.add_argument(
+        "--score-only", action="store_true", help="report on the files in --out-dir, no LLM"
+    )
+    sweep.set_defaults(handler=_sweep)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.eval", description="Agent evaluation.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -310,6 +516,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     failure.add_argument("--out", type=Path)
     failure.set_defaults(handler=_promote)
+    _add_layer_c(commands)
     return parser
 
 
@@ -320,6 +527,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.handler(args)
-    except (DatasetError, PromotionError, ScoringError, ValueError, OSError) as exc:
+    except (DatasetError, PromotionError, PromptChanged, ScoringError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
