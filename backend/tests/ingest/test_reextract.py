@@ -21,6 +21,7 @@ from tests.jobs.test_pipeline import ID, World
 
 BODY = parse_govuz_page(page_html("231352")).body_text
 PUBLISHED = dt.date(2026, 10, 8)
+OPEN_ONLY = "Documents are accepted from 12 October 2026."
 BAD_QUOTE = "this sentence is not in the announcement"
 
 
@@ -45,12 +46,13 @@ class Repairer:
 
     model = "qwen-test"
 
-    def __init__(self, *answers: LlmExtraction | LlmError) -> None:
+    def __init__(self, *answers: LlmExtraction | LlmError, body: str = BODY) -> None:
+        self.body = body
         self.answers = list(answers)
         self.asked: list[tuple[LlmExtraction, list[tuple[str, str]]]] = []
 
     def reextract(self, body_text: str, previous: LlmExtraction, issues: Any) -> LlmExtraction:
-        assert body_text == BODY
+        assert body_text == self.body
         self.asked.append((previous, list(issues)))
         answer = self.answers.pop(0)
         if isinstance(answer, LlmError):
@@ -102,6 +104,26 @@ def test_first_repair_that_passes_is_taken(first: LlmExtraction, issue: tuple[st
     assert done.repaired and done.retries == 1 and done.extraction == GOOD
     assert done.result == plain(GOOD) and done.result.passed
     assert llm.asked == [(first, [issue])]  # the failed checks and nothing else
+
+
+@pytest.mark.spec("REQ-010-23")
+@pytest.mark.spec("DT-010-23")
+@pytest.mark.parametrize("repairs", [[GOOD], [None, GOOD], [None, None]])
+def test_a_window_quote_without_a_deadline_is_asked_again(repairs: list[Any]) -> None:
+    """``window_missing`` as an issue: there is a quote, but it only says when it opens. Without
+    any quote it is a ``hold_reason`` and is not asked again (see below)."""
+    body = f"{BODY}\n{OPEN_ONLY}"
+    first = extraction(window_quote=OPEN_ONLY)
+    llm = Repairer(*[answer or first for answer in repairs], GOOD, body=body)
+    done = run(llm, first, body_text=body)
+    assert [issues for _, issues in llm.asked] == [[("window", "window_missing")]] * len(repairs)
+    assert done.retries == len(repairs) <= REEXTRACT_MAX_RETRIES
+    if repairs[-1] is GOOD:
+        assert done.repaired and done.extraction == GOOD and done.result.passed
+    else:
+        assert not done.repaired and done.extraction == first
+        assert done.result == plain(first, body_text=body)
+        assert done.result.verification == "held" and done.result.hold_reason is None
 
 
 @pytest.mark.spec("REQ-010-23")

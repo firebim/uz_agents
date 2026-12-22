@@ -65,6 +65,10 @@ def test_http_and_https_endpoints_are_accepted(url: str) -> None:
         ("OTLP_ENDPOINT", "https://langfuse.test:port/v1/traces"),
         ("OTLP_ENDPOINT", "https://langfuse.test/v1 traces"),
         ("OTLP_ENDPOINT", "https://pk-lf-1:sk-lf-2@langfuse.test/v1/traces"),  # not masked in logs
+        ("OTLP_ENDPOINT", "https://langfuse.test/v1/traces?api_key=sk-lf-2"),
+        ("OTLP_ENDPOINT", "https://langfuse.test?api_key=sk-lf-2"),
+        ("OTLP_ENDPOINT", "https://langfuse.test/v1/traces?"),
+        ("OTLP_ENDPOINT", "https://langfuse.test/v1/traces#sk-lf-2"),
         ("OTLP_AUTH_HEADER", "Basic abc\r\nX-Other: 1"),
         ("OTLP_AUTH_HEADER", "Basic ключ"),
     ],

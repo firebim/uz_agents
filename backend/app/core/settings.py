@@ -215,8 +215,8 @@ def _parse_origins(value: str | None) -> tuple[str, ...] | None:
 def _parse_http_url(value: str | None) -> str | None:
     """An absolute ``http(s)`` URL, unset = ``""``; ``None`` on a format error.
 
-    A user or password in it is refused: this value is not masked in logs, and
-    ``OTLP_AUTH_HEADER`` is the place for a key.
+    A user, password, query or fragment in it is refused: this value is not masked in logs,
+    and ``OTLP_AUTH_HEADER`` is the place for a key.
     """
     if value is None:
         return ""
@@ -227,7 +227,7 @@ def _parse_http_url(value: str | None) -> str | None:
         return None
     if parts.scheme not in ("http", "https") or not parts.hostname or re.search(r"\s", value):
         return None
-    return None if "@" in parts.netloc else value
+    return None if "@" in parts.netloc or "?" in value or "#" in value else value
 
 
 def _commit_version(env: Mapping[str, str]) -> str:

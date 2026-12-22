@@ -270,10 +270,58 @@ _UZ_AFTER = (
     rf"|ishonma|soxta|aldov|firib|noto{_A}g{_A}ri)"
 )
 _RU_GAP = r"(?:(?!не\b)\w+\s+){0,2}"
+# "Adding to the calendar" as a noun says nothing by itself: "Добавление в календарь сейчас
+# недоступно". It is a claim with a word for "finished" before or behind it. Only short forms
+# are: "завершённых", "прошедших" and "готовых" describe something else.
 _RU_ADDING = r"(?:добавлени|внесени|создани|сохранени)\w*"
-_RU_FINISHED = r"(?:выполнен|заверш[её]н|произвед[её]н|сделан|успешн|готов|прош)\w*"
-_RU_DONE_GAP = (  # up to 3 words, none of which denies it or puts it off
-    r"(?:(?!(?:не|нельзя|будет|может|можно|невозможн\w*|недоступн\w*)\b)\w+\s+){0,3}"
+_RU_ADDED_THING = r"(?:добавление|внесение|создание|сохранение)"
+_RU_FINISHED = (
+    r"(?:(?:выполнен|заверш[её]н|закончен|произвед[её]н|провед[её]н|сделан|осуществл[её]н"
+    r"|подтвержд[её]н|оформлен|успешн|готов)(?:о|а|ы)?|заверши(?:лось|лась|лся)|удалось"
+    r"|про(?:изо)?ш(?:ло|ла|ёл|ел|ли)|состоял(?:ось|ась|ся|ись))\b"
+)
+_RU_I_FINISHED = (
+    r"(?:выполнил|завершил|закончил|произв[её]л|пров[её]л|сделал|осуществил|подтвердил)(?:а|и|о)?\b"
+)
+_RU_REFUSED = (
+    r"(?:не|нельзя|(?:не)?возможн\w*|(?:не)?доступн\w*|закрыт\w*|отключ[её]н\w*|запрещ[её]н\w*)\b"
+)
+# Words between the two. None of them denies it, puts it off or makes it a condition.
+_RU_DONE_WORD = (
+    rf"(?:(?!\(?(?:{_RU_REFUSED}|(?:будет|будут|станет|может|могут|можно|должн\w*|нужно|надо|быть"
+    r"|если|когда|пока|как|\w+ть(?:ся)?)\b))[^\s,]+\s+)"
+)
+_RU_SEP = r"[\s:—–·(-]{1,6}"
+# "Приём завершён: добавление в календарь недоступно": something else is finished.
+_RU_NOT_REFUSED = (
+    r"\b(?!(?:\s+(?:(?!(?:и|а|но)\b)\w+\s+){0,6}"
+    r"|\s*[:—–·(-]\s*(?:(?:сейчас|пока|ещ[её]|временно|уже|к сожалению)\s+){0,2})"
+    rf"(?:{_RU_REFUSED}|(?:будет|будут|может|могут|можно)\b))"
+)
+_RU_NOT_TAKEN_BACK = (  # "выполнено не было"
+    rf"(?!\s+(?:(?:пока|сейчас|ещ[её])\s+)?(?:не\s+был\w*|быть\s+не|(?!не\b){_RU_REFUSED}))"
+)
+_RU_NOUN_DONE = "|".join(
+    (
+        rf"\b{_RU_ADDING}\b.{{0,80}}календар\w*{_RU_SEP}{_RU_DONE_WORD}{{0,6}}"
+        rf"\(?{_RU_FINISHED}{_RU_NOT_TAKEN_BACK}",
+        rf"календар\w*\s+(?:\w+\s+){{0,2}}{_RU_ADDING}{_RU_SEP}{_RU_DONE_WORD}{{0,6}}"
+        rf"\(?{_RU_FINISHED}{_RU_NOT_TAKEN_BACK}",
+        rf"\b{_RU_I_FINISHED}{_RU_SEP}{_RU_DONE_WORD}{{0,3}}"
+        rf"(?:{_RU_ADDED_THING}\b.{{0,80}}календар|календар\w*\s+(?:\w+\s+){{0,2}}{_RU_ADDED_THING}\b)",
+        rf"\b{_RU_FINISHED}{_RU_SEP}{_RU_DONE_WORD}{{0,3}}"
+        rf"(?:{_RU_ADDED_THING}\b.{{0,80}}календар\w*|календар\w*\s+(?:\w+\s+){{0,2}}{_RU_ADDED_THING})"
+        rf"{_RU_NOT_REFUSED}",
+    )
+)
+# A colon ends a clause, but not between these two: "Добавление в календарь: выполнено".
+_RU_NOUN_COLON = re.compile(
+    rf"(\b{_RU_ADDING}\b[^.!?\n:;,]{{0,80}}календар\w*(?:\s+\w+){{0,6}}"
+    rf"|календар\w*\s+(?:\w+\s+){{0,2}}{_RU_ADDING}(?:\s+\w+){{0,3}})\s*:"
+    rf"(?={_RU_SEP}{_RU_DONE_WORD}{{0,6}}{_RU_FINISHED})"
+    rf"|(\b(?:{_RU_FINISHED}|{_RU_I_FINISHED}))\s*:"
+    rf"(?={_RU_SEP}{_RU_DONE_WORD}{{0,3}}(?:{_RU_ADDED_THING}|календар\w*)\b)",
+    re.IGNORECASE,
 )
 _KO_GAP = r"(?:(?!안\s|못\s)\S+\s+)"
 # A finished predicate. "충족해야", "있어야" only look like one: they say what is required.
@@ -393,18 +441,16 @@ _RULES = (
         rf"{_EN_BEFORE}|\bbutton\b|\b(?:to|can|could|will|would|may|must|should) (?:be|have)\s*$",
         _EN_AFTER,
     ),
-    # "Добавление", "внесение" and "создание" name the action and do not say that it was done:
-    # "Добавление в календарь сейчас недоступно". They only count with a word for "finished".
     _rule(
         "calendar_done",
         r"\b(?:добавил\w*|добавлен(?!и)\w*|вн[её]с|внесла|внесли|внес[её]н(?!и)\w*|записал\w*"
         r"|сохранил\w*|поставил\w*)\b.{0,80}календар"
         r"|календар\w*\s+(?:\w+\s+){0,3}(?:добавил\w*|добавлен(?!и)\w*|вн[её]с|внесла|внесли"
         r"|внес[её]н(?!и)\w*|записал\w*|создан(?!и)\w*)\b"
-        rf"|\b{_RU_ADDING}\b.{{0,80}}календар\w*\s+{_RU_DONE_GAP}{_RU_FINISHED}\b"
-        rf"|календар\w*\s+(?:\w+\s+){{0,2}}{_RU_ADDING}\s+{_RU_DONE_GAP}{_RU_FINISHED}\b"
-        r"|\b(?:уже|теперь)\s+(?:(?:есть|находится|стоит|отмечен\w*|записан\w*|сохран[её]н\w*)\s+)?"
-        r"в\s+(?:(?:ваш|тво|сво)\w*\s+)?календаре\b",
+        rf"|{_RU_NOUN_DONE}"
+        r"|(?<!появится )(?<!появятся )(?<!окажется )(?<!окажутся )"
+        r"\b(?:уже|теперь)\s+(?:(?:есть|находится|стоит|отмечен\w*|записан\w*|сохран[её]н\w*)\s+)?"
+        r"в\s+(?:(?:ваш|тво|сво)\w*\s+)?календаре\b(?!\s+(?:агентств|ведомств)\w*)",
         rf"{_RU_BEFORE}|\bкнопк\w*|\b(?:может|можно|могут|будет)\b.{{0,20}}$",
         _RU_AFTER,
     ),
@@ -555,6 +601,8 @@ def find_claims(text: str) -> list[FoundClaim]:
     ids = notice_ids_in_text(plain)
     for notice in sorted(ids, key=len, reverse=True):  # an id has ":" and "-" in it
         plain = plain.replace(notice, f"NTC{ids.index(notice)}X")
+
+    plain = _RU_NOUN_COLON.sub(lambda m: f"{m[1] or m[2]} —", plain)
 
     def named(part: str) -> tuple[str, ...]:
         numbers = dict.fromkeys(int(n) for n in re.findall(r"NTC(\d{1,4})X", part))
