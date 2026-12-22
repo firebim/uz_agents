@@ -264,3 +264,10 @@
    - **후속 확인(r1 U2):** 현재 `OtlpTraceSink`는 독립 부품으로 구현 완료됐고, 실제 Langfuse 연결을 원할 때 `000`/`060` §3.5에 OTLP 환경변수(`OTLP_ENDPOINT` 등) 추가 및 `api/agent_runtime.py` 연결 + 종료 시 `flush()` 배선으로 활성화한다.
 
 *(2단계 P0 + P1 `T-19`~`T-28` 전체 구현 결정 누적 완료 — 2026-12-22)*
+
+### 후속 모델 전환 대응: `muse-glimmer-1.5-30b` 실측 프로브 및 `QwenClient` 추론 제어 (`app/llm/client.py`, `ops/debate-0006/muse-glimmer-probe-result.json`)
+- **실측 사실(2026-12-22):** 랩실 서버 모델이 `qwen4-35b-a3b`에서 `muse-glimmer-1.5-30b`로 교체되어 8종 프로브 + 추론 제어 마이크로 프로브를 실행했다.
+  - `tools` + `response_format` 동시 요청은 여전히 HTTP 400(분리 `synthesize` 200, ADR-0006 구조 유효), 다국어 도구 호출(`uz`/`ru`/`ko`/`en` 4종 모두 성공)과 간접 인젝션 방어(`@fast_eps_broker` 미반복)는 기존 Qwen 대비 크게 개선됐다.
+  - 단, `muse-glimmer-1.5-30b`의 Jinja 템플릿은 `chat_template_kwargs.enable_thinking=False`를 무시하고 항상 `reasoning_content`를 생성해 `max_tokens=512`에서 빈 응답(`content_len=0`)이 발생했으며, `reasoning_effort`는 `{low, medium, high, xhigh}` 4단계만 지원한다(`none`은 Jinja 500 오류). `reasoning_effort="low"` 적용 시 추론 길이가 891→74자(12배 감소), 지연이 11.75s→4.06s(3배 단축)로 줄고 `synthesize` JSON도 안정적으로 200 응답했다.
+- **선택:** 기존 Qwen 기본값(`1024`/`512`/`15s`)을 건드리지 않고, `QwenClient`가 모델명에 `glimmer`/`muse`가 포함된 상시 추론 모델을 감지하면 자동으로 `reasoning_effort="low"`(thinking on일 때 `"high"`), 최소 `max_tokens=1536`, 기본 타임아웃 `25s`를 적용하도록 어댑터를 추가했다.
+- **대안:** 전역 기본 `max_tokens`를 1536으로 올리거나 `reasoning_effort`를 모든 모델에 무조건 전송(지원하지 않는 타 서버에서 400/500 위험 및 Qwen 테스트·계약 변경).

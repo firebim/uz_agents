@@ -13,6 +13,8 @@ import pytest
 
 from app.llm.cassette import Cassette, CassetteMiss, RecordingLlm, ReplayLlm
 from app.llm.client import (
+    ALWAYS_THINKING_MIN_TOKENS,
+    ALWAYS_THINKING_TIMEOUT_SECONDS,
     CHAT_TIMEOUT_SECONDS,
     THINKING_MIN_TOKENS,
     THINKING_TIMEOUT_SECONDS,
@@ -67,12 +69,12 @@ class Server:
         body = {"id": "x", "object": "chat.completion", "created": 0, "model": "m"}
         return httpx.Response(200, json=body | {"choices": [choice], "usage": self.usage})
 
-    def client(self) -> QwenClient:
+    def client(self, model: str = "qwen-test") -> QwenClient:
         ticks = iter(range(0, 1000, 2))  # every call takes "2 seconds"
         return QwenClient(
             base_url=BASE_URL,
             api_key=API_KEY,
-            model="qwen-test",
+            model=model,
             http_client=httpx.Client(transport=httpx.MockTransport(self)),
             timer=lambda: float(next(ticks)),
         )
@@ -265,3 +267,31 @@ def test_changed_sampling_is_another_request() -> None:
         ReplayLlm(Cassette("qwen-test", entries)).chat_with_tools(
             MESSAGES, TOOLS, options=ChatOptions(temperature=0)
         )
+
+
+@pytest.mark.spec("REQ-060-2")
+def test_always_thinking_model_sets_low_reasoning_effort_and_headroom() -> None:
+    """muse-glimmer-1.5-30b ignores enable_thinking=False and requires reasoning_effort."""
+    server = Server(
+        message(None, ("t", "{}")),
+        message(json.dumps(ANSWER)),
+        message(json.dumps(ANSWER)),
+    )
+    client = server.client(model="muse-glimmer-1.5-30b")
+
+    client.chat_with_tools(MESSAGES, TOOLS)
+    tool_payload = server.payload(0)
+    assert tool_payload["reasoning_effort"] == "low"
+    assert tool_payload["max_tokens"] == ALWAYS_THINKING_MIN_TOKENS
+    assert server.requests[0].extensions["timeout"]["read"] == ALWAYS_THINKING_TIMEOUT_SECONDS
+
+    client.chat_structured(MESSAGES, AgentCommentary, options=ChatOptions(max_tokens=512))
+    synth_payload = server.payload(1)
+    assert synth_payload["reasoning_effort"] == "low"
+    assert synth_payload["max_tokens"] == ALWAYS_THINKING_MIN_TOKENS
+
+    client.chat_structured(MESSAGES, AgentCommentary, options=ChatOptions(enable_thinking=True))
+    think_payload = server.payload(2)
+    assert think_payload["reasoning_effort"] == "high"
+    assert think_payload["max_tokens"] == THINKING_MIN_TOKENS
+    assert server.requests[2].extensions["timeout"]["read"] == THINKING_TIMEOUT_SECONDS

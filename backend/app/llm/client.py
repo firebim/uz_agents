@@ -29,9 +29,9 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 from openai import OpenAI
@@ -63,6 +63,9 @@ __all__ = [
     "AGENT_MAX_TOKENS",
     "SYNTHESIZE_MAX_TOKENS",
     "THINKING_MIN_TOKENS",
+    "ALWAYS_THINKING_MIN_TOKENS",
+    "ALWAYS_THINKING_TIMEOUT_SECONDS",
+    "ReasoningEffort",
     "ChatOptions",
     "ChatRequest",
     "LlmUsage",
@@ -102,6 +105,21 @@ SYNTHESIZE_MAX_TOKENS = 512
 
 THINKING_MIN_TOKENS = 4096
 """Least ``max_tokens`` with thinking on: less can end in an empty answer (ADR-0006, T-20)."""
+
+ALWAYS_THINKING_MIN_TOKENS = 1536
+"""Minimum ``max_tokens`` for always-thinking models (e.g. ``muse-glimmer-1.5-30b``) where
+``chat_template_kwargs.enable_thinking=False`` is ignored and reasoning still consumes tokens."""
+
+ALWAYS_THINKING_TIMEOUT_SECONDS = 25.0
+"""Default per-call timeout for always-thinking models at ``reasoning_effort='low'``."""
+
+ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
+
+
+def _always_thinks(model: str) -> bool:
+    """Models that ignore ``enable_thinking=False`` and use ``reasoning_effort``."""
+    lowered = model.casefold()
+    return "glimmer" in lowered or "muse" in lowered
 
 
 class LlmError(Exception):
@@ -158,6 +176,8 @@ class ChatOptions:
     """``None``: the limit of the call, or ``THINKING_MIN_TOKENS`` with thinking on."""
     timeout: float | None = None
     """``None``: ``CHAT_TIMEOUT_SECONDS``, or ``THINKING_TIMEOUT_SECONDS`` with thinking on."""
+    reasoning_effort: ReasoningEffort | None = None
+    """Optional OpenAI ``reasoning_effort`` for always-thinking models (e.g. muse-glimmer)."""
 
     def __post_init__(self) -> None:
         if self.max_tokens is not None:
@@ -213,6 +233,8 @@ class ChatRequest:
             fields["parallel_tool_calls"] = True
         if self.response_format:
             fields["response_format"] = dict(self.response_format)
+        if self.options.reasoning_effort is not None:
+            fields["reasoning_effort"] = self.options.reasoning_effort
         return fields
 
 
@@ -443,6 +465,8 @@ class QwenClient:
         follow_up: Sequence[Mapping[str, Any]] = (),
         **extra: Any,
     ) -> str:
+        if _always_thinks(self.model) and "reasoning_effort" not in extra:
+            extra = {**extra, "reasoning_effort": "low"}
         try:
             response = self._client.chat.completions.create(
                 model=self.model,
@@ -517,6 +541,29 @@ class QwenClient:
         usage = _read_usage(response, message, latency_ms)
         return choice, usage
 
+    def _adapt_options(self, options: ChatOptions, default_max: int) -> ChatOptions:
+        """Apply model-specific reasoning controls without changing Qwen defaults."""
+        if not _always_thinks(self.model):
+            return options
+        effort: ReasoningEffort = options.reasoning_effort or (
+            "high" if options.enable_thinking else "low"
+        )
+        if options.enable_thinking:
+            max_tokens = options.max_tokens
+            timeout = options.timeout
+        else:
+            base_tokens = options.max_tokens if options.max_tokens is not None else default_max
+            max_tokens = max(base_tokens, ALWAYS_THINKING_MIN_TOKENS)
+            timeout = (
+                options.timeout if options.timeout is not None else ALWAYS_THINKING_TIMEOUT_SECONDS
+            )
+        return replace(
+            options,
+            reasoning_effort=effort,
+            max_tokens=max_tokens,
+            timeout=timeout,
+        )
+
     def chat_with_tools(
         self,
         messages: Sequence[Mapping[str, Any]],
@@ -526,7 +573,8 @@ class QwenClient:
         response_format: Mapping[str, Any] | None = None,
     ) -> ToolChatResult:
         """One agent round. ``response_format`` exists only to be refused with ``tools``."""
-        choice, usage = self._chat(tools_request(messages, tools, options, response_format))
+        adapted = self._adapt_options(options, AGENT_MAX_TOKENS)
+        choice, usage = self._chat(tools_request(messages, tools, adapted, response_format))
         sent = choice.message.tool_calls or ()
         if sent and choice.finish_reason == "length":  # the last arguments may be cut
             raise LlmError("truncated")
@@ -545,7 +593,8 @@ class QwenClient:
         tools: Sequence[Mapping[str, Any]] | None = None,
     ) -> StructuredResult[T]:
         """One answer that fits ``schema``. ``tools`` exists only to be refused."""
-        choice, usage = self._chat(structured_request(messages, schema, options, tools))
+        adapted = self._adapt_options(options, SYNTHESIZE_MAX_TOKENS)
+        choice, usage = self._chat(structured_request(messages, schema, adapted, tools))
         content = choice.message.content
         if not content:
             raise LlmError("truncated" if choice.finish_reason == "length" else "empty_response")
