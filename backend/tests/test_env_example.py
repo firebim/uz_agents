@@ -30,6 +30,8 @@ ENV_000 = {
     "PLAYGROUND_DAILY_LIMIT": False,
     "TRACE_HMAC_KEY": True,
     "TRUSTED_PROXY_HOPS": False,
+    "OTLP_ENDPOINT": False,
+    "OTLP_AUTH_HEADER": True,
     "VITE_API_BASE_URL": False,
     "VITE_ALLOW_MOCK_WEBAPP": False,
 }

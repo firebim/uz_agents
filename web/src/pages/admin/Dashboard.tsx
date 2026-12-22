@@ -1,6 +1,6 @@
 /**
  * Agency dashboard (050 REQ-050-7~10·15~17): notice table with counts, reach and post→alert
- * lag, recent job runs, the seven demo presets and the demo reset (behind a confirm panel).
+ * lag, recent job runs, agent metrics (060), the seven demo presets and the demo reset (behind a confirm panel).
  *
  * Contract values (states, codes, field names, preset names) are shown as-is, never
  * translated (REQ-050-15). Only aggregates are shown: no person appears here.
@@ -12,6 +12,7 @@ import { SourceLine } from "../../components/SourceLine";
 import { openSourceLink, type TelegramPort } from "../../telegram/port";
 import type { DashboardResponse, DemoResetResult, JobRunView, NoticeStat } from "../../types/contracts";
 import { isForbidden, type AdminApi } from "./adminApi";
+import { AgentMetricsPanel } from "./AgentMetricsPanel";
 import { PRESETS, runPreset, type Preset, type PresetStep, type Timers } from "./presets";
 
 export interface DashboardProps {
@@ -173,6 +174,7 @@ export function Dashboard({ api, port, onOpenTrace, onForbidden, onConfig, timer
           <section aria-label="runs">
             <RunTable runs={data.runs} />
           </section>
+          <AgentMetricsPanel api={api} onForbidden={onForbidden} revision={data} />
         </>
       )}
     </main>

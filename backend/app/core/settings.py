@@ -16,6 +16,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr
 
@@ -73,6 +74,7 @@ SECRET_NAMES: tuple[str, ...] = (
     "ADMIN_TELEGRAM_IDS",
     "DEMO_TELEGRAM_IDS",
     "TRACE_HMAC_KEY",
+    "OTLP_AUTH_HEADER",
 )
 
 PLAYGROUND_DAILY_LIMIT_DEFAULT = 300
@@ -85,6 +87,7 @@ _TRACE_KEY_LABEL = b"uz-agents/trace-hmac/v1"
 
 _POSITIVE_INT = re.compile(r"^[1-9][0-9]*$")
 _COUNT = re.compile(r"^[0-9]{1,9}$")
+_HEADER_VALUE = re.compile(r"^[\x20-\x7e]+$")
 
 
 class ConfigError(Exception):
@@ -126,6 +129,10 @@ class Settings:
     playground_daily_limit: int = PLAYGROUND_DAILY_LIMIT_DEFAULT
     trace_hmac_key: SecretStr = field(default_factory=_empty_secret)
     trusted_proxy_hops: int = TRUSTED_PROXY_HOPS_DEFAULT
+    otlp_endpoint: str = ""
+    """Full OTLP/HTTP traces URL. Empty: no trace leaves the service."""
+    otlp_auth_header: SecretStr = field(default_factory=_empty_secret)
+    """The whole ``Authorization`` value, e.g. ``Basic <base64>``."""
     version: str = "dev"
 
     def secret_values(self) -> list[str]:
@@ -140,8 +147,11 @@ class Settings:
                 self.llm_api_key,
                 self.admin_token,
                 self.trace_hmac_key,
+                self.otlp_auth_header,
             )
         ]
+        # ``Basic <token>``: the token is as secret on its own.
+        values += self.otlp_auth_header.get_secret_value().split()[1:]
         values += [str(i) for i in self.admin_telegram_ids | self.demo_telegram_ids]
         return [v for v in values if v]
 
@@ -202,6 +212,24 @@ def _parse_origins(value: str | None) -> tuple[str, ...] | None:
     return tuple(parts)
 
 
+def _parse_http_url(value: str | None) -> str | None:
+    """An absolute ``http(s)`` URL, unset = ``""``; ``None`` on a format error.
+
+    A user or password in it is refused: this value is not masked in logs, and
+    ``OTLP_AUTH_HEADER`` is the place for a key.
+    """
+    if value is None:
+        return ""
+    try:
+        parts = urlsplit(value)
+        _ = parts.port  # raises for a port that is no number
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or re.search(r"\s", value):
+        return None
+    return None if "@" in parts.netloc else value
+
+
 def _commit_version(env: Mapping[str, str]) -> str:
     """First 7 characters of the deployed commit (``HealthResponse.version``)."""
     commit = _get(env, "RENDER_GIT_COMMIT") or _get(env, "GIT_COMMIT")
@@ -260,6 +288,12 @@ def load_settings(component: Component, environ: Mapping[str, str] | None = None
     )
     if proxy_hops is None:
         bad.append("TRUSTED_PROXY_HOPS")
+    otlp_endpoint = _parse_http_url(_get(env, "OTLP_ENDPOINT"))
+    if otlp_endpoint is None:
+        bad.append("OTLP_ENDPOINT")
+    otlp_auth = _get(env, "OTLP_AUTH_HEADER")
+    if otlp_auth is not None and not _HEADER_VALUE.match(otlp_auth):
+        bad.append("OTLP_AUTH_HEADER")
 
     if bad:
         error = ConfigError(bad)
@@ -295,5 +329,7 @@ def load_settings(component: Component, environ: Mapping[str, str] | None = None
             _get(env, "TRACE_HMAC_KEY") or _derive_trace_key(_get(env, "ADMIN_TOKEN"))
         ),
         trusted_proxy_hops=TRUSTED_PROXY_HOPS_DEFAULT if proxy_hops is None else proxy_hops,
+        otlp_endpoint=otlp_endpoint or "",
+        otlp_auth_header=secret("OTLP_AUTH_HEADER"),
         version=_commit_version(env),
     )

@@ -66,6 +66,9 @@ __all__ = ["create_app", "CORS_METHODS", "CORS_HEADERS"]
 
 logger = logging.getLogger("app.main")
 
+OTLP_FLUSH_SECONDS = 4.0
+"""Added to ``telegram_agent.DRAIN_SECONDS`` this stays below the 30 s that Render gives us."""
+
 CORS_METHODS = ["GET", "PUT", "POST", "OPTIONS"]
 """REQ-000-16."""
 
@@ -209,7 +212,13 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.error("agent_trace_reclaim_failed error=%s", type(exc).__name__)
     await agent.start()
     yield
-    await agent.stop()
+    try:
+        await agent.stop()
+    finally:
+        # After the turns, which store their traces last.
+        otlp = app.state.agent.otlp
+        if otlp is not None and not await asyncio.to_thread(otlp.flush, OTLP_FLUSH_SECONDS):
+            logger.warning("agent_trace_export_unfinished")
 
 
 def create_app(

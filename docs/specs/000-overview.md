@@ -207,10 +207,12 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | `PLAYGROUND_DAILY_LIMIT` | ○ | | | | 아니오 | 1 이상 정수(기본 `300`). 공개 Playground 전역 일일 라이브 상한(060) |
 | `TRACE_HMAC_KEY` | ○ | | | | 예 | Trace `session_ref` HMAC 키. 없으면 `ADMIN_TOKEN`에서 도출(060) |
 | `TRUSTED_PROXY_HOPS` | ○ | | | | 아니오 | 0 이상 정수(기본 `1`). IP 제한에서 신뢰할 프록시 hop 수(060) |
+| `OTLP_ENDPOINT` | ○ | | | | 아니오 | OTLP/HTTP Trace 수신 URL 전체(`http` \| `https`, URL 안의 사용자·비밀번호 금지). 없으면 내보내지 않음(060) |
+| `OTLP_AUTH_HEADER` | ○ | | | | 예 | `OTLP_ENDPOINT`로 보낼 `Authorization` 헤더 값 전체(`Basic …` \| `Bearer …`)(060) |
 | `VITE_API_BASE_URL` | | | | ● | 아니오 | 번들에 공개됨 |
 | `VITE_ALLOW_MOCK_WEBAPP` | | | | ○ | 아니오 | `true` \| `false`(기본) |
 
-*(Phase 2 에이전트·Playground·Trace용 선택 환경변수 `AGENT_ENABLED`, `PLAYGROUND_DAILY_LIMIT`, `TRACE_HMAC_KEY`, `TRUSTED_PROXY_HOPS` 등은 [060-agent-chat.md §3.5](060-agent-chat.md)에서 정의하며, 구현 시 이 표와 `render.yaml`·`.env.example`을 함께 갱신한다.)*
+*(Phase 2 에이전트·Playground·Trace용 선택 환경변수 `AGENT_ENABLED`, `PLAYGROUND_DAILY_LIMIT`, `TRACE_HMAC_KEY`, `TRUSTED_PROXY_HOPS`, `OTLP_ENDPOINT`, `OTLP_AUTH_HEADER` 등은 [060-agent-chat.md §3.5](060-agent-chat.md)에서 정의하며, 구현 시 이 표와 `render.yaml`·`.env.example`을 함께 갱신한다.)*
 
 ### 3.6 저장소 구조와 CI 공통 검사
 - 구조: `backend/app/{core,schemas,api,ingest,jobs,llm,notify,rules,agent,eval}/`, `backend/tests/`, `web/src/{telegram,i18n,lib/clock.ts,pages}/`, `fixtures/notices/{real,demo}/`, `fixtures/expected/`, `.github/workflows/{ci,health,pipeline,remind}.yml`. 작업 실행 기록(`job_runs`) 스키마·표시는 050이, 에이전트 대화·추적(`agent_turns`·`agent_runs`·`agent_steps`)은 060이, 평가 하네스(`app/eval/`)는 070이 소유한다.
@@ -291,3 +293,4 @@ Render 무료는 월 750시간이라 상시 켜는 서비스는 API 1개뿐이�
 | 2026-12-13 | Approved | 사용자 결정 7건 반영(010~050 API·환경변수·`ingest/`·`job_runs` 역반영, `demo_mode` cron CLI 자동 스킵, 50키 한도에서 `admin.*` 제외, `[CACHED]` 유지, 용어집 반영) 및 승인 (agy) | REQ-000-17·23, §3.3·3.5·3.6 |
 | 2026-12-15 | Approved | ADR-0006 반영: REQ-000-28 LLM 경계 개정(`langchain_openai` 금지·마스킹 대화 허용), 060/070 구성요소·API·CI 검사 목록 추가 및 사용자 승인 (agy) | REQ-000-28, §3.1·3.3·3.5·3.6 |
 | 2026-12-15 | Approved | 060 §3.5에서 승인된 선택 API 환경변수 4종(`AGENT_ENABLED`·`PLAYGROUND_DAILY_LIMIT`·`TRACE_HMAC_KEY`·`TRUSTED_PROXY_HOPS`)을 §3.5 표에 동기화, 규칙 변경 없음 (Claude, T-21) | §3.5 |
+| 2026-12-22 | Approved | 060 §3.5의 선택 API 환경변수 2종(`OTLP_ENDPOINT`, 비밀 `OTLP_AUTH_HEADER`)을 §3.5 표에 동기화. 사용자 승인 (Claude) | §3.5 |

@@ -6,6 +6,8 @@
  */
 import { ApiError } from "../../api/client";
 import type {
+  AgentMetricsResponse,
+  AgentRunSummary,
   ConfigResponse,
   DashboardResponse,
   DemoResetResult,
@@ -22,6 +24,10 @@ export interface AdminApi {
   putClock(date: string | null): Promise<ConfigResponse>;
   runJob(job: JobName, body?: PipelineRunRequest): Promise<JobAccepted>;
   resetDemo(): Promise<DemoResetResult>;
+  /** The last 24 h (060 REQ-060-18). */
+  fetchAgentMetrics(): Promise<AgentMetricsResponse>;
+  /** The newest 20 runs, without any reference to a user (060 §3.1). */
+  fetchAgentTraces(): Promise<AgentRunSummary[]>;
 }
 
 export interface AdminApiOptions {
@@ -66,6 +72,8 @@ export function createAdminApi(opts: AdminApiOptions): AdminApi {
     putClock: (date) => request<ConfigResponse>("PUT", "/admin/clock", { date }),
     runJob: (job, body) => request<JobAccepted>("POST", `/admin/jobs/${job}`, body),
     resetDemo: () => request<DemoResetResult>("POST", "/admin/demo/reset"),
+    fetchAgentMetrics: () => request<AgentMetricsResponse>("GET", "/admin/agent/metrics?window_hours=24"),
+    fetchAgentTraces: () => request<AgentRunSummary[]>("GET", "/admin/agent/traces?limit=20"),
   };
 }
 
