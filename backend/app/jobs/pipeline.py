@@ -41,6 +41,7 @@ from app.ingest.collect import (
     list_live,
     load_fixture,
     resolve_fixture_dir,
+    verify_with_feedback,
 )
 from app.ingest.store import (
     NoticeSnapshotRow,
@@ -61,6 +62,7 @@ from app.llm.client import (
     LlmClient,
     LlmError,
     RecordedLlm,
+    can_reextract,
     extract_with_retry,
 )
 from app.llm.prompts import PROMPT_VERSION
@@ -174,6 +176,16 @@ class _CountingLlm:
         self._report.llm_calls += 1
         return self._inner.extract(body_text)
 
+    @property
+    def can_reextract(self) -> bool:
+        return can_reextract(self._inner)
+
+    def reextract(
+        self, body_text: str, previous: LlmExtraction, issues: Sequence[tuple[str, str]]
+    ) -> LlmExtraction:
+        self._report.llm_calls += 1
+        return self._inner.reextract(body_text, previous, issues)  # type: ignore[attr-defined]
+
     def summarize(self, body_text: str, lang):  # type: ignore[no-untyped-def]
         self._report.llm_calls += 1
         return self._inner.summarize(body_text, lang)
@@ -203,7 +215,7 @@ class _Run:
         self.request = request
         self.store = store
         self.report = PipelineReport(run_id=run_id, mode=request.mode, llm=request.llm)
-        self._live_llm: LlmClient | None = None
+        self._live_llm: _CountingLlm | None = None
         self._recorded: RecordedLlm | None = None
 
     def now(self) -> dt.datetime:
@@ -211,7 +223,7 @@ class _Run:
 
     # --- LLM ---------------------------------------------------------------------------
 
-    def live_llm(self) -> LlmClient | None:
+    def live_llm(self) -> _CountingLlm | None:
         if self.request.llm != "live" or self.deps.llm_factory is None:
             return None
         if self._live_llm is None:
@@ -252,10 +264,24 @@ class _Run:
             extraction = extract_with_retry(llm, body_text)
         except LlmError:
             return None, "llm_failed", "llm", model  # DT-010-21
-        self.store.put_cached_extraction(
-            chash, PROMPT_VERSION, model, extraction.model_dump(mode="json")
-        )
-        return extraction, "ok", "llm", model
+        return extraction, "ok", "llm", model  # cached by ``new_version`` after repairs
+
+    def repair(
+        self, snapshot: NoticeSnapshotRow, extraction: LlmExtraction, result: VersionResult
+    ) -> tuple[LlmExtraction, VersionResult]:
+        """Bounded re-extraction of a fresh live answer that is held (T-28, ADR-0006 D1)."""
+        llm = self.live_llm()
+        if result.passed or llm is None or not llm.can_reextract:
+            return extraction, result
+        inputs = {
+            "notice_id": snapshot.notice_id,
+            "body_text": snapshot.body_text,
+            "published_on": snapshot.published_on,
+        }
+        self.store.commit()  # as in ``extract``: no transaction stays open during LLM calls
+        done = verify_with_feedback(llm, extraction=extraction, **inputs)
+        assert done.extraction is not None
+        return done.extraction, done.result
 
     def _model(self) -> str:
         llm = self.live_llm()
@@ -328,6 +354,13 @@ class _Run:
             extraction=extraction,
             outcome=outcome,
         )
+        if source == "llm" and extraction is not None:
+            extraction, result = self.repair(snapshot, extraction, result)
+            # Only now: after a crash between the calls, the next run starts over instead of
+            # reading a failed answer from the cache (REQ-010-10).
+            self.store.put_cached_extraction(
+                snapshot.content_hash, PROMPT_VERSION, model, extraction.model_dump(mode="json")
+            )
         snapshot_at = utc(notice.snapshot_at) if notice.source_kind == "snapshot" else None
         rules = build_rules_input(
             notice_id=notice.id,

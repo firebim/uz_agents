@@ -38,6 +38,8 @@ __all__ = [
     "condition_params",
     "assign_groups",
     "verify_version",
+    "RECOVERABLE_CODES",
+    "recoverable_issues",
     "build_rules_input",
 ]
 
@@ -252,6 +254,35 @@ def verify_version(
         result.open_on = result.open_on if window_ok else None
         result.deadline = result.deadline if window_ok else None
     return result
+
+
+RECOVERABLE_CODES = frozenset(
+    {
+        "quote_missing",
+        "quote_too_short",
+        "quote_elided",
+        "quote_not_found",
+        "number_not_in_quote",
+        "date_unparseable",
+        "date_ambiguous",
+        "date_inconsistent",
+        "bound_unknown",
+        "window_missing",
+    }
+)
+"""Errors that a better quote can fix. An allow list: a new code is not retried unreviewed."""
+
+
+def recoverable_issues(result: VersionResult) -> list[VerificationIssue]:
+    """The errors worth one more LLM call, or ``[]`` if a better quote cannot make it pass.
+
+    A ``hold_reason`` (no published date, no window, no conditions, too long, LLM failure) says
+    that something is absent, not misquoted. Asking again would only invite an invention.
+    """
+    if result.verification != "held" or result.hold_reason is not None:
+        return []
+    errors = [i for i in result.issues if i.severity == "error"]
+    return errors if all(i.code in RECOVERABLE_CODES for i in errors) else []
 
 
 def _build_conditions(notice_id: str, checked: list[_Checked]) -> list[Condition]:

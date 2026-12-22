@@ -8,6 +8,9 @@
   optional ``llm.json``) under ``fixtures/notices/real/`` or ``fixtures/notices/demo/``. No
   network. ``source_url``, ``fetched_at`` and ``published_on`` come from ``meta.json``.
 
+:func:`verify_with_feedback` checks the first extraction of a body and lets the LLM repair it a
+bounded number of times (T-28).
+
 How a fetched page becomes snapshots and versions (DT-010-28~32) is in
 ``app.jobs.pipeline``.
 """
@@ -35,7 +38,15 @@ from app.ingest.body_text import (
     is_attachment_link,
     parse_govuz_page,
 )
+from app.ingest.verify import (
+    ExtractOutcome,
+    VersionResult,
+    recoverable_issues,
+    verify_version,
+)
+from app.llm.client import LlmError, ReextractingLlm
 from app.schemas.common import SourceKind
+from app.schemas.extraction import LlmExtraction, VerificationIssue
 
 __all__ = [
     "GOVUZ_LIST_URL",
@@ -55,6 +66,9 @@ __all__ = [
     "LiveListing",
     "list_live",
     "fetch_govuz_page",
+    "REEXTRACT_MAX_RETRIES",
+    "VerifiedExtraction",
+    "verify_with_feedback",
     "FixtureError",
     "FixtureInput",
     "fixture_root",
@@ -289,6 +303,103 @@ def fetch_govuz_page(fetcher: Fetcher, url: str) -> tuple[str, ParsedPage]:
         return html, parse_govuz_page(html)
     except BodyNotFound as exc:
         raise FetchError(str(exc)) from None
+
+
+# --- Verification feedback (T-28, ADR-0006 D1: evaluator-optimizer) -------------------------
+
+REEXTRACT_MAX_RETRIES = 2
+"""Most LLM calls after the first extraction. It is the default and the hard limit."""
+
+
+@dataclass(frozen=True)
+class VerifiedExtraction:
+    """What to store. Unless a repair passed, it is the first answer with its own result."""
+
+    extraction: LlmExtraction | None
+    result: VersionResult
+    retries: int = 0
+    """Re-extraction calls made, failed ones included."""
+    repaired: bool = False
+    """A re-extraction passed: ``extraction`` replaces the cached answer."""
+
+
+def _repair(
+    base: LlmExtraction, answer: LlmExtraction, issues: list[VerificationIssue]
+) -> LlmExtraction:
+    """``base`` with only its failed items taken from ``answer``.
+
+    Whatever else the LLM changed is ignored. Otherwise it could pass by leaving the failed
+    condition out, by calling it another type or by making it an alternative (``alt_group``),
+    and people who do not qualify would be told that they do.
+    """
+    failed = {issue.target for issue in issues}
+    window = base.window_quote
+    if "window" in failed and answer.window_quote is not None:
+        window = answer.window_quote
+    conditions = list(base.conditions)
+    if len(answer.conditions) == len(conditions):  # else the positions mean nothing
+        for i, (old, new) in enumerate(zip(base.conditions, answer.conditions, strict=True)):
+            if f"conditions[{i}]" in failed and new.type == old.type:
+                conditions[i] = new.model_copy(update={"alt_group": old.alt_group})
+    return base.model_copy(update={"window_quote": window, "conditions": conditions})
+
+
+def verify_with_feedback(
+    llm: ReextractingLlm | None,
+    *,
+    notice_id: str,
+    body_text: str,
+    published_on: dt.date | None,
+    extraction: LlmExtraction | None,
+    outcome: ExtractOutcome = "ok",
+    max_retries: int = REEXTRACT_MAX_RETRIES,
+) -> VerifiedExtraction:
+    """Verify ``extraction``; on repairable errors ask ``llm`` again, at most ``max_retries`` times.
+
+    The LLM gets the error list and never decides: every repair goes through the same
+    :func:`verify_version`. The first one that passes is taken. If none does, the first answer is
+    held exactly as without this loop (DT-010-23·25). A failed call ends the loop, since
+    REQ-010-9 covers the first extraction only. ``llm=None`` (recorded or cached answers) only
+    verifies.
+    """
+    if not 0 <= max_retries <= REEXTRACT_MAX_RETRIES:
+        raise ValueError(f"max_retries must be 0 to {REEXTRACT_MAX_RETRIES}")
+
+    def check(candidate: LlmExtraction | None) -> VersionResult:
+        return verify_version(
+            notice_id=notice_id,
+            body_text=body_text,
+            published_on=published_on,
+            extraction=candidate,
+            outcome=outcome,
+        )
+
+    first = check(extraction)
+    issues = recoverable_issues(first)
+    retries = 0
+    if llm is not None and extraction is not None:
+        base = extraction
+        while issues and retries < max_retries:
+            retries += 1
+            try:
+                answer = llm.reextract(body_text, base, [(i.target, i.code) for i in issues])
+            except LlmError as exc:
+                logger.warning("reextract_failed retry=%d reason=%s", retries, exc.reason)
+                break
+            if not answer.is_opportunity:  # it would pass as ``info`` without any check
+                logger.warning("reextract_refused retry=%d reason=kind_changed", retries)
+                break
+            base = _repair(base, answer, issues)
+            result = check(base)
+            logger.info("reextracted retry=%d verification=%s", retries, result.verification)
+            if result.passed:
+                if len(result.conditions) < len(base.conditions):
+                    # Repaired into a copy of another condition: one requirement got lost.
+                    logger.warning("reextract_refused retry=%d reason=condition_lost", retries)
+                    break
+                return VerifiedExtraction(base, result, retries, repaired=True)
+            issues = recoverable_issues(result)
+    return VerifiedExtraction(extraction, first, retries)
 
 
 # --- Fixtures (snapshot / demo_fixture) -----------------------------------------------------
