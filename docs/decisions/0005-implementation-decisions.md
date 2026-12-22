@@ -240,3 +240,27 @@
    - **후속 확인/사용자 결정 항목(r1~r2):** ① `backend/pyproject.toml`에 PostgreSQL 드라이버(`psycopg[binary]`) 추가 필요(Render/Supabase 배포 전 필수, T-26 범위 밖 기존 누락), ② `AGENT_ENABLED=false`일 때 `POST /agent/chat` 허용 여부(030 §4 vs 000 §3.5 정합화), ③ `/admin` 화면에 `/admin/agent/metrics`·경고 패널 UI 연결(현재 API 완료, UI는 별도 후속), ④ Playground 전용 `TurnGate` 상한 및 예산 소진 후 익명 IP 분당 DB 쓰기 상한(r1 S3·S4).
 
 *(2단계 P0 `T-19`, `T-21`~`T-26` 전체 구현 결정 누적 완료 — 2026-12-22)*
+
+### T-27: P1 Eval 고도화 — 3분할 캘리브레이션 LLM-as-Judge · 순서 스왑 A/B · User Simulator · `temp × thinking` 스윕 (`app/eval/{judge,pairwise,simulator,sweep,cli}.py`, `eval/judge/`)
+1. **64건(32+32) 16/16/32 층화 3분할 + 프롬프트 SHA-256 고정 (`app/eval/judge.py`, `eval/judge/calibration.jsonl`)**
+   - **이유:** `test` 분할의 Wilson 95% 하한은 표본 크기에 직접 비례하므로 `train 16 / dev 16 / test 32`(4개 언어 × 2라벨 균등 배분, `dev.jsonl`·프롬프트와 8-gram 겹침 0건)로 배정해 `test` 통계 검정력을 키웠다. 엄격 JSON 스키마에서 `rationale`이 `verdict`(`pass`/`fail`) 앞에 나오고, 심사 실패 호출은 어느 라벨이든 오답으로 집계한다. 루브릭과 few-shot 예시는 SHA-256 해시로 고정해 프롬프트 버전을 올리지 않고 몰래 고치면 실행을 차단한다.
+   - **대안:** 20/20/20 균등 분할(`test`가 각 라벨 10건뿐이라 만점이어도 Wilson 하한이 낮음).
+2. **순서 스왑 A/B 쌍대 비교에서 문장/카드 분리 상한 (`app/eval/pairwise.py`)**
+   - **이유:** `(A, B)`와 `(B, A)` 양방향 일치만 승패로 인정하고 불일치는 모두 `tie`(`position_bias_ties` 집계)로 처리한다. 리뷰 r1 S2에서 단순 500자 절단이 긴 문장 뒤의 카드 2~3장을 통째로 지우던 문제가 드러나, 문장 최대 250자·카드 최대 4/5로 상한을 분리하고 넘칠 때 카드를 삭제하는 대신 제목과 결과를 균일 폭으로 축약(`pairwise-v2`, 593건 테스트에서 누락 카드 0건)했으며 `--expect-model` 검증을 `judge-calibrate`와 동일하게 지원한다.
+3. **User Simulator의 `status == "ok"` 턴 전용 목표 판정 (`app/eval/simulator.py`)**
+   - **이유:** 시뮬레이터의 자기 보고를 믿지 않고 `score_attempt`로 목표와 정책을 채점한다. 리뷰 r1 R1에서 도구 성공 직후 LLM 장애(`fallback_offline`)가 나면 오프라인 카드만 받은 대화가 `goal_achieved=true`로 부풀려지던 버그를 잡아, 목표 근거는 `status == "ok"` 턴에서만 인정하고 장애 뒤 정상 턴에서 회복한 대화는 통과시키되 정책 위반은 장애 턴 포함 전체 턴에서 검사하도록 분리했다.
+4. **서비스 기본 설정(`temp=0.7, thinking=False`) 기준선 포함 (`app/eval/sweep.py`)**
+   - **이유:** 리뷰 r1 S3을 반영해 `sweep` 기본 조합의 기준선을 실제 서비스 기본값(`t0.7-nothink`)으로 고정해 5개 조합을 비교하며, 다중 비교 p-value 미보정 사실을 리포트에 명시했다.
+
+### T-28: P1 생태계·복원력 — FastMCP 읽기 전용 서버 · `010` Bounded 재추출 · OTel GenAI OTLP Exporter (`app/mcp/server.py`, `app/ingest/`, `app/jobs/pipeline.py`, `app/agent/otlp_sink.py`)
+1. **비상태 공용 도구 4종 전용 FastMCP(`MCPServer`) 서브클래스 + Lazy Import (`app/mcp/server.py`)**
+   - **이유:** 공식 `mcp` SDK 2.x의 `MCPServer`를 상속해 기존 `ToolRegistry`를 그대로 위임함으로써 스키마(`extra="forbid"`), 구조화 오류, 공지 인용 필터, `BusinessClock` 주입을 단일 소스로 공유했다. 서버 기동 시 허용된 4종(`list_opportunities`, `get_notice_detail`, `simulate_eligibility`, `get_fraud_guidance`) 외 도구가 생기면 즉시 거부하고, `user=None` 컨텍스트와 `DATABASE_URL`만으로 기동하며 `app.main`은 `mcp`·`otlp_sink`를 전혀 임포트하지 않는다.
+   - **트레이드오프:** SDK 내부 `call_tool`을 오버라이드하는 대신 중복 래퍼 스키마 유지 비용을 없앴고 `mcp<3`으로 주버전을 고정했다.
+2. **실패 항목 선택 병합 기반 `010` Bounded 검증 피드백 재추출 (`app/ingest/{collect,verify}.py`, `app/jobs/pipeline.py`, `app/llm/{client,prompts}.py`)**
+   - **이유:** `verify_extraction()`이 복구 가능한 오류로 `held`일 때 `(target, code)` 목록만 피드백으로 붙여 최대 2회 재추출하되, 새 응답에서는 **실패한 항목만 선택 병합**하고 원래 `verify_version`으로 재검증한다. 따라서 LLM이 조건을 삭제·유형 변경·그룹 변경·`info` 전환해 검증을 우회할 수 없다(무작위 20,000건 적대적 테스트 위반 0건). 누락 값·LLM 장애·`recorded`·캐시 응답에는 재추출하지 않으며, 캐시 기록을 재추출 이후로 옮겨 나쁜 중간 답이 캐시에 고정되지 않게 했다.
+   - **후속 확인(r1 U1):** Approved `010` 스펙(REQ-010-7)에 재추출 입력(이전 답+오류 코드 목록)·최대 2회·캐시 시점 규칙을 명시 반영하는 스펙 개정 필요.
+3. **비의존 OTLP/HTTP JSON + `prod` 페이로드 원천 차단 (`app/agent/otlp_sink.py`)**
+   - **이유:** 무거운 OTel/Langfuse SDK 대신 `httpx` 기반 표준 OTLP/HTTP JSON(`v1/traces`, 공식 `opentelemetry-proto` 디코딩 검증 완료)으로 Langfuse OTLP 엔드포인트(`/api/public/otel/v1/traces`, Basic/Bearer)와 호환되게 구현했다. `mode="prod"`에서는 허용된 코드·카운트·일별 HMAC `session_ref`만 내보내며 페이로드를 읽지도 않는다(실제 그래프 2명 × 4턴 유출 0바이트). 제한 큐 + 데몬 스레드로 느린 수신자·5xx·타임아웃이 사용자 응답을 절대 지연·중단하지 않으며, `CompositeTraceSink`가 싱크 간 예외를 격리한다.
+   - **후속 확인(r1 U2):** 현재 `OtlpTraceSink`는 독립 부품으로 구현 완료됐고, 실제 Langfuse 연결을 원할 때 `000`/`060` §3.5에 OTLP 환경변수(`OTLP_ENDPOINT` 등) 추가 및 `api/agent_runtime.py` 연결 + 종료 시 `flush()` 배선으로 활성화한다.
+
+*(2단계 P0 + P1 `T-19`~`T-28` 전체 구현 결정 누적 완료 — 2026-12-22)*

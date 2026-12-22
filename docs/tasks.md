@@ -40,8 +40,8 @@
 | T-24 | 결정론 4개 언어 카드 렌더러(`app/agent/cards.py`) + 3단계 가드레일(`Cf`·skeleton PII·비대칭 `risk_hint`·`answer_type` 정책·연락처 허용 목록·`uz` 키릴·우아한 실패) + **`v1` 개선 측정(`eval diff v0 v1`)** (`060` DT-060-1~8·13~20) | B | P0 | T-23 | 코드 완료 (리뷰 PASS, live v1 비교 사용자 대기) |
 | T-25 | 비동기 텔레그램 웹훅(`AGENT_ENABLED`, 즉시 200+`typing`, `propose_calendar` HMAC `callback_query`, `forward_origin`·`edited_message`, 세마포어·재시작 회수) + 2단계 `[OFFLINE]` 폴백 (`060` DT-060-21~25, AC-060-1~5) | B | P0 | T-24 | 완료 (리뷰 PASS) |
 | T-26 | OTel 정렬 Trace(`agent_runs`·`agent_steps` DB CHECK·bulk INSERT·일별 HMAC·1,000 run 보존·24h 드리프트·`demo_reset` 확장) + `POST /agent/chat`·`POST /playground/chat`·`/admin/agent/*` + **공개 Web Agent Playground (`/playground`)** (`060` DT-060-27~30, AC-060-6) | B/F | P0 | T-25 | 완료 (리뷰 PASS) |
-| T-27 | P1 Eval 고도화: 30+30(3분할) 캘리브레이션 LLM-as-Judge 모순 탐지 후보기 + 순서 스왑 A/B 쌍대 비교 + LLM User Simulator 멀티턴 평가 + `temp × thinking` 비교 리포트 (`070` REQ-070-12~14) | B | P1 | T-26 | 진행 중 (coder-t-27) |
-| T-28 | P1 생태계·복원력: FastMCP 읽기 전용 서버(비상태 4종, lazy import) + MCP 클라이언트 통합 테스트 + `010` bounded 검증 피드백 재추출(1~2회) + OTel GenAI OTLP exporter(Langfuse 수신) | B | P1 | T-26 | 진행 중 (coder-t-28) |
+| T-27 | P1 Eval 고도화: 30+30(3분할) 캘리브레이션 LLM-as-Judge 모순 탐지 후보기 + 순서 스왑 A/B 쌍대 비교 + LLM User Simulator 멀티턴 평가 + `temp × thinking` 비교 리포트 (`070` REQ-070-12~14) | B | P1 | T-26 | 완료 (리뷰 PASS) |
+| T-28 | P1 생태계·복원력: FastMCP 읽기 전용 서버(비상태 4종, lazy import) + MCP 클라이언트 통합 테스트 + `010` bounded 검증 피드백 재추출(1~2회) + OTel GenAI OTLP exporter(Langfuse 수신) | B | P1 | T-26 | 완료 (리뷰 PASS) |
 
 ## 자르는 순서 (범위가 넘칠 때)
 1. 사기 대응 → 정적 페이지
