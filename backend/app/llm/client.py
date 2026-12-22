@@ -7,6 +7,9 @@
 * :class:`RecordedLlm` answers with a fixture's ``llm.json`` and never touches the network
   (``--llm recorded``, REQ-010-11).
 * :func:`extract_with_retry` makes one more call after a failure (REQ-010-9).
+* ``QwenClient.reextract`` asks again with the code's verification errors (T-28, the bounded
+  evaluator-optimizer loop of ``app.ingest.collect.verify_with_feedback``). A client without it
+  (``RecordedLlm``, test fakes) is simply never asked again.
 
 The chat agent (060 REQ-060-2) uses the same client through :class:`ChatLlm`:
 
@@ -34,7 +37,11 @@ import httpx
 from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
-from app.llm.prompts import EXTRACTION_SYSTEM_PROMPT, summary_system_prompt
+from app.llm.prompts import (
+    EXTRACTION_SYSTEM_PROMPT,
+    extraction_feedback,
+    summary_system_prompt,
+)
 from app.schemas.common import Lang
 from app.schemas.extraction import LlmExtraction
 
@@ -44,6 +51,8 @@ __all__ = [
     "RECORDED_MODEL",
     "LlmError",
     "LlmClient",
+    "ReextractingLlm",
+    "can_reextract",
     "QwenClient",
     "RecordedLlm",
     "extraction_json_schema",
@@ -115,6 +124,22 @@ class LlmClient(Protocol):
     def summarize(self, body_text: str, lang: Lang) -> str:
         """One summary call. Raises :class:`LlmError`."""
         ...
+
+
+class ReextractingLlm(LlmClient, Protocol):
+    """An :class:`LlmClient` that can answer again with verification feedback (T-28)."""
+
+    def reextract(
+        self, body_text: str, previous: LlmExtraction, issues: Sequence[tuple[str, str]]
+    ) -> LlmExtraction:
+        """One more extraction call. ``issues`` are ``(target, code)`` pairs of the failed
+        checks, nothing else. Raises :class:`LlmError`."""
+        ...
+
+
+def can_reextract(client: object) -> bool:
+    """Whether ``client`` has a callable ``reextract`` (``RecordedLlm`` has not)."""
+    return callable(getattr(client, "reextract", None))
 
 
 # --- chat contracts (060 REQ-060-1·2) ---------------------------------------------------------
@@ -365,6 +390,17 @@ def extraction_json_schema() -> dict[str, Any]:
     return LlmExtraction.model_json_schema()
 
 
+def _extraction_format() -> dict[str, Any]:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "LlmExtraction",
+            "schema": extraction_json_schema(),
+            "strict": True,
+        },
+    }
+
+
 def parse_extraction(content: str | bytes) -> LlmExtraction:
     """Validate an answer (unknown fields, wrong-type params, ranges: REQ-010-9)."""
     try:
@@ -399,13 +435,21 @@ class QwenClient:
     def __repr__(self) -> str:  # never show the key or the URL
         return f"QwenClient(model={self.model!r})"
 
-    def _complete(self, system: str, body_text: str, **extra: Any) -> str:
+    def _complete(
+        self,
+        system: str,
+        body_text: str,
+        *,
+        follow_up: Sequence[Mapping[str, Any]] = (),
+        **extra: Any,
+    ) -> str:
         try:
             response = self._client.chat.completions.create(
                 model=self.model,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": body_text},
+                    *(dict(m) for m in follow_up),
                 ],
                 temperature=0,
                 **extra,
@@ -422,16 +466,26 @@ class QwenClient:
 
     def extract(self, body_text: str) -> LlmExtraction:
         content = self._complete(
+            EXTRACTION_SYSTEM_PROMPT, body_text, response_format=_extraction_format()
+        )
+        return parse_extraction(content)
+
+    def reextract(
+        self, body_text: str, previous: LlmExtraction, issues: Sequence[tuple[str, str]]
+    ) -> LlmExtraction:
+        """The same question once more, with the previous answer and only the failed checks.
+
+        The previous answer goes back as the assistant turn: it is schema-checked JSON that the
+        model wrote from the same body, so it carries nothing the body did not.
+        """
+        content = self._complete(
             EXTRACTION_SYSTEM_PROMPT,
             body_text,
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "LlmExtraction",
-                    "schema": extraction_json_schema(),
-                    "strict": True,
-                },
-            },
+            follow_up=(
+                {"role": "assistant", "content": previous.model_dump_json()},
+                {"role": "user", "content": extraction_feedback(issues)},
+            ),
+            response_format=_extraction_format(),
         )
         return parse_extraction(content)
 
