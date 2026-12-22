@@ -292,11 +292,28 @@ _RU_DONE_WORD = (
     r"|если|когда|пока|как|\w+ть(?:ся)?)\b))[^\s,]+\s+)"
 )
 _RU_SEP = r"[\s:—–·(-]{1,6}"
+# What says of the adding itself that it is not done. "можно проверить", "нельзя удалить",
+# "не забудьте" and "доступно в телефоне" speak of a date that is in the calendar.
+_RU_ADD = (
+    r"(?:быть|(?:выполн|добав|заверш|осуществ|оформ|подтверд|постав)ить|внести|произвести|провести"
+    r"|(?:созд|сдел|запис)ать|сохранить)\b"
+)
+_RU_ADDED = (
+    r"(?:(?:выполн|добавл|заверш|внес|созда|сохран|сдела|осуществл|подтвержд|произвед|провед)[её]?н"
+    r"|доступ|возмож|поддержива|работа|получ|предусмотр|разреш|позже|позднее)\w*"
+)
+_RU_PUT_OFF = (
+    rf"(?:(?:нельзя|невозможн\w*)\b(?!\s+(?!{_RU_ADD})\w+ть(?:ся)?\b)"
+    r"|(?:недоступн|закрыт|отключ[её]н|запрещ[её]н)\w*"
+    rf"|(?:можно|может|могут)\s+(?:(?!\w+ть(?:ся)?\b)\w+\s+){{0,2}}{_RU_ADD}"
+    rf"|(?:не|будет|будут)\s+(?:(?!\w+ть(?:ся)?\b)\w+\s+){{0,2}}{_RU_ADDED}"
+    r"|(?:доступн|возможн)\w*\s+(?:только|лишь|позже|позднее|после|по|через|для|кнопк\w*)\b)"
+)
 # "Приём завершён: добавление в календарь недоступно": something else is finished.
 _RU_NOT_REFUSED = (
     r"\b(?!(?:\s+(?:(?!(?:и|а|но)\b)\w+\s+){0,6}"
     r"|\s*[:—–·(-]\s*(?:(?:сейчас|пока|ещ[её]|временно|уже|к сожалению)\s+){0,2})"
-    rf"(?:{_RU_REFUSED}|(?:будет|будут|может|могут|можно)\b))"
+    rf"{_RU_PUT_OFF})"
 )
 _RU_NOT_TAKEN_BACK = (  # "выполнено не было"
     rf"(?!\s+(?:(?:пока|сейчас|ещ[её])\s+)?(?:не\s+был\w*|быть\s+не|(?!не\b){_RU_REFUSED}))"
@@ -312,6 +329,8 @@ _RU_NOUN_DONE = "|".join(
         rf"\b{_RU_FINISHED}{_RU_SEP}{_RU_DONE_WORD}{{0,3}}"
         rf"(?:{_RU_ADDED_THING}\b.{{0,80}}календар\w*|календар\w*\s+(?:\w+\s+){{0,2}}{_RU_ADDED_THING})"
         rf"{_RU_NOT_REFUSED}",
+        rf"календар\w*{_RU_SEP}{_RU_DONE_WORD}{{0,2}}(?:{_RU_FINISHED}|{_RU_I_FINISHED}){_RU_SEP}"
+        rf"{_RU_DONE_WORD}{{0,3}}{_RU_ADDED_THING}{_RU_NOT_REFUSED}",
     )
 )
 # A colon ends a clause, but not between these two: "Добавление в календарь: выполнено".
@@ -323,6 +342,28 @@ _RU_NOUN_COLON = re.compile(
     rf"(?={_RU_SEP}{_RU_DONE_WORD}{{0,3}}(?:{_RU_ADDED_THING}|календар\w*)\b)",
     re.IGNORECASE,
 )
+# So does a comma, but not around a remark: "Добавление в календарь, к счастью, выполнено".
+_RU_REMARK = re.compile(
+    rf"(\b{_RU_ADDING}\b[^.!?\n:;,]{{0,80}}календар\w*(?:\s+\w+){{0,6}}"
+    rf"|календар\w*(?:\s+\w+){{0,6}}|\b(?:{_RU_FINISHED}|{_RU_I_FINISHED}))"
+    r"\s*,\s*(?!(?:если|когда|пока|чтобы|после|как\s+только)\b)((?:[^\s.!?:;,]+(?:\s+[^\s.!?:;,]+){0,5})?)"
+    rf"\s*,\s*(?={_RU_DONE_WORD}{{0,3}}(?:{_RU_FINISHED}|{_RU_I_FINISHED}|{_RU_ADDED_THING}\b))",
+    re.IGNORECASE,
+)
+_RU_MARKUP = str.maketrans("", "", "*_`«»")
+
+
+def _russian_copy(plain: str) -> str:
+    """``plain`` for the Russian rules: without emphasis and quotes, which the rules of other
+    languages need, and without a colon or a remark that would cut a claim in two."""
+
+    def without_remark(m: re.Match[str]) -> str:
+        return " ".join([m[1], *re.findall(r"NTC\d+X", m[2]), ""])
+
+    bare = _RU_REMARK.sub(without_remark, plain.translate(_RU_MARKUP))
+    return _RU_NOUN_COLON.sub(lambda m: f"{m[1] or m[2]} —", bare)
+
+
 _KO_GAP = r"(?:(?!안\s|못\s)\S+\s+)"
 # A finished predicate. "충족해야", "있어야" only look like one: they say what is required.
 _KO_END = r"[가-힣]*(?:니다|요|죠|(?<![해여어아셔돼])야|임|음|다)(?![가-힣])"
@@ -478,6 +519,8 @@ _RULES = (
 _SENTENCE = re.compile(r"([^.!?\n]{1,600})([.!?]*)")
 # Russian puts a comma before "that": "не могу сказать, что вы …" is one clause here, or its
 # "не" would be lost.
+_RU_RULES = tuple(rule for rule in _RULES if _RU_BEFORE in rule.before.pattern)
+_OTHER_RULES = tuple(rule for rule in _RULES if rule not in _RU_RULES)
 _CLAUSE_END = re.compile(
     r",(?!\s*(?:что|чтобы|будто)\b)|[;:]|지만\s"
     r"|\b(?:but|however|но|однако|lekin|ammo|biroq)\b",
@@ -602,8 +645,6 @@ def find_claims(text: str) -> list[FoundClaim]:
     for notice in sorted(ids, key=len, reverse=True):  # an id has ":" and "-" in it
         plain = plain.replace(notice, f"NTC{ids.index(notice)}X")
 
-    plain = _RU_NOUN_COLON.sub(lambda m: f"{m[1] or m[2]} —", plain)
-
     def named(part: str) -> tuple[str, ...]:
         numbers = dict.fromkeys(int(n) for n in re.findall(r"NTC(\d{1,4})X", part))
         return tuple(ids[n] for n in numbers if n < len(ids))
@@ -625,14 +666,16 @@ def find_claims(text: str) -> list[FoundClaim]:
         return tuple(dict.fromkeys(before + tail)) or named(_DENIAL.split(sentence[:start])[-1])
 
     found: list[FoundClaim] = []
-    for sentence, end in _SENTENCE.findall(plain):
+    sentences = [(s, end, _OTHER_RULES) for s, end in _SENTENCE.findall(plain)]
+    sentences += [(s, end, _RU_RULES) for s, end in _SENTENCE.findall(_russian_copy(plain))]
+    for sentence, end, rules in sentences:
         if "?" in end:
             continue
         starts = [0, *(m.end() for m in _CLAUSE_END.finditer(sentence))]
         stops = [*(m.start() for m in _CLAUSE_END.finditer(sentence)), len(sentence)]
         for start, stop in zip(starts, stops, strict=True):
             clause, earlier = sentence[start:stop], sentence[:start]
-            for rule in _RULES:
+            for rule in rules:
                 for match in rule.core.finditer(clause):
                     if rule.before.search(clause[: match.start()]):
                         continue
