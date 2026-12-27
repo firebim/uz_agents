@@ -296,8 +296,8 @@
    - **대안:** 사용자에게 수동으로 `+psycopg`를 붙이게 문서로만 안내(복사·붙여넣기 실수로 즉시 기동 실패 위험).
 2. **Python 런타임 고정 (`backend/.python-version` = `3.12`)**
    - **이유:** `render.yaml`의 `envVars`는 `test_render_blueprint`가 `000 §3.5` API 열과 정확히 일치하도록 잠가두었으므로, `PYTHON_VERSION` 환경변수를 임의 추가하는 대신 `rootDir: backend` 아래 `.python-version`으로 GitHub Actions(`3.12`)·`pyproject.toml`(`>=3.12,<3.15`)과 런타임을 통일했다.
-3. **Cloudflare Pages SPA 라우팅 명시 고정 (`web/public/_redirects`)**
-   - **이유:** `/playground`·`/admin` 직접 접근·새로고침 시 항상 HTTP 200으로 `index.html`을 반환하도록 `/* /index.html 200`을 명시했다. 텔레그램 미니앱은 iframe 안에서 열리므로 `X-Frame-Options`를 포함한 `_headers`는 의도적으로 두지 않았다.
+3. **Cloudflare Pages SPA 라우팅 실배포 검증 (`404.html` 미생성 기본 SPA 폴백 + `wrangler --force`)**
+   - **이유:** 실제 `wrangler 4.177.0` 배포 시 `/* /index.html 200` `_redirects` 규칙은 Cloudflare API가 무한 루프 오류(`[code: 100324]`)로 거부하고, `wrangler pages deploy`는 기본적으로 Workers로 위임됨을 실측으로 확인했다. 따라서 `_redirects`와 `404.html`을 두지 않아 Cloudflare Pages 기본 SPA 폴백으로 `/playground`·`/admin` HTTP 200을 보장하고, `wrangler pages ... --force`로 Pages(`*.pages.dev`)에 직접 배포한다. 텔레그램 미니앱은 iframe 안에서 열리므로 `X-Frame-Options`를 포함한 `_headers`도 두지 않는다.
 4. **Supabase `public` 스키마 RLS·권한 봉쇄 SQL (`ops/deploy/supabase_rls_lockdown.sql`) 및 CI 일치 검증 (`tests/core/test_db.py`)**
    - **이유:** 백엔드는 `postgres` 직접 연결만 쓰며 PostgREST(`anon`/`authenticated`)를 사용하지 않는다. 기본 `public` 스키마의 22개 테이블 전체에 RLS 활성화(정책 0개 → 기본 차단)와 `anon`/`authenticated` 권한 회수(기존+기본 권한)를 멱등 SQL로 제공하고, `FORCE ROW LEVEL SECURITY`는 쓰지 않아 서버 `postgres` 연결에는 영향이 없게 했다. `test_supabase_rls_sql_covers_every_table`이 `create_all_tables()`와 SQL 간 테이블 누락을 CI에서 자동 감시한다.
 5. **무비밀 로컬 배포 도우미 (`ops/deploy/deploy_secrets.ps1`, `ops/deploy/DEPLOY.md`)**

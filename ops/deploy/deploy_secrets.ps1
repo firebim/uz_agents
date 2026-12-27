@@ -445,12 +445,8 @@ function Invoke-WebDeploy {
         if ($LASTEXITCODE -ne 0) { throw "web build failed." }
     }
 
-    if (-not (Test-Path -LiteralPath (Join-Path $distDir "_redirects"))) {
-        throw "Missing web/dist/_redirects after build (SPA routing guard)."
-    }
-
     Write-Host "[INFO] Deploying $distDir to Cloudflare Pages project '$PagesProject'..."
-    & npx.cmd --yes wrangler@latest pages deploy $distDir --project-name $PagesProject
+    & npx.cmd --yes wrangler@latest pages deploy $distDir --project-name $PagesProject --branch main
     if ($LASTEXITCODE -ne 0) {
         throw "wrangler pages deploy failed. Run 'npx.cmd --yes wrangler@latest login' if not authenticated."
     }

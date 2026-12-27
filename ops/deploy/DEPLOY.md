@@ -69,9 +69,10 @@ powershell -ExecutionPolicy Bypass -File .\ops\deploy\deploy_secrets.ps1 -Step i
 ### 방법 A — CLI 즉시 배포 (가장 빠름)
 ```powershell
 npx.cmd --yes wrangler@latest login
+npx.cmd --yes wrangler@latest pages project create uz-agents --production-branch main --force
 powershell -ExecutionPolicy Bypass -File .\ops\deploy\deploy_secrets.ps1 -Step web-deploy -PagesProject uz-agents
 ```
-- `web/public/_redirects` (`/* /index.html 200`)가 `web/dist/_redirects`로 자동 복사되어 `/playground`와 `/admin` 직접 접속·새로고침이 HTTP 200으로 동작합니다.
+- `404.html`이 없는 빌드이므로 Cloudflare Pages 기본 SPA 폴백으로 `/playground`·`/admin` 직접 접속·새로고침이 HTTP 200으로 동작합니다(`/* /index.html 200` `_redirects`는 Cloudflare 코드 `100324` 무한 루프 거부 대상이므로 두지 않습니다).
 
 ### 방법 B — Cloudflare 대시보드 GitHub 자동 배포
 - Cloudflare Dashboard → **Workers & Pages → Create → Pages → Connect to Git** (`firebim/uz_agents`)
