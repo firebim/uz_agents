@@ -11,6 +11,7 @@ dist/
 *.db
 .DS_Store
 .worktrees/
+.wrangler/
 ops/watchdog.log
 ops/.limit-*
 
