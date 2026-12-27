@@ -289,3 +289,16 @@
    - **Tier 2 매트릭스 (`matrix-v1`):** **30/30 (100%)**, 치명 안전 **0/30** (95% Wilson 상한 `0.114`).
    - **P1 LLM-as-Judge (`test` 32건):** **`TP 16 / FN 0 / TN 16 / FP 0`**, `TPR 1.000` (Wilson 하한 `0.806`), `TNR 1.000` (Wilson 하한 `0.806`), 오류 0건.
    - **P1 멀티턴 User Simulator (8종):** 목표 달성 **8/8 (100%)**, 정책 위반 **0/8** (Wilson 상한 `0.324`), 평균 2.25턴.
+
+### 실배포 사전 점검 및 배포 자산 보강 (`backend/app/core/db.py`, `backend/.python-version`, `web/public/_redirects`, `ops/deploy/`)
+1. **Postgres `DATABASE_URL` 스킴 정규화 및 Supabase 무료 Session Pooler 풀 상한 (`app/core/db.py`)**
+   - **이유:** 실배포 사전 검증에서 Render·Supabase 복사 URI 형식인 `postgres://...`가 SQLAlchemy 2.1에서 `NoSuchModuleError`로 즉시 크래시함을 발견했다. `normalize_database_url()`로 `postgres://`·`postgresql://`을 설치된 `psycopg` v3(`postgresql+psycopg://`)로 명시 고정하고, `pool_size=5, max_overflow=5, pool_recycle=300`을 적용해 Supabase 무료 Session Pooler(`:5432`, `locks.py` 세션 자문 락 필수) 동시 연결 소진과 유휴 끊김을 방지했다.
+   - **대안:** 사용자에게 수동으로 `+psycopg`를 붙이게 문서로만 안내(복사·붙여넣기 실수로 즉시 기동 실패 위험).
+2. **Python 런타임 고정 (`backend/.python-version` = `3.12`)**
+   - **이유:** `render.yaml`의 `envVars`는 `test_render_blueprint`가 `000 §3.5` API 열과 정확히 일치하도록 잠가두었으므로, `PYTHON_VERSION` 환경변수를 임의 추가하는 대신 `rootDir: backend` 아래 `.python-version`으로 GitHub Actions(`3.12`)·`pyproject.toml`(`>=3.12,<3.15`)과 런타임을 통일했다.
+3. **Cloudflare Pages SPA 라우팅 명시 고정 (`web/public/_redirects`)**
+   - **이유:** `/playground`·`/admin` 직접 접근·새로고침 시 항상 HTTP 200으로 `index.html`을 반환하도록 `/* /index.html 200`을 명시했다. 텔레그램 미니앱은 iframe 안에서 열리므로 `X-Frame-Options`를 포함한 `_headers`는 의도적으로 두지 않았다.
+4. **Supabase `public` 스키마 RLS·권한 봉쇄 SQL (`ops/deploy/supabase_rls_lockdown.sql`) 및 CI 일치 검증 (`tests/core/test_db.py`)**
+   - **이유:** 백엔드는 `postgres` 직접 연결만 쓰며 PostgREST(`anon`/`authenticated`)를 사용하지 않는다. 기본 `public` 스키마의 22개 테이블 전체에 RLS 활성화(정책 0개 → 기본 차단)와 `anon`/`authenticated` 권한 회수(기존+기본 권한)를 멱등 SQL로 제공하고, `FORCE ROW LEVEL SECURITY`는 쓰지 않아 서버 `postgres` 연결에는 영향이 없게 했다. `test_supabase_rls_sql_covers_every_table`이 `create_all_tables()`와 SQL 간 테이블 누락을 CI에서 자동 감시한다.
+5. **무비밀 로컬 배포 도우미 (`ops/deploy/deploy_secrets.ps1`, `ops/deploy/DEPLOY.md`)**
+   - **이유:** 현재 세션에 Supabase·Render·Cloudflare MCP/CLI 인증이 없고 에이전트 셸은 Windows Credential Manager(`gh` 키링)에 접근할 수 없으므로, 비밀값을 저장소에 절대 남기지 않는 로컬 PowerShell 스크립트(`.env.deploy.local`·`.env.render.local`은 `.gitignore`의 `.env.*`로 차단)로 시크릿 생성(텔레그램 webhook 허용 문자셋 준수)·설정 검증(`:6543` 차단)·DB 초기화·Render 일괄 붙여넣기 파일 생성·`gh secret set`·Cloudflare Pages 배포·`bot_setup`·라이브 스모크 테스트를 한 번에 실행할 수 있게 했다.

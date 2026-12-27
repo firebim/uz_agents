@@ -16,7 +16,12 @@ from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 __all__ = [
     "APP_SETTINGS_ID",
+    "DB_CONNECT_TIMEOUT_SECONDS",
+    "DB_POOL_SIZE",
+    "DB_MAX_OVERFLOW",
+    "DB_POOL_RECYCLE_SECONDS",
     "AppSettings",
+    "normalize_database_url",
     "make_engine",
     "create_core_tables",
     "session_scope",
@@ -32,6 +37,11 @@ APP_SETTINGS_ID = 1
 DB_CONNECT_TIMEOUT_SECONDS = 5
 """Matches the ``/health`` limit (REQ-000-13)."""
 
+DB_POOL_SIZE = 5
+DB_MAX_OVERFLOW = 5
+DB_POOL_RECYCLE_SECONDS = 300
+"""Caps per-process connections for Supabase Free Session Pooler."""
+
 
 class AppSettings(SQLModel, table=True):
     """Singleton runtime settings row. ``clock_date`` is ``DATE NULL`` (REQ-000-4)."""
@@ -42,6 +52,20 @@ class AppSettings(SQLModel, table=True):
     clock_date: dt.date | None = Field(default=None, nullable=True)
 
 
+def normalize_database_url(url: str) -> str:
+    """Map bare Postgres URLs to the installed ``psycopg`` v3 driver.
+
+    Render and Supabase connection strings frequently use ``postgres://`` (rejected by
+    SQLAlchemy 2) or bare ``postgresql://`` (leaving driver selection implicit). Explicit
+    drivers such as ``postgresql+psycopg://`` and non-Postgres URLs are returned unchanged.
+    """
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url.removeprefix("postgres://")
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url.removeprefix("postgresql://")
+    return url
+
+
 def make_engine(url: str) -> Engine:
     """Create an engine for ``url`` (Postgres in production, SQLite in tests)."""
     if url.startswith("sqlite"):
@@ -49,10 +73,15 @@ def make_engine(url: str) -> Engine:
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool  # one shared in-memory database
         return create_engine(url, **kwargs)
+    normalized = normalize_database_url(url)
     connect_args: dict[str, object] = {}
-    if url.startswith(("postgresql", "postgres")):
+    pool_kwargs: dict[str, object] = {}
+    if normalized.startswith("postgresql"):
         connect_args["connect_timeout"] = DB_CONNECT_TIMEOUT_SECONDS
-    return create_engine(url, pool_pre_ping=True, connect_args=connect_args)
+        pool_kwargs["pool_size"] = DB_POOL_SIZE
+        pool_kwargs["max_overflow"] = DB_MAX_OVERFLOW
+        pool_kwargs["pool_recycle"] = DB_POOL_RECYCLE_SECONDS
+    return create_engine(normalized, pool_pre_ping=True, connect_args=connect_args, **pool_kwargs)
 
 
 def create_core_tables(engine: Engine) -> None:
