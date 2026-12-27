@@ -486,7 +486,7 @@ function Invoke-Smoke {
 
     Write-Host "[2/4] Checking GET $apiBase/config ..."
     $cfg = Invoke-RestMethod -Method Get -Uri "$apiBase/config" -TimeoutSec 30
-    Write-Host "      OK (demo_mode=$($cfg.demo_mode), agent_enabled=$($cfg.agent_enabled), business_date=$($cfg.business_date))" -ForegroundColor Green
+    Write-Host "      OK (today=$($cfg.today), clock_source=$($cfg.clock_source), demo_mode=$($cfg.demo_mode))" -ForegroundColor Green
 
     Write-Host "[3/4] Checking POST $apiBase/playground/chat ..."
     $payload = @{
