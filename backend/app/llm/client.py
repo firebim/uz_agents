@@ -29,7 +29,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
@@ -279,11 +279,17 @@ class LlmUsage:
 
 @dataclass(frozen=True)
 class LlmToolCall:
-    """A tool call as the model wrote it. ``arguments`` is unchecked JSON text."""
+    """A tool call as the model wrote it. ``arguments`` is unchecked JSON text.
+
+    ``extra_content`` carries provider-opaque metadata (such as Gemini 3's
+    ``{"google": {"thought_signature": ...}}``) that must be echoed back on the next
+    tool-call round.
+    """
 
     id: str
     name: str
     arguments: str
+    extra_content: dict[str, Any] | None = field(default=None, hash=False)
 
 
 @dataclass(frozen=True)
@@ -302,18 +308,17 @@ class ToolChatResult:
         """
         if not self.tool_calls:
             return {"role": "assistant", "content": self.content or ""}
-        return {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "type": "function",
-                    "function": {"name": call.name, "arguments": call.arguments},
-                }
-                for call in self.tool_calls
-            ],
-        }
+        items: list[dict[str, Any]] = []
+        for call in self.tool_calls:
+            item: dict[str, Any] = {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            if call.extra_content is not None:
+                item["extra_content"] = call.extra_content
+            items.append(item)
+        return {"role": "assistant", "content": None, "tool_calls": items}
 
 
 @dataclass(frozen=True)
@@ -422,7 +427,11 @@ def _read_tool_call(call: Any) -> LlmToolCall:
     arguments = getattr(function, "arguments", None) or ""
     if not all(isinstance(v, str) for v in (call_id, name, arguments)) or not (call_id and name):
         raise LlmError("invalid_tool_call")
-    return LlmToolCall(call_id, name, arguments)
+    extra = getattr(call, "extra_content", None)
+    if extra is None and isinstance(getattr(call, "model_extra", None), Mapping):
+        extra = call.model_extra.get("extra_content")
+    extra_dict = dict(extra) if isinstance(extra, Mapping) else None
+    return LlmToolCall(call_id, name, arguments, extra_dict)
 
 
 def extraction_json_schema() -> dict[str, Any]:

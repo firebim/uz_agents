@@ -117,7 +117,10 @@ class RecordingLlm:
             key,
             {
                 "content": result.content,
-                "tool_calls": [asdict(c) for c in result.tool_calls],
+                "tool_calls": [
+                    {k: v for k, v in asdict(c).items() if k != "extra_content" or v is not None}
+                    for c in result.tool_calls
+                ],
                 "usage": asdict(result.usage),
             },
         )

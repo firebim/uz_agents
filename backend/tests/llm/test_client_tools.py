@@ -339,3 +339,26 @@ def test_gemini_openai_endpoint_strips_vllm_extra_body_and_controls_thinking() -
     assert "chat_template_kwargs" not in payload_20
     assert "reasoning_effort" not in payload_20
     assert payload_20["max_tokens"] == 1024
+
+
+@pytest.mark.spec("REQ-060-2")
+def test_tool_call_extra_content_thought_signature_roundtrip() -> None:
+    """Gemini 3.x requires echoing extra_content.google.thought_signature on tool rounds."""
+    sig = {"google": {"thought_signature": "sig-token-123"}}
+    msg_with_sig = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "t", "arguments": "{}"},
+                "extra_content": sig,
+            }
+        ],
+    }
+    server = Server(msg_with_sig, finish="tool_calls")
+    result = server.client(model="gemini-3.5-flash-lite").chat_with_tools(MESSAGES, TOOLS)
+    assert result.tool_calls[0].extra_content == sig
+    echoed = result.to_message()
+    assert echoed["tool_calls"][0]["extra_content"] == sig
