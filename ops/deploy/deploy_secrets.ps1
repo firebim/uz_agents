@@ -345,16 +345,7 @@ function Invoke-DbInit {
     }
 
     Invoke-WithEnv -EnvMap @{ DATABASE_URL = $envMap["DATABASE_URL"] } -Action {
-        $py = @"
-import os
-from app.core.db import check_db, make_engine
-from app.main import create_all_tables
-engine = make_engine(os.environ["DATABASE_URL"])
-create_all_tables(engine)
-check_db(engine)
-engine.dispose()
-print("db-init: all 22 tables created and SELECT 1 verified.")
-"@
+        $py = "import os; from app.core.db import check_db, make_engine; from app.main import create_all_tables; e = make_engine(os.environ['DATABASE_URL']); create_all_tables(e); check_db(e); e.dispose(); print('db-init: all 22 tables created and SELECT 1 verified.')"
         & uv run --directory (Join-Path $RepoRoot "backend") --frozen python -c $py
         if ($LASTEXITCODE -ne 0) {
             throw "db-init failed."
