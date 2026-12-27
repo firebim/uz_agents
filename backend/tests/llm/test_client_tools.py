@@ -295,3 +295,47 @@ def test_always_thinking_model_sets_low_reasoning_effort_and_headroom() -> None:
     assert think_payload["reasoning_effort"] == "high"
     assert think_payload["max_tokens"] == THINKING_MIN_TOKENS
     assert server.requests[2].extensions["timeout"]["read"] == THINKING_TIMEOUT_SECONDS
+
+
+@pytest.mark.spec("REQ-060-2")
+def test_gemini_openai_endpoint_strips_vllm_extra_body_and_controls_thinking() -> None:
+    """Managed Gemini/OpenAI endpoints reject vLLM extra_body (top_k, chat_template_kwargs)."""
+    server = Server(
+        message(None, ("t", "{}")),
+        message(json.dumps(ANSWER)),
+        message("ok"),
+    )
+    ticks = iter(range(0, 1000, 2))
+    gemini_flash = QwenClient(
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        api_key=API_KEY,
+        model="gemini-2.5-flash",
+        http_client=httpx.Client(transport=httpx.MockTransport(server)),
+        timer=lambda: float(next(ticks)),
+    )
+    gemini_flash.chat_with_tools(MESSAGES, TOOLS)
+    tool_payload = server.payload(0)
+    assert "top_k" not in tool_payload and "min_p" not in tool_payload
+    assert "chat_template_kwargs" not in tool_payload
+    assert tool_payload["reasoning_effort"] == "low"
+    assert tool_payload["max_tokens"] == ALWAYS_THINKING_MIN_TOKENS
+
+    gemini_flash.chat_structured(MESSAGES, AgentCommentary)
+    synth_payload = server.payload(1)
+    assert "chat_template_kwargs" not in synth_payload
+    assert synth_payload["reasoning_effort"] == "low"
+    assert synth_payload["max_tokens"] == ALWAYS_THINKING_MIN_TOKENS
+
+    # Non-thinking Gemini model omits both vLLM extra_body and reasoning_effort.
+    gemini_20 = QwenClient(
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        api_key=API_KEY,
+        model="gemini-2.0-flash",
+        http_client=httpx.Client(transport=httpx.MockTransport(server)),
+        timer=lambda: float(next(ticks)),
+    )
+    gemini_20.chat_with_tools(MESSAGES, TOOLS)
+    payload_20 = server.payload(2)
+    assert "chat_template_kwargs" not in payload_20
+    assert "reasoning_effort" not in payload_20
+    assert payload_20["max_tokens"] == 1024

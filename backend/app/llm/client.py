@@ -32,6 +32,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 from openai import OpenAI
@@ -117,11 +118,26 @@ ALWAYS_THINKING_TIMEOUT_SECONDS = 25.0
 
 ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
 
+_STANDARD_OPENAI_HOSTS = frozenset(
+    {
+        "generativelanguage.googleapis.com",
+        "api.openai.com",
+    }
+)
+
+
+def _is_standard_openai(base_url: str) -> bool:
+    """Managed OpenAI/Gemini endpoints that reject vLLM-only ``extra_body`` fields."""
+    host = (urlsplit(base_url).hostname or "").casefold()
+    return host in _STANDARD_OPENAI_HOSTS
+
 
 def _always_thinks(model: str) -> bool:
-    """Models that ignore ``enable_thinking=False`` and use ``reasoning_effort``."""
+    """Models that think by default and take OpenAI ``reasoning_effort``."""
     lowered = model.casefold()
-    return "glimmer" in lowered or "muse" in lowered
+    return (
+        "glimmer" in lowered or "muse" in lowered or lowered.startswith(("gemini-2.5", "gemini-3"))
+    )
 
 
 class LlmError(Exception):
@@ -448,6 +464,7 @@ class QwenClient:
     ) -> None:
         self.model = model
         self._timer = timer
+        self._standard_openai = _is_standard_openai(base_url)
         self._client = OpenAI(
             base_url=base_url,
             api_key=api_key,
@@ -523,12 +540,15 @@ class QwenClient:
     def _chat(self, request: ChatRequest) -> tuple[Any, LlmUsage]:
         """Send one request. Returns the first choice and the usage."""
         started = self._timer()
+        payload = request.payload()
+        if self._standard_openai:
+            payload.pop("extra_body", None)
         try:
             response = self._client.chat.completions.create(
                 model=self.model,
                 timeout=request.options.time_limit,
                 extra_headers={"User-Agent": USER_AGENT},
-                **request.payload(),
+                **payload,
             )
         except Exception as exc:  # network, timeout, HTTP status
             raise LlmError(type(exc).__name__) from None
